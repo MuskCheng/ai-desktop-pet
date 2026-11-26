@@ -1557,7 +1557,12 @@ fn track_doubao(model: &mut Model, store: &mut Store, seen: &mut Option<(String,
         .unwrap_or(title.as_str())
         .trim()
         .to_string();
-    let session = if session.is_empty() { "豆包工作".to_string() } else { session };
+    // 窗口标题就叫「豆包工作」时没有会话名，别把行名再重复一遍。
+    let session = if session.is_empty() || session == "豆包工作" {
+        "当前会话".to_string()
+    } else {
+        session
+    };
     let at = now();
     // 同一个会话 5 分钟刷一次就够：只为把 updated_at 推后，别让它 10 分钟后
     // 被当成「闲置」撤掉。每拍都写 state.json 纯属磨损磁盘，画面内容也没变。
