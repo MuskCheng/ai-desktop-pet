@@ -670,7 +670,9 @@ fn cmd_autostart(args: &Args) -> Result<()> {
         .unwrap_or("status")
         .to_ascii_lowercase();
     let store = load_store();
-    let skin = Skin::parse(&store.model.settings.pet_skin).unwrap_or_default();
+    // 屏幕实际用的是 per-agent 的 skin（pet_skin 只在没配 agent 时兜底），
+    // 直接读 pet_skin 会在两者不一致时报出一只屏幕上行不存在的猫。
+    let skin = Skin::parse(&store.model.settings.agent("workbuddy").skin).unwrap_or_default();
     let target = args.get("target").map(str::to_string).or(store.target);
     match action.as_str() {
         "on" | "enable" | "install" => {
@@ -2017,7 +2019,7 @@ fn positional(args: &Args) -> Vec<&str> {
 fn cmd_skin(args: &Args) -> Result<()> {
     let pos = positional(args);
     let store = load_store();
-    let current = Skin::parse(&store.model.settings.pet_skin).unwrap_or_default();
+    let current = Skin::parse(&store.model.settings.agent("workbuddy").skin).unwrap_or_default();
     let action = pos.first().copied().unwrap_or("list");
     match action {
         "list" | "ls" => {
