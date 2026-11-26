@@ -35,7 +35,10 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .live i{width:6px;height:6px;border-radius:50%;background:var(--ok);
   box-shadow:0 0 0 3px rgba(44,110,73,.14);animation:pulse 2.4s infinite}
 @keyframes pulse{50%{opacity:.35}}
-.preview img{width:100%;display:block;border-radius:9px;background:#fff;
+.preview img{width:100%;height:auto;display:block;border-radius:9px;background:#fff;
+  /* 400×300 的原图必须按 4:3 顶住：width:100% 而不给 height:auto 时，
+     <img width height> 属性里的 300px 会把画面压扁。 */
+  aspect-ratio:4/3;
   box-shadow:0 0 0 1px #d9d4cb,0 6px 18px rgba(28,27,26,.07)}
 .pv-foot{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--mid);font-size:11.5px}
 .pv-foot span:last-child{margin-left:auto}

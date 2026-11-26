@@ -776,6 +776,11 @@ impl Model {
                 }
             });
             mine.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
+            // 豆包只有一个前台窗口，不存在并行会话：只留最新那条，
+            // 否则历史会话会把这一行挤成多任务列表。
+            if source == "doubao" {
+                mine.truncate(1);
+            }
             let mut active: Vec<Task> = mine
                 .iter()
                 .filter(|t| t.status().active())

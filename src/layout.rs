@@ -1,4 +1,4 @@
-use crate::model::{AgentLine, Model, Status, Task};
+use crate::model::{AgentLine, Model, ProgressSource, Status, Task};
 use crate::sprite;
 use serde_json::{json, Value};
 
@@ -81,10 +81,16 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
 ///
 /// 宠物先用全分辨率画一遍；整帧元素超过上限时再整体重画成降采样版本。
 fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
-    let v = render_multi_inner(model, now, frame, false);
+    let lines = model.agent_lines(now);
+    // 只剩一只时回到最初的「AI 工作搭子」版式：大标题、状态、任务标题、进度条，
+    // 一次只讲一件事。错开布局是给两只以上用的——一只的时候它只会平白空掉一片。
+    if lines.len() <= 1 {
+        return render_solo(model, now, frame, &lines);
+    }
+    let v = render_multi_inner(model, now, frame, false, &lines);
     let over = v["elements"].as_array().map_or(0, Vec::len) > ELEMENT_BUDGET;
     if over {
-        return render_multi_inner(model, now, frame, true);
+        return render_multi_inner(model, now, frame, true, &lines);
     }
     v
 }
@@ -102,15 +108,189 @@ const CONTENT_BOTTOM: i32 = 272;
 /// 空闲 Agent 的行高：只留名字、状态和一只最小的宠物。
 const IDLE_H: i32 = 52;
 
-fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool) -> Value {
-    let mut e = vec![];
-    text(&mut e, "ZECTRIX / AI DESKTOP PET", 16, 21, 11, 250);
-    rect_r(&mut e, 330, 5, 54, 21, 6, Some(0));
+/// 顶栏：`ZECTRIX / AI DESKTOP PET` + 右上角「实时/演示」徽章。
+/// 单 Agent 与多 Agent 共用——这是最新样式，不跟着内容区回退。
+fn top_bar(e: &mut Vec<Value>, model: &Model) {
+    text(e, "ZECTRIX / AI DESKTOP PET", 16, 21, 11, 250);
+    rect_r(e, 330, 5, 54, 21, 6, Some(0));
     let demo = model.demo.is_some() || model.demo_badge;
-    text_white(&mut e, if demo { "演示" } else { "实时" }, 345, 21, 13, 28);
-    rect(&mut e, 16, 27, 368, 0, None);
+    text_white(e, if demo { "演示" } else { "实时" }, 345, 21, 13, 28);
+    rect(e, 16, 27, 368, 0, None);
+}
 
-    let lines = model.agent_lines(now);
+/// 底栏：左下角信息（前台 Agent / token）+ 右下角花絮。同样是最新样式。
+fn bottom_bar(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine], now: i64) {
+    rect(e, 16, 274, 368, 0, None);
+    bottom_info(e, model, lines);
+    if model.settings.fields.quip {
+        let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
+        let can_summary = model.settings.fields.summary_hint
+            && model.settings.summary_enabled
+            && model.summary_page.is_none()
+            && model.current(now).is_some_and(|t| {
+                t.status() == Status::Done && !t.event.summary.is_empty()
+            });
+        let need_action = lines.iter().any(|l| l.status == Status::Waiting);
+        text_right(
+            e,
+            if need_action { "设备仅作提示" } else if can_summary { "↓ 看总结" } else { quip },
+            168, 292, 11, 216,
+        );
+    }
+}
+
+/// 单 Agent 的版式：回到最初「AI 工作搭子」那一屏。
+///
+/// 顶部与底栏仍用最新样式，中间这块照原样还原——大标题、状态、任务标题、
+/// 一行进展、进度条，右侧一只 4 倍点阵宠物。只剩一只 Agent 时，多 Agent 的
+/// 错开布局只会把版面空掉一大片：一次只讲一件事才是这块屏该干的。
+fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Value {
+    let _ = now;
+    let mut e = vec![];
+    top_bar(&mut e, model);
+
+    text(&mut e, "AI 工作搭子", 16, 59, 28, 340);
+    rect(&mut e, 16, 82, 368, 0, None);
+
+    let line = lines.first();
+    let task = line.and_then(|l| l.tasks.first());
+    let state = line.map(|l| l.status);
+    let needs_action = state == Some(Status::Waiting);
+    let working = state == Some(Status::Working);
+
+    if let Some(line) = line {
+        // 状态：22 号粗体，先回答「现在怎么样」。
+        text(&mut e, &line.label_text(&model.settings), 16, 116, 22, 224);
+
+        // 任务标题：18 号、最多三行，这是这一屏的主角。
+        let title = task
+            .map(|t| t.event.title.clone())
+            .unwrap_or_else(|| line.title.clone());
+        for (i, row) in title_lines(&title, 24, 3).iter().enumerate() {
+            text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
+        }
+
+        // AskUserQuestion 的题干先说清要确认什么；设备上不列选项，
+        // 因为按不动——点了只会让人误以为能在这里回答。
+        let ask = task
+            .filter(|t| t.status() == Status::Waiting)
+            .map(|t| t.event.detail.clone())
+            .filter(|d| {
+                !d.is_empty() && !d.starts_with("WorkBuddy 等待") && !d.starts_with("权限审批")
+            });
+
+        // 进展一行：按状态给不同说法，别让标题下面空着。
+        let detail = match task {
+            Some(t) if t.stale && !t.event.status.terminal() => {
+                "一段时间未收到更新".to_string()
+            }
+            Some(t) if t.event.detail.starts_with("权限审批") => t.event.detail.clone(),
+            Some(t) if t.status() == Status::Waiting => ask
+                .clone()
+                .unwrap_or_else(|| "请回到电脑确认".to_string()),
+            Some(t) if t.status() == Status::Done => t
+                .event
+                .summary
+                .lines()
+                .next()
+                .map(|h| title_lines(h.trim(), 30, 1).join(""))
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| "本轮任务已结束".to_string()),
+            Some(t) if t.status() == Status::Working => "持续跟踪任务执行".to_string(),
+            Some(t) => t.event.detail.clone(),
+            None => String::new(),
+        };
+        text(&mut e, &title_lines(&detail, 30, 1).join(""), 16, 213, 13, 220);
+        if let Some(q) = &ask {
+            let more = title_lines(q, 30, 2);
+            if more.len() > 1 {
+                text(&mut e, &more[1], 16, 230, 13, 220);
+            }
+        }
+
+        // 需要人处理：黑底白字徽章，一句话说清去哪确认。
+        if needs_action {
+            rect_r(&mut e, 16, 238, 122, 24, 7, Some(0));
+            text_white(&mut e, "请回到电脑确认", 28, 255, 14, 106);
+        }
+
+        // 进度区：有百分比就给进度条，没有就把当前动作顶上。
+        // 需要人处理时不画——那条指引才是这一刻唯一要说的事。
+        if !needs_action {
+            match task.map(|t| (t.event.progress, t.event.progress_source, t.event.progress_steps))
+            {
+                Some((Some(p), source, steps)) => {
+                    rect(&mut e, 16, 228, 212, 13, None);
+                    if p > 0 {
+                        rect(&mut e, 19, 231, (206u32 * p as u32 / 100) as i32, 7, Some(0));
+                    }
+                    // 来源不同，措辞必须不同：清单完成度不是 Agent 上报的进度。
+                    let label = match (source, steps) {
+                        (ProgressSource::Todo, Some((done, total))) => {
+                            format!("任务清单 {done}/{total} · {p}%")
+                        }
+                        (ProgressSource::Todo, None) => format!("任务清单完成度 {p}%"),
+                        (ProgressSource::Agent, _) => format!("Agent 上报进度 {p}%"),
+                    };
+                    text(&mut e, &label, 16, 258, 12, 218);
+                }
+                _ if working => {
+                    let activity = task
+                        .map(|t| t.event.detail.as_str())
+                        .filter(|d| !d.is_empty())
+                        .unwrap_or("处理中，暂无活动明细");
+                    text(
+                        &mut e,
+                        &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
+                        16,
+                        236,
+                        14,
+                        300,
+                    );
+                }
+                _ => {}
+            }
+        }
+    } else {
+        text(&mut e, "等待任务", 16, 116, 22, 224);
+        text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 16, 152, 18, 300);
+        text(
+            &mut e,
+            if model.settings.follow_enabled {
+                "跟随已开启，有任务时自动上屏"
+            } else {
+                "请在网页开启跟随或接入 Agent"
+            },
+            16,
+            213,
+            13,
+            220,
+        );
+    }
+
+    // 右侧宠物：4 倍点阵（120×160），落在 v0.5 原来的位置。
+    let skin = line
+        .map(|l| sprite::Skin::parse(&l.skin).unwrap_or_default())
+        .unwrap_or_else(|| sprite::Skin::parse(&model.settings.pet_skin).unwrap_or_default());
+    let animate = state == Some(Status::Working) && model.settings.animation;
+    let phase = if animate { frame % 6 } else { 0 };
+    sprite::draw(&mut e, 254, 98, 4, skin, state, phase);
+
+    bottom_bar(&mut e, model, lines, now);
+    json!({"canvas":{"w":400,"h":300},"elements":e})
+}
+
+fn render_multi_inner(
+    model: &Model,
+    now: i64,
+    frame: usize,
+    compact_pets: bool,
+    lines: &[AgentLine],
+) -> Value {
+    let mut e = vec![];
+    top_bar(&mut e, model);
+
+    let lines = lines;
     let n = lines.len().min(3);
     let idle_count = lines.iter().take(n).filter(|l| l.idle).count();
     let full_count = n - idle_count;
@@ -151,24 +331,7 @@ fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool)
         }
     }
 
-    rect(&mut e, 16, 274, 368, 0, None);
-    bottom_info(&mut e, model, &lines);
-    // 右下角：需要人处理时优先喊人，其次是「看总结」，否则放一句花絮。
-    if model.settings.fields.quip {
-        let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
-        let can_summary = model.settings.fields.summary_hint
-            && model.settings.summary_enabled
-            && model.summary_page.is_none()
-            && model.current(now).is_some_and(|t| {
-                t.status() == Status::Done && !t.event.summary.is_empty()
-            });
-        let need_action = lines.iter().any(|l| l.status == Status::Waiting);
-        text_right(
-            &mut e,
-            if need_action { "设备仅作提示" } else if can_summary { "↓ 看总结" } else { quip },
-            168, 292, 11, 216,
-        );
-    }
+    bottom_bar(&mut e, model, &lines, now);
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
 
@@ -826,6 +989,73 @@ mod tests {
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
     }
     #[test]
+    /// 只剩一只 Agent 时要回到「AI 工作搭子」那一屏：大标题、状态、任务标题、
+    /// 进度条，而不是多 Agent 的错开布局——一只的时候它只会空掉一大片。
+    #[test]
+    fn solo_agent_returns_to_original_layout() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-solo".into(),
+                thread_id: Some("wb-solo-chat".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "整理这周的会议纪要".into(),
+                detail: "正在读取 12 个文件".into(),
+                progress: Some(60),
+                progress_source: crate::model::ProgressSource::Agent,
+                progress_steps: None,
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now,
+        )
+        .unwrap();
+        // 给一段上下文用量，否则左下角退回「WorkBuddy · 本机」而不是 token。
+        m.ctx_used = Some(182_000);
+        m.ctx_size = Some(300_000);
+        // 豆包没任务、时间戳太旧，按闲置隐藏规则退场，画面只剩一只。
+        let v = draw(&m, now, 0);
+        let s = v.to_string();
+        assert!(s.contains("AI 工作搭子"), "单 Agent 应还原大标题版式：{s}");
+        assert!(s.contains("整理这周的会议纪要"), "任务标题要上屏");
+        assert!(s.contains("持续跟踪任务执行"), "进展一行要上屏");
+        assert!(s.contains("Agent 上报进度 60%"), "进度条要回来：{s}");
+        assert!(s.contains("ZECTRIX / AI DESKTOP PET"), "顶栏保持最新样式");
+        assert!(!s.contains("前台 ·"), "单任务左下角给 token，不是前台 Agent");
+        assert!(s.contains("已用"), "单任务左下角要给 token 消耗：{s}");
+    }
+
+    /// 等待处理时，solo 版式也要把「请回到电脑确认」摆出来。
+    #[test]
+    fn solo_waiting_shows_confirmation_badge() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-ask".into(),
+                thread_id: Some("wb-ask-chat".into()),
+                seq: 1,
+                status: Status::Waiting,
+                title: "接口该返回哪些字段".into(),
+                detail: "你希望用哪个方案".into(),
+                progress: None,
+                progress_source: crate::model::ProgressSource::Agent,
+                progress_steps: None,
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now,
+        )
+        .unwrap();
+        let s = draw(&m, now, 0).to_string();
+        assert!(s.contains("请回到电脑确认"), "要留一句回电脑的指引：{s}");
+        assert!(s.contains("你希望用哪个方案"), "题干要上屏，说清确认什么");
+    }
+
     fn two_agents_same_screen_stays_within_element_budget() {
         let mut m = Model::default();
         m.apply(crate::model::Event {

@@ -104,10 +104,20 @@ pub fn task_id(session: &str) -> String {
     if out.is_empty() {
         out.push_str("session");
     }
-    if out.len() > 160 {
-        out.truncate(160);
+    // 会话名几乎都是中文，逐字换成下划线会让「海报绘制」「整理资料」变成同一个
+    // id（都是 `____`），后一条会把前一条顶掉、自动跟随还会被旧任务按 seq 拒掉。
+    // 补一个稳定哈希做后缀，同会话始终同一个 id，不同会话不会撞车。
+    format!("{out}_{:08x}", hash(session))
+}
+
+/// FNV-1a：短字符串上够散、实现只有三行，不用引第三方 crate。
+fn hash(s: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in s.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
     }
-    out
+    h
 }
 
 /// 转成统一事件。seq 用推送序号，保证跨重启稳定递增。
@@ -232,5 +242,20 @@ mod tests {
         acknowledge(&path, seq).unwrap();
         assert!(read_inbox(&path).unwrap().pushes.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 会话名大多是中文，逐字换成下划线会让「海报绘制」「整理资料」撞成同一个
+    /// id，后一条顶掉前一条，自动跟随还会被旧任务按 seq 拒掉。
+    #[test]
+    fn task_id_separates_chinese_sessions() {
+        assert_ne!(task_id("海报绘制"), task_id("整理资料"));
+        assert_eq!(task_id("海报绘制"), task_id("海报绘制"), "同一会话要稳定");
+        assert!(task_id("chat-1").starts_with("chat-1_"));
+        for id in [task_id("海报绘制"), task_id("chat-1"), task_id("")] {
+            assert!(
+                id.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c)),
+                "id 只能含合法字符：{id}"
+            );
+        }
     }
 }

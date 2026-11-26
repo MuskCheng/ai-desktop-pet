@@ -1569,7 +1569,9 @@ fn track_doubao(model: &mut Model, store: &mut Store, seen: &mut Option<(String,
     let ev = TaskEvent {
         task_id: workbuddy_pet::doubao::task_id(&session),
         thread_id: Some(session.clone()),
-        seq: at.max(1) as u64,
+        // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住，
+        // 自动跟随就永远上不了屏。
+        seq: at.max(1) as u64 * 1000,
         status: Status::Working,
         title: session.clone(),
         detail: String::new(),
