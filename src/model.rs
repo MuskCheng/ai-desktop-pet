@@ -393,6 +393,8 @@ pub struct AgentLine {
     pub skin: String,
     /// 该 Agent 是否在跑（Working / Waiting）。决定上下排序。
     pub active: bool,
+    /// 既没有活跃任务、也没有历史终态：显示「空闲」而不是「状态待确认」。
+    pub idle: bool,
     /// 展示状态：有活跃任务取最热的，否则取最近终态。
     pub status: Status,
     /// 该来源下所有活跃任务（最多 3 条，同屏全显示不轮播）。
@@ -404,9 +406,13 @@ pub struct AgentLine {
 }
 
 impl AgentLine {
-    /// 角标文案：后台自定义优先，否则内置状态名。
+    /// 角标文案：空闲时明确写「空闲」；其余后台自定义优先，否则内置状态名。
     pub fn label_text(&self, settings: &Settings) -> String {
-        settings.label(self.status)
+        if self.idle {
+            "空闲".into()
+        } else {
+            settings.label(self.status)
+        }
     }
 }
 
@@ -654,30 +660,35 @@ impl Model {
         self.selected = Some(best.key());
     }
 
+    /// 演示任务：只活在内存里，供 `preview --demo` / `push --demo` 调版式。
+    pub fn demo_task(status: Status, now: i64) -> Task {
+        Task {
+            event: Event {
+                task_id: "demo".into(),
+                thread_id: None,
+                seq: 1,
+                status,
+                title: "整理今天的待办".into(),
+                detail: "状态演示，不代表真实任务".into(),
+                progress: if status == Status::Working {
+                    Some(60)
+                } else {
+                    None
+                },
+                progress_source: ProgressSource::Agent,
+                progress_steps: None,
+                agent: "演示".into(),
+                summary: "这是一段演示用的任务总结：打开新会话，把今天的待办按优先级排好，先做影响面最大的两件，剩下的放进明天的清单。".into(),
+            },
+            source: "demo".into(),
+            updated_at: now,
+            stale: false,
+        }
+    }
+
     pub fn current(&self, now: i64) -> Option<Task> {
         if let Some(status) = self.demo {
-            return Some(Task {
-                event: Event {
-                    task_id: "demo".into(),
-                    thread_id: None,
-                    seq: 1,
-                    status,
-                    title: "整理今天的待办".into(),
-                    detail: "状态演示，不代表真实任务".into(),
-                    progress: if status == Status::Working {
-                        Some(60)
-                    } else {
-                        None
-                    },
-                    progress_source: ProgressSource::Agent,
-                    progress_steps: None,
-                    agent: "演示".into(),
-                    summary: "这是一段演示用的任务总结：打开新会话，把今天的待办按优先级排好，先做影响面最大的两件，剩下的放进明天的清单。".into(),
-                },
-                source: "demo".into(),
-                updated_at: now,
-                stale: false,
-            });
+            return Some(Self::demo_task(status, now));
         }
         let active = self.running(now);
         let tasks = if active.len() > 1 {
@@ -727,11 +738,17 @@ impl Model {
             if !profile.enabled {
                 continue;
             }
-            let mut mine: Vec<Task> = visible
-                .iter()
-                .filter(|t| t.source == source)
-                .cloned()
-                .collect();
+            // 演示模式：把合成任务放进 WorkBuddy 卡，其余 Agent 保持空闲，
+            // 这样 `preview --demo` 仍是「一只在跑、一只在旁边」的真实观感。
+            let mut mine: Vec<Task> = if let (Some(status), "workbuddy") = (self.demo, source.as_str()) {
+                vec![Self::demo_task(status, now)]
+            } else {
+                visible
+                    .iter()
+                    .filter(|t| t.source == source)
+                    .cloned()
+                    .collect()
+            };
             // 同一会话只留最新一轮，避免旧轮次把同屏撑满。
             let mut seen = std::collections::HashSet::new();
             mine.retain(|t| {
@@ -766,6 +783,7 @@ impl Model {
                 badge: profile.badge,
                 skin: profile.skin,
                 active: !active.is_empty(),
+                idle: active.is_empty() && last_terminal.is_none(),
                 status,
                 tasks: active,
                 last_terminal,
