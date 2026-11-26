@@ -124,15 +124,19 @@ fn bottom_bar(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine], _now: i64)
     bottom_info(e, model, lines);
     if model.settings.fields.quip {
         let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
-        // 用屏上的任务判定，不用 model.current()——后者优先返回 Working 任务，
-        // 于是「一条完成待看总结 + 另一条还在跑」时，完成的总结入口被盖掉。
+        // 「看总结」只在任务真正完成之后激发：只要有任务还在跑（Working/Waiting），
+        // 右下角就是花絮。不能把 last_terminal 里的历史总结翻出来点亮执行中的画面——
+        // 上一轮遗留的完成记录不代表「这一轮可以看总结」。
+        let any_active = lines.iter().any(|l| l.active);
         let can_summary = model.settings.fields.summary_hint
             && model.settings.summary_enabled
             && model.summary_page.is_none()
+            && !any_active
             && lines.iter().any(|l| {
-                l.tasks.iter().chain(l.last_terminal.iter()).any(|t| {
-                    t.status() == Status::Done && !t.event.summary.is_empty()
-                })
+                l.status == Status::Done
+                    && l.last_terminal.as_ref().is_some_and(|t| {
+                        t.status() == Status::Done && !t.event.summary.is_empty()
+                    })
             });
         let need_action = lines.iter().any(|l| l.status == Status::Waiting);
         text_right(
@@ -974,10 +978,10 @@ mod tests {
         assert!(s.contains(&m.quip), "右下角应显示花絮短语");
     }
 
-    /// 完成态且有总结时，右下角必须给「↓ 看总结」入口；
-    /// 哪怕屏上另一条任务还在跑（model.current 会返回它），也不能被盖掉。
+    /// 「看总结」只在任务完成之后激发。执行中哪怕上一轮遗留了带总结的
+    /// 完成记录（last_terminal），右下角也必须是花絮，不能提前亮起入口。
     #[test]
-    fn done_summary_hint_survives_another_running_task() {
+    fn running_task_shows_quip_not_summary_hint() {
         let mut m = Model::default();
         let now = 1_700_000_000;
         m.apply(crate::model::Event {
@@ -987,15 +991,33 @@ mod tests {
             progress_steps: None, agent: "WorkBuddy".into(),
             summary: "这次读完了三章，记了五条笔记".into(),
         }, "workbuddy", now).unwrap();
-        // 另一条还在跑的最新任务——model.current() 会优先返回它。
+        // 最新任务还在跑：这一轮没结束，历史总结不能当「这一轮能看」。
         m.apply(crate::model::Event {
             task_id: "work-1".into(), thread_id: Some("chat-work".into()), seq: 2,
             status: Status::Working, title: "整理会议纪要".into(), detail: "正在读取".into(),
             progress: None, progress_source: crate::model::ProgressSource::Agent,
             progress_steps: None, agent: "WorkBuddy".into(), summary: String::new(),
         }, "workbuddy", now + 1).unwrap();
+        m.quip = "正在整理花絮".into();
         let s = draw(&m, now + 1, 0).to_string();
-        assert!(s.contains("↓ 看总结"), "完成态的总结入口不能被 Working 任务盖掉：{s}");
+        assert!(!s.contains("↓ 看总结"), "执行中不该出现看总结：{s}");
+        assert!(s.contains("正在整理花絮"), "执行中右下角应是花絮：{s}");
+    }
+
+    /// 任务真的完成了（没有别的在跑），才给「↓ 看总结」入口。
+    #[test]
+    fn done_task_shows_summary_hint() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(crate::model::Event {
+            task_id: "done-1".into(), thread_id: Some("chat-done".into()), seq: 1,
+            status: Status::Done, title: "微信阅读".into(), detail: String::new(),
+            progress: None, progress_source: crate::model::ProgressSource::Agent,
+            progress_steps: None, agent: "WorkBuddy".into(),
+            summary: "这次读完了三章，记了五条笔记".into(),
+        }, "workbuddy", now).unwrap();
+        let s = draw(&m, now + 1, 0).to_string();
+        assert!(s.contains("↓ 看总结"), "完成态且带总结应显示入口：{s}");
     }
 
     /// 同 Agent 两个活跃任务，solo 版式也要两条都显示。
@@ -1089,7 +1111,6 @@ mod tests {
         assert!(v.contains("请在电脑上确认"), "要有回电脑的指引");
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
     }
-    #[test]
     /// 只剩一只 Agent 时要回到「AI 工作搭子」那一屏：大标题、状态、任务标题、
     /// 进度条，而不是多 Agent 的错开布局——一只的时候它只会空掉一大片。
     #[test]
@@ -1157,6 +1178,7 @@ mod tests {
         assert!(s.contains("你希望用哪个方案"), "题干要上屏，说清确认什么");
     }
 
+    #[test]
     fn two_agents_same_screen_stays_within_element_budget() {
         let mut m = Model::default();
         m.apply(crate::model::Event {
