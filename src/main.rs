@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use workbuddy_pet::{
     device, layout,
-    model::{Event as TaskEvent, Model, Status, Task},
+    model::{Event as TaskEvent, Model, Settings as PetSettings, Status, Task},
     raster::{self, Fonts},
     sound,
     sprite::Skin,
@@ -901,6 +901,14 @@ fn disk_pet_skin() -> Option<String> {
         .map(str::to_string)
 }
 
+/// 从磁盘读整份展示配置。Web 后台直接改 state.json，守护每帧读回，
+/// 不必重启也不会被内存里的旧快照盖掉。
+fn disk_settings() -> Option<PetSettings> {
+    let bytes = std::fs::read(state_path()).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    serde_json::from_value(v.get("model")?.get("settings")?.clone()).ok()
+}
+
 /// 任务完成后多久没有新任务就交还设备：5 分钟。
 fn default_idle_grace() -> u32 {
     300
@@ -982,6 +990,17 @@ fn load_store() -> Store {
     // 缓存版本过旧时重建跟随任务；此前从未调用过迁移，旧的序号式轮次 ID
     // 会一直留在缓存里挡住新事件。
     if store.model.migrate_cache() {
+        // 迁移只该改任务缓存和 cache_version，不能把磁盘上刚写的展示配置
+        // 用一份旧快照盖回去。落盘前重新读一次 settings。
+        if let Ok(fresh) = std::fs::read(&path) {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&fresh) {
+                if let Some(s) = v.get("model").and_then(|m| m.get("settings")) {
+                    if let Ok(settings) = serde_json::from_value::<PetSettings>(s.clone()) {
+                        store.model.settings = settings;
+                    }
+                }
+            }
+        }
         let _ = save_store(&store);
     }
     store
@@ -1023,6 +1042,14 @@ fn save_store(store: &Store) -> Result<()> {
         if !store.skin_explicit {
             out.model.settings.pet_skin = disk.model.settings.pet_skin;
         }
+        // Web 后台改的 per-agent 配置 / 文案 / 字段开关以磁盘为准。
+        // 守护的内存快照只负责任务状态，不该把后台刚改的展示配置盖回去。
+        // 但 `skin set` / 设备换肤是显式写，必须允许它同步 per-agent 皮肤。
+        if !store.skin_explicit {
+            out.model.settings.agents = disk.model.settings.agents;
+        }
+        out.model.settings.labels = disk.model.settings.labels;
+        out.model.settings.fields = disk.model.settings.fields;
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&out)?;
@@ -1205,18 +1232,56 @@ fn cmd_voice(args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn parse_status(value: &str) -> Result<Option<Status>> {    Ok(match value.trim().to_ascii_lowercase().as_str() {
-        "idle" | "none" | "off" => None,
-        "working" | "work" => Some(Status::Working),
-        "waiting" | "wait" => Some(Status::Waiting),
-        "done" | "finish" => Some(Status::Done),
-        "error" => Some(Status::Error),
-        "stopped" | "stop" => Some(Status::Stopped),
-        "unknown" => Some(Status::Unknown),
-        other => anyhow::bail!(
-            "未知状态 {other}，可用 working / waiting / done / error / stopped / unknown / idle"
-        ),
-    })
+/// 豆包状态推送：`doubao push --session <id> --status working|done|... [--title 标题]`
+/// 脚本/Web 后台都走同一个 inbox，守护下一拍（≤2 秒）就能上屏。
+fn cmd_doubao(args: &Args) -> Result<()> {
+    use workbuddy_pet::doubao::{append_push, inbox_path, read_inbox, title_session, Push};
+    let path = inbox_path(&data_dir());
+    match args.get("arg0").unwrap_or("status") {
+        "push" | "set" => {
+            let session = args
+                .get("session")
+                .context("用法：doubao push --session <会话标识> --status <状态> [--title 标题]")?;
+            let status = args.get("status").context("缺少 --status")?;
+            // 先校验状态，别把错误值写进 inbox 让守护每拍都报错。
+            Status::parse(status).with_context(|| format!("未知状态 {status}"))?;
+            let push = Push {
+                session: session.into(),
+                status: status.into(),
+                title: args.get("title").unwrap_or("").into(),
+                seq: args.get("seq").and_then(|v| v.parse().ok()).unwrap_or(0),
+            };
+            let seq = append_push(&path, push)?;
+            println!("已推送豆包状态：{session} → {status}（seq={seq}）");
+            println!("守护下一拍读走；`doubao status` 可看队列。");
+        }
+        "status" | "inbox" => {
+            let inbox = read_inbox(&path)?;
+            println!("已处理到 seq={}，队列里还有 {} 条", inbox.last_seq, inbox.pushes.len());
+            for p in &inbox.pushes {
+                println!("  #{} {} → {} ({})", p.seq, p.session, p.status, p.title);
+            }
+            let wins: Vec<String> = voice::list_windows();
+            match title_session(&wins) {
+                Some(s) => println!("窗口标题兜底：豆包会话「{s}」仍在"),
+                None => println!("窗口标题兜底：没看到豆包工作窗口（可能未启动/最小化）"),
+            }
+        }
+        other => anyhow::bail!("未知豆包子命令 {other}，可用 push / status"),
+    }
+    Ok(())
+}
+
+fn parse_status(value: &str) -> Result<Option<Status>> {
+    let v = value.trim();
+    if matches!(v.to_ascii_lowercase().as_str(), "idle" | "none" | "off") {
+        return Ok(None);
+    }
+    Status::parse(v)
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!(
+            "未知状态 {v}，可用 working / waiting / done / error / stopped / interrupted / unknown / idle"
+        ))
 }
 
 /// 读各会话的上下文占用。来源：`~/.workbuddy/workbuddy.db` 的 session_usage 表，
@@ -1401,7 +1466,35 @@ async fn scan_and_report(
         .filter(|t| t.source == "workbuddy")
         .map(|t| (t.event.task_id.clone(), Some(t.status())))
         .collect();
-    let (events, changed) = scan_into(model, watcher);
+    let (mut events, mut changed) = scan_into(model, watcher);
+    // 豆包推送：外部脚本/Web 后台把状态写进 inbox，这里转成统一事件。
+    // 只读增量（last_seq），守护重启不会重放旧推送。
+    let inbox_path = workbuddy_pet::doubao::inbox_path(&data_dir());
+    if let Ok(inbox) = workbuddy_pet::doubao::read_inbox(&inbox_path) {
+        let tick = now();
+        let mut max_seq = inbox.last_seq;
+        for push in &inbox.pushes {
+            if push.seq <= inbox.last_seq {
+                continue;
+            }
+            match workbuddy_pet::doubao::to_event(push, tick) {
+                Ok(ev) => {
+                    let keep = ev.clone();
+                    if model.apply(ev, "doubao", tick).unwrap_or(false) {
+                        events.push(keep);
+                        changed = true;
+                    }
+                    max_seq = max_seq.max(push.seq);
+                }
+                Err(e) => eprintln!("[豆包] 推送格式错误：{e}"),
+            }
+        }
+        if max_seq > inbox.last_seq {
+            if let Err(e) = workbuddy_pet::doubao::acknowledge(&inbox_path, max_seq) {
+                eprintln!("[豆包] 确认推送失败：{e}");
+            }
+        }
+    }
     if changed {
         store.model = model.clone();
         if let Err(e) = save_store(store) {
@@ -1456,12 +1549,17 @@ async fn push_if_changed(
     frame: usize,
     last_sig: &mut Option<String>,
 ) -> bool {
-    // 换肤是另一个进程写 state.json：每帧从磁盘取一次，守护不用重启。
-    // 放进签名渲染之前，皮肤一变这一帧就会因为 sig 不同而刷到设备上。
-    if let Some(s) = disk_pet_skin() {
-        if s != model.settings.pet_skin {
-            model.settings.pet_skin = s;
+    // 换肤 / Web 后台改配置都直接写 state.json：每帧读回一次，守护不用重启。
+    // 放进签名渲染之前，配置一变这一帧就会因为 sig 不同而刷到设备上。
+    if let Some(settings) = disk_settings() {
+        model.settings.agents = settings.agents;
+        model.settings.labels = settings.labels;
+        model.settings.fields = settings.fields;
+        if settings.pet_skin != model.settings.pet_skin {
+            model.settings.pet_skin = settings.pet_skin;
         }
+    } else if let Some(s) = disk_pet_skin() {
+        model.settings.pet_skin = s;
     }
     let phase = if model.settings.animation { frame } else { 0 };
     let mut scene = layout::draw(model, now(), phase);
@@ -1788,6 +1886,7 @@ fn label_of(model: &Model) -> String {
             Status::Done => "done",
             Status::Error => "error",
             Status::Stopped => "stopped",
+            Status::Interrupted => "interrupted",
             Status::Unknown => "unknown",
         })
         .unwrap_or("idle")
@@ -1810,8 +1909,56 @@ fn with_model(args: &Args, store: &mut Store) -> Model {
     model
 }
 
+/// 内存注入两条示例任务：WorkBuddy 在跑、豆包刚完成，用于验证同屏布局。
+/// 不落盘、不碰真实会话。
+fn inject_multi_demo(model: &mut Model, at: i64) {
+    let _ = model.apply(
+        TaskEvent {
+            task_id: "demo-wb".into(),
+            thread_id: Some("demo-wb-chat".into()),
+            seq: 1,
+            status: Status::Working,
+            title: "整理知识库索引".into(),
+            detail: String::new(),
+            progress: None,
+            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_steps: None,
+            agent: "WorkBuddy".into(),
+            summary: String::new(),
+        },
+        "workbuddy",
+        at,
+    );
+    let _ = model.apply(
+        TaskEvent {
+            task_id: "demo-db".into(),
+            thread_id: Some("demo-db-chat".into()),
+            seq: 1,
+            status: Status::Done,
+            title: "整理阅读笔记".into(),
+            detail: String::new(),
+            progress: None,
+            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_steps: None,
+            agent: "豆包工作".into(),
+            summary: String::new(),
+        },
+        "doubao",
+        at,
+    );
+}
+
 fn with_model_inner(args: &Args, store: &mut Store) -> Model {
     let mut model = store.model.clone();
+    if args.has("demo-multi") {
+        // 演示只画这两条，别让 state.json 里的真实历史任务混进预览。
+        model.tasks.clear();
+        model.ctx_used = None;
+        model.ctx_size = None;
+        inject_multi_demo(&mut model, now());
+        model.quip.clear();
+        return model;
+    }
     match args.get("demo").map(parse_status) {
         Some(Ok(demo)) => {
             // 演示状态只存在于内存，绝不写入任务历史。
@@ -1951,6 +2098,10 @@ fn set_skin(value: &str) -> Result<()> {
     })?;
     let mut store = load_store();
     store.model.settings.pet_skin = skin.id().into();
+    // 同步到 per-agent 配置：同屏布局读的是 agents[workbuddy].skin。
+    let mut profile = store.model.settings.agent("workbuddy");
+    profile.skin = skin.id().into();
+    store.model.settings.agents.insert("workbuddy".into(), profile);
     // 显式写入：否则 save_store 的合并会认为「磁盘值更权威」而把本次切换吞掉。
     store.skin_explicit = true;
     save_store(&store)?;
@@ -1978,6 +2129,9 @@ fn cycle_skin(model: &mut Model, store: &mut Store, step: i32) -> Skin {
     let cur = Skin::parse(&model.settings.pet_skin).unwrap_or_default();
     let next = step_skin(cur, step);
     model.settings.pet_skin = next.id().into();
+    let mut profile = model.settings.agent("workbuddy");
+    profile.skin = next.id().into();
+    model.settings.agents.insert("workbuddy".into(), profile);
     store.model = model.clone();
     store.skin_explicit = true;
     if let Err(e) = save_store(store) {
@@ -2030,6 +2184,7 @@ async fn cmd_sessions(_args: &Args) -> Result<()> {
                 Status::Done => "完成",
                 Status::Error => "出错",
                 Status::Stopped => "已停止",
+                Status::Interrupted => "已打断",
                 Status::Unknown => "待确认",
             },
             progress,
@@ -2319,6 +2474,7 @@ async fn announce(dev: &Device, model: &Model, store: &mut Store, task: &Task) {
 }
 
 async fn cmd_run(args: &Args) -> Result<()> {
+    spawn_web(args);
     let mut store = load_store();
     if let Some(v) = args.get("volume").and_then(|v| v.parse::<u8>().ok()) {
         store.model.settings.volume = v.min(100);
@@ -2924,6 +3080,23 @@ fn session_writing(model: &Model) -> bool {
     false
 }
 
+/// 在守护进程里启动 Web 管理后台。端口被占用时只警告、不影响跟随。
+/// 用 `--web-port 0` 可关闭（0 表示不启动）。
+fn spawn_web(args: &Args) {
+    let port = match args.get("web-port") {
+        Some(v) if v == "0" => return,
+        Some(v) => match v.parse::<u16>() { Ok(p) => p, Err(_) => 18765 },
+        None => workbuddy_pet::web::DEFAULT_PORT,
+    };
+    let state = state_path();
+    let dir = data_dir();
+    tokio::spawn(async move {
+        if let Err(e) = workbuddy_pet::web::serve(port, state, dir).await {
+            eprintln!("[web] 管理后台启动失败（不影响宠物跟随）: {e}");
+        }
+    });
+}
+
 async fn cmd_watch(args: &Args) -> Result<()> {
     // 单实例：watch.cmd 会在 exe 刚退出时立刻重启，若另一份守护已经在跑，
     // 这里退出——不打印会让「为什么没动静」无从查起，所以留一行带 PID 的痕迹。
@@ -2967,6 +3140,8 @@ async fn cmd_watch(args: &Args) -> Result<()> {
         "守护模式已启动：目标 {}；有任务才占用设备，{grace} 秒无活跃任务即交还。",
         target.as_deref().unwrap_or("自动发现")
     );
+    // Web 管理后台：内嵌在同一进程，不新增进程/窗口，跟随不受端口占用影响。
+    spawn_web(args);
     // 心跳：看门狗、`ensure`、`autostart status` 靠它判断守护在不在。5 秒一次——
     // 心跳过期即视为死亡，间隔越短，被结束后恢复得越快。写失败（磁盘满、权限）
     // 只影响这几个判断，不影响推送。
@@ -3143,6 +3318,14 @@ async fn main() {
         "check" => cmd_check(&args).await,
         "sound" | "tone" => cmd_sound(&args).await,
         "voice" | "say" => cmd_voice(&args),
+        "doubao" => cmd_doubao(&args),
+        "web" | "admin" => {
+            let port = args
+                .get("port")
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(workbuddy_pet::web::DEFAULT_PORT);
+            workbuddy_pet::web::serve(port, state_path(), data_dir()).await
+        }
         "uia" | "tree" => {
             // 诊断用：把 WorkBuddy 窗口的可访问性树打出来，定位输入框与发送按钮。
             let nodes = uia::dump_nodes();

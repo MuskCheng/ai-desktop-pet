@@ -9,6 +9,9 @@ pub enum Status {
     Done,
     Error,
     Stopped,
+    /// 任务被用户主动打断（豆包推送 interrupted；WorkBuddy 的取消仍用 Stopped）。
+    /// 独立成态是为了让后台能单独配置文案与角标，不污染「已停止」的语义。
+    Interrupted,
     Unknown,
 }
 impl Status {
@@ -19,11 +22,43 @@ impl Status {
             Self::Done => "任务完成",
             Self::Error => "遇到问题",
             Self::Stopped => "已停止",
+            Self::Interrupted => "已打断",
             Self::Unknown => "状态待确认",
         }
     }
+    /// 状态配置键，Web 后台自定义文案用。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+            Self::Done => "done",
+            Self::Error => "error",
+            Self::Stopped => "stopped",
+            Self::Interrupted => "interrupted",
+            Self::Unknown => "unknown",
+        }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "working" | "work" | "running" => Some(Self::Working),
+            "waiting" | "ask" => Some(Self::Waiting),
+            "done" | "completed" | "complete" | "success" => Some(Self::Done),
+            "error" | "failed" | "fail" => Some(Self::Error),
+            "stopped" | "stop" | "cancelled" | "canceled" => Some(Self::Stopped),
+            "interrupted" | "interrupt" | "aborted" => Some(Self::Interrupted),
+            "unknown" | "idle" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
     pub fn terminal(self) -> bool {
-        matches!(self, Self::Done | Self::Error | Self::Stopped)
+        matches!(
+            self,
+            Self::Done | Self::Error | Self::Stopped | Self::Interrupted
+        )
+    }
+    /// 是否算「有任务在跑」：前台排序只认这两种。
+    pub fn active(self) -> bool {
+        matches!(self, Self::Working | Self::Waiting)
     }
 }
 
@@ -74,6 +109,10 @@ pub struct Task {
     pub stale: bool,
 }
 impl Task {
+    /// 用于同屏排序的最后活动时间：优先活跃任务，否则终态时间。
+    pub fn last_active(&self) -> i64 {
+        self.updated_at
+    }
     pub fn label(&self) -> &'static str {
         if self.status() == Status::Waiting && self.event.detail.starts_with("权限审批") {
             "等待权限审批"
@@ -92,6 +131,59 @@ impl Task {
         format!("{}:{}", self.source, self.event.task_id)
     }
 }
+/// 单个 Agent 的外显配置：名字、徽章、宠物造型、是否显示。
+///
+/// `source` 是稳定身份（`workbuddy` / `doubao`），名字与徽章只是文案，
+/// 用户可以在 Web 后台改而不影响跟随逻辑。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct AgentProfile {
+    /// 屏上显示的 Agent 名称。
+    pub name: String,
+    /// 名称旁的短徽章（1–4 字），如 WB / 豆。
+    pub badge: String,
+    /// 该 Agent 的宠物造型 id（sprite::Skin）。
+    pub skin: String,
+    /// 是否参与同屏显示。关掉后该 Agent 的任务仍进模型，只是不上屏。
+    pub enabled: bool,
+}
+
+impl Default for AgentProfile {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            badge: String::new(),
+            skin: default_pet_skin(),
+            enabled: true,
+        }
+    }
+}
+
+/// 显示字段开关：抗闪烁与省空间都靠它。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FieldFlags {
+    pub quip: bool,
+    pub context: bool,
+    /// 进度条与百分比。默认关：用户要求"不再更新正在干什么"。
+    pub progress: bool,
+    pub summary_hint: bool,
+}
+
+impl Default for FieldFlags {
+    fn default() -> Self {
+        Self {
+            quip: true,
+            context: true,
+            progress: false,
+            summary_hint: true,
+        }
+    }
+}
+
+/// 状态与提示文案覆盖。键为 `Status::key()`，未覆盖的用内置默认。
+pub type LabelOverrides = std::collections::BTreeMap<String, String>;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -102,6 +194,9 @@ pub struct Settings {
     pub volume: u8,
     /// 当前 Buddy 造型 id（sprite::Skin）。老 state.json 没这个字段，
     /// `default_pet_skin` 让它退回像素喵，升级不会把画面换成别的猫。
+    ///
+    /// 仍是 WorkBuddy 的默认造型；多 Agent 后 per-agent 的 `agents[].skin`
+    /// 优先，这一项只在对应 Agent 没配皮肤时兜底，保证老用户升级画面不变。
     #[serde(default = "default_pet_skin")]
     pub pet_skin: String,
     /// 任务完成后是否允许在设备上翻看总结。
@@ -110,6 +205,15 @@ pub struct Settings {
     /// 不同，所以做成可关：关掉后连读取都不做，屏幕只停在「任务完成」。
     #[serde(default = "default_true")]
     pub summary_enabled: bool,
+    /// 每个 Agent 的外显配置。空 map 表示沿用内置默认。
+    #[serde(default)]
+    pub agents: std::collections::BTreeMap<String, AgentProfile>,
+    /// 状态文案覆盖。
+    #[serde(default)]
+    pub labels: LabelOverrides,
+    /// 显示字段开关。
+    #[serde(default)]
+    pub fields: FieldFlags,
 }
 
 fn default_true() -> bool {
@@ -118,6 +222,21 @@ fn default_true() -> bool {
 
 fn default_pet_skin() -> String {
     "pixel".into()
+}
+
+/// 内置 Agent 默认配置。Web 后台第一次打开时会把这份写进 state.json。
+pub fn default_agent_profile(source: &str) -> AgentProfile {
+    let (name, badge, skin) = match source {
+        "workbuddy" => ("WorkBuddy", "WB", "pixel"),
+        "doubao" => ("豆包工作", "豆", "lens"),
+        other => (other, "AI", "pixel"),
+    };
+    AgentProfile {
+        name: name.into(),
+        badge: badge.into(),
+        skin: skin.into(),
+        enabled: true,
+    }
 }
 
 impl Default for Settings {
@@ -130,7 +249,35 @@ impl Default for Settings {
             volume: 90,
             pet_skin: default_pet_skin(),
             summary_enabled: true,
+            agents: std::collections::BTreeMap::new(),
+            labels: std::collections::BTreeMap::new(),
+            fields: FieldFlags::default(),
         }
+    }
+}
+
+impl Settings {
+    /// 取某 Agent 的展示配置：没配过就用内置默认；WorkBuddy 没配过时
+    /// 沿用老的 `pet_skin`，这样升级不会把画面换成别的猫。
+    pub fn agent(&self, source: &str) -> AgentProfile {
+        let mut p = self
+            .agents
+            .get(source)
+            .cloned()
+            .unwrap_or_else(|| default_agent_profile(source));
+        if source == "workbuddy" && !self.agents.contains_key(source) {
+            p.skin = self.pet_skin.clone();
+        }
+        p
+    }
+
+    /// 取状态文案：后台覆盖优先，否则内置默认。
+    pub fn label(&self, status: Status) -> String {
+        self.labels
+            .get(status.key())
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| status.label().into())
     }
 }
 #[derive(Clone, Default, Debug, Deserialize, Serialize)]
@@ -236,17 +383,54 @@ pub const TASKS_PER_PAGE: usize = 4;
 /// 时间差一直很小；只有对方确实领先一大截（自己长时间没动）才值得换屏。
 const FOCUS_HYSTERESIS: i64 = 120;
 
+/// 同屏展示的一行 Agent：聚合该来源下所有未终结的任务，
+/// 并记住最近一次终态用于角标常驻（方案 B：直到该 Agent 开新任务才清）。
+#[derive(Clone, Debug)]
+pub struct AgentLine {
+    pub source: String,
+    pub name: String,
+    pub badge: String,
+    pub skin: String,
+    /// 该 Agent 是否在跑（Working / Waiting）。决定上下排序。
+    pub active: bool,
+    /// 展示状态：有活跃任务取最热的，否则取最近终态。
+    pub status: Status,
+    /// 该来源下所有活跃任务（最多 3 条，同屏全显示不轮播）。
+    pub tasks: Vec<Task>,
+    /// 最近终态任务（角标常驻用；开新任务时自动被活跃任务取代）。
+    pub last_terminal: Option<Task>,
+    /// 展示标题：活跃任务取第一条，否则取终态任务标题。
+    pub title: String,
+}
+
+impl AgentLine {
+    /// 角标文案：后台自定义优先，否则内置状态名。
+    pub fn label_text(&self, settings: &Settings) -> String {
+        settings.label(self.status)
+    }
+}
+
 impl Model {
     /// 重建一次派生的跟随缓存（沿用上游迁移语义）；外部 Agent 事件与设置保留。
     /// 版本 2：轮次 ID 改为时间戳格式（-u<ts>），旧的序号式 ID（-t<N>）全部作废，
     /// 否则尾读重数后的新事件会被旧任务的 seq 挡在门外。
     pub fn migrate_cache(&mut self) -> bool {
-        if self.cache_version >= 2 {
-            return false;
+        if self.cache_version < 2 {
+            self.tasks.retain(|t| t.source != "workbuddy");
+            self.cache_version = 2;
         }
-        self.tasks.retain(|t| t.source != "workbuddy");
-        self.cache_version = 2;
-        true
+        // v3：旧版只有全局 pet_skin。把它搬进 workbuddy 的 per-agent 配置，
+        // 老用户升级后宠物造型不变；豆包用内置默认的镜头喵。
+        let migrated = self.cache_version < 3;
+        if migrated {
+            self.cache_version = 3;
+            if !self.settings.agents.contains_key("workbuddy") {
+                let mut p = default_agent_profile("workbuddy");
+                p.skin = self.settings.pet_skin.clone();
+                self.settings.agents.insert("workbuddy".into(), p);
+            }
+        }
+        migrated
     }
 
     pub fn apply(&mut self, mut event: Event, source: &str, at: i64) -> Result<bool> {
@@ -524,6 +708,91 @@ impl Model {
             .or_else(|| tasks.first())
             .cloned()
     }
+    /// 按 source 聚合出同屏的 Agent 行。
+    ///
+    /// 排序只有一条规则：**有任务在跑的 Agent 在上**（与 OS 窗口焦点无关）。
+    /// 两个都在跑时按最近更新时间；都不跑时按固定顺序 workbuddy → doubao → 其他。
+    /// 关闭的 Agent 不出现在结果里，但任务仍留在模型中。
+    pub fn agent_lines(&self, now: i64) -> Vec<AgentLine> {
+        let visible = self.visible(now);
+        let mut sources: Vec<String> = vec!["workbuddy".into(), "doubao".into()];
+        for t in &visible {
+            if !sources.contains(&t.source) {
+                sources.push(t.source.clone());
+            }
+        }
+        let mut lines = Vec::new();
+        for source in sources {
+            let profile = self.settings.agent(&source);
+            if !profile.enabled {
+                continue;
+            }
+            let mut mine: Vec<Task> = visible
+                .iter()
+                .filter(|t| t.source == source)
+                .cloned()
+                .collect();
+            // 同一会话只留最新一轮，避免旧轮次把同屏撑满。
+            let mut seen = std::collections::HashSet::new();
+            mine.retain(|t| {
+                match &t.event.thread_id {
+                    Some(id) => seen.insert(id.clone()),
+                    None => true,
+                }
+            });
+            mine.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
+            let mut active: Vec<Task> = mine
+                .iter()
+                .filter(|t| t.status().active())
+                .take(3)
+                .cloned()
+                .collect();
+            // 活跃任务内部固定按时间倒序，避免心跳把它们换来换去。
+            active.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
+            let last_terminal = mine
+                .iter()
+                .find(|t| t.status().terminal())
+                .cloned();
+            let (status, title) = if let Some(first) = active.first() {
+                (first.status(), first.event.title.clone())
+            } else if let Some(last) = &last_terminal {
+                (last.status(), last.event.title.clone())
+            } else {
+                (Status::Unknown, String::new())
+            };
+            lines.push(AgentLine {
+                source,
+                name: profile.name,
+                badge: profile.badge,
+                skin: profile.skin,
+                active: !active.is_empty(),
+                status,
+                tasks: active,
+                last_terminal,
+                title,
+            });
+        }
+        // 前台优先；同级按最后活动时间；都没任务时固定顺序。
+        lines.sort_by(|a, b| {
+            b.active
+                .cmp(&a.active)
+                .then_with(|| {
+                    let ta = a.tasks.first().map(|t| t.last_active());
+                    let tb = b.tasks.first().map(|t| t.last_active());
+                    tb.cmp(&ta)
+                })
+                .then_with(|| {
+                    let order = |s: &str| match s {
+                        "workbuddy" => 0u8,
+                        "doubao" => 1,
+                        _ => 2,
+                    };
+                    order(&a.source).cmp(&order(&b.source))
+                })
+        });
+        lines
+    }
+
     /// 当前任务是否需要用户回电脑处理（等待选择）。
     pub fn needs_action(&self, now: i64) -> bool {
         self.current(now)

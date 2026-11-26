@@ -111,6 +111,14 @@ impl Grid {
         self.cells[(y * W + x) as usize] = Some(c);
     }
 
+    fn get(&self, x: i32, y: i32) -> Option<u8> {
+        if x < 0 || y < 0 || x >= W || y >= H {
+            None
+        } else {
+            self.cells[(y * W + x) as usize]
+        }
+    }
+
     fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -495,8 +503,8 @@ fn face(g: &mut Grid, state: Status, phase: usize) {
                 g.set(rx + 3 - i, top + i, WHITE);
             }
         }
-        Status::Stopped => {
-            // 闭眼：一条横线。
+        Status::Stopped | Status::Interrupted => {
+            // 闭眼：一条横线。打断与停止共用疲惫表情。
             g.rect(lx, top + 3, lx + 3, top + 3, WHITE);
             g.rect(rx, top + 3, rx + 3, top + 3, WHITE);
         }
@@ -751,6 +759,12 @@ fn badge(g: &mut Grid, state: Status, phase: usize) {
                 g.rect(dx, dy + w - 1, dx + w - 1, dy + w - 1, CLOTH);
             }
         }
+        Status::Interrupted => {
+            // 一道闪电：表示"被打断"而不是"自然睡去"。
+            for (y, x0, x1) in [(1, 26, 28), (3, 25, 27), (5, 24, 26), (7, 25, 27), (9, 24, 26)] {
+                g.rect(x0, y, x1, y, DEEP);
+            }
+        }
         Status::Unknown => {
             // 省略号：三个点必须用中灰，浅灰在小尺寸上会直接消失。
             g.set(23, 4, CLOTH);
@@ -777,6 +791,84 @@ pub fn draw(
     arms(&mut g, skin, state, phase);
     badge(&mut g, state, phase);
     g.emit(e, ox, oy, p);
+}
+
+/// 同屏精简版：把 30×40 点阵按 2×2 合并成一格，细节块随之减半，
+/// 两只宠物加起来仍稳在 Hub 的 200 元素上限内。缩小显示时这些细节
+/// 本来也看不出来，合并后反而更干净。
+pub fn draw_compact(
+    e: &mut Vec<Value>,
+    ox: i32,
+    oy: i32,
+    p: i32,
+    skin: Skin,
+    state: Option<Status>,
+    phase: usize,
+) {
+    let state = state.unwrap_or(Status::Unknown);
+    let mut g = Grid::new();
+    body(&mut g, skin, state);
+    face(&mut g, state, phase);
+    arms(&mut g, skin, state, phase);
+    badge(&mut g, state, phase);
+    // 每 2×2 取出现次数最多的颜色；并列时取更深者，保证轮廓不丢。
+    let mut small = Grid::new();
+    for sy in 0..(H / 2) {
+        for sx in 0..(W / 2) {
+            let mut counts = std::collections::BTreeMap::<u8, usize>::new();
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    if let Some(c) = g.get(sx * 2 + dx, sy * 2 + dy) {
+                        *counts.entry(c).or_insert(0) += 1;
+                    }
+                }
+            }
+            let picked = counts
+                .into_iter()
+                .max_by_key(|(c, n)| (*n, u8::MAX - *c))
+                .map(|(c, _)| c);
+            small.set(sx, sy, picked.unwrap_or(255) /* 255 = 透明 */);
+        }
+    }
+    // 直接按小格 emit（复用 Grid::emit 需要 W/H 常量，这里手写等价逻辑）。
+    let mut used = vec![false; ((W / 2) * (H / 2)) as usize];
+    let sw = W / 2;
+    let sh = H / 2;
+    for y in 0..sh {
+        for x in 0..sw {
+            let idx = (y * sw + x) as usize;
+            let Some(c) = small.cells[idx] else { continue };
+            if c == 255 || used[idx] {
+                continue;
+            }
+            let mut ww = 1;
+            while x + ww < sw && small.cells[(y * sw + x + ww) as usize] == Some(c) {
+                ww += 1;
+            }
+            let mut hh = 1;
+            'grow: while y + hh < sh {
+                for k in 0..ww {
+                    if small.cells[((y + hh) * sw + x + k) as usize] != Some(c) {
+                        break 'grow;
+                    }
+                }
+                hh += 1;
+            }
+            for dy in 0..hh {
+                for dx in 0..ww {
+                    used[((y + dy) * sw + x + dx) as usize] = true;
+                }
+            }
+            e.push(json!({
+                "type":"rect",
+                "x": ox + x * p * 2,
+                "y": oy + y * p * 2,
+                "w": ww * p * 2,
+                "h": hh * p * 2,
+                "fill": c
+            }));
+        }
+    }
 }
 
 /// 宠物在画布上的尺寸，供布局计算留白。

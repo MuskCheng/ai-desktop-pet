@@ -1,10 +1,11 @@
 # WorkBuddy 宠物
 
-**把 WorkBuddy 的实时状态放到桌角那块墨水屏上——抬头就能看见它在干活、在等你，还是要你拍板。**
+**把 WorkBuddy 与豆包工作的实时状态放到桌角那块墨水屏上——两只宠物同屏，抬头就知道谁在干活、谁做完了。**
 
 Windows 本机小工具，只读本机会话文件，局域网直连设备。不上传数据，不写系统目录，不需要账号。
+豆包状态由本机脚本/Web 后台显式推送，不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.5.2` · `MIT` · 单文件 5.8 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.6.0` · `MIT` · 单文件 5.8 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
   <img src="docs/skin-pixel.png" width="420" alt="设备上的一帧：正在工作">
@@ -12,7 +13,9 @@ Windows 本机小工具，只读本机会话文件，局域网直连设备。不
 
 <p align="center"><sub>设备上真实绘制的一帧（400×300），由 <code>preview --demo working</code> 渲染</sub></p>
 
-- **六套造型，六种表情**——像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵，设备上长按上/下直接换。
+- **双 Agent 同屏，不轮播**——WorkBuddy 与豆包工作各一只宠物，谁有任务在跑谁排上面；完成/打断角标常驻。
+- **Web 管理后台**——浏览器改每只宠物的皮肤、名字、徽章、状态文案和显示字段，不用敲命令。
+- **六套造型，六种表情**——像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵，后台为每只宠物单独选。
 - **按住确认键说话，再按一次发送**——两次确认：先粘进输入框，再回车发出，全程不碰键盘。音频不出本机。
 - **完成后翻页看总结**——AI 最后那段结论推到设备，↑↓ 翻页读完，不用切回电脑。
 - **状态自己会跟**——正在工作、等你确认、任务完成、空闲待命，不用切窗口，也不用刷手机。
@@ -24,6 +27,8 @@ Windows 本机小工具，只读本机会话文件，局域网直连设备。不
 - [快速开始](#快速开始) — 装一次就能跑，含验收清单
 - [语音输入](#语音输入) — 按住确认键说话，再按一次发送
 - [任务总结](#任务总结) — 完成后翻页看 AI 的结论
+- [双 Agent 同屏](#双-agent-同屏)
+- [Web 管理后台](#web-管理后台)
 - [六套造型](#六套造型)
 - [设备按键](#设备按键)
 - [命令速查](#命令速查)
@@ -34,6 +39,60 @@ Windows 本机小工具，只读本机会话文件，局域网直连设备。不
 - [排错](#排错)
 - [数据与卸载](#数据与卸载)
 - [开发](#开发)
+
+## 双 Agent 同屏
+
+v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠物，不再轮播、不分页。
+
+- **排序只有一条规则**：哪个 Agent 有任务在跑（正在工作 / 等你处理），它就排上面；和 OS 窗口焦点无关。
+- **完成/打断角标常驻**：Agent 没有新任务时，角标一直显示上一次的完成或打断状态，回头看一眼就知道结果。
+- **只更新状态，不更新「正在干什么」**：`detail` 与进度条/百分比都不上屏，墨水屏不再因为活动文字变化反复刷新。
+- **极端情况也全显示**：同一 Agent 的 2-3 个任务压缩在一张卡里逐行显示，第三张卡继续压缩；不靠翻页藏任务。
+- **宠物缩小**：同屏用精简点阵，两只加起来仍在设备的 200 元素预算内。
+
+本地预览双 Agent 版式：
+
+```powershell
+.\workbuddy-pet.exe preview --demo-multi --out out/multi-preview.png
+```
+
+### 豆包状态怎么来
+
+豆包工作版的会话库（`messages.db`）是加密的，日志只有底层调用，都拿不到任务状态。
+因此状态的**唯一可信来源**是本机显式推送：
+
+```powershell
+.\workbuddy-pet.exe doubao push --session "当前会话" --status working --title "整理资料"
+.\workbuddy-pet.exe doubao push --session "当前会话" --status done --title "整理资料"
+.\workbuddy-pet.exe doubao push --session "当前会话" --status interrupted --title "整理资料"
+```
+
+也可用 Web 后台的「豆包状态推送」表单，或 `POST http://127.0.0.1:18765/api/doubao`。
+窗口标题 `xxx - 豆包工作` 只用于兜底校验会话是否还在，**不用来猜完成**——窗口最小化不会被误判成结束。
+
+`.\workbuddy-pet.exe doubao status` 看队列与窗口标题识别结果。
+
+## Web 管理后台
+
+守护进程内嵌一个只监听 `127.0.0.1:18765` 的本地服务，**不新增进程、不开控制台窗口**。
+打开 <http://127.0.0.1:18765/> 即可：
+
+- **Agent 外观**：每只宠物独立选皮肤（六套内置）、改显示名称与短徽章、单独开关。
+- **显示字段**：花絮短语、上下文占用、进度条与百分比、看总结提示，各自开关。
+- **状态文案**：正在工作 / 等你处理 / 完成 / 打断等状态改成你自己的说法。
+- **其他**：跟随开关、动画、提示音、音量、总结开关。
+- **豆包状态推送**：直接在页面上推 `working / done / interrupted` 等状态。
+
+保存后写进 `state.json`，守护下一帧读回，**不用重启**。手动启动后台：
+
+```powershell
+.\workbuddy-pet.exe web                 # 默认 18765 端口
+.\workbuddy-pet.exe web --port 18766    # 换端口
+```
+
+守护默认自动启动后台；`watch --web-port 0` 可关闭。端口被占用只警告，不影响跟随。
+
+---
 
 ## 快速开始
 
@@ -217,9 +276,9 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 
 | 手势 | 作用 |
 | --- | --- |
-| 短按 上 / 下 | 翻任务；**总结页里翻页**；语音确认页里换目标会话 |
+| 短按 上 / 下 | 诊断用翻任务（同屏后日常不需要）；**总结页里翻页**；语音确认页里换目标会话 |
 | 短按 确认 | 回首页并恢复自动跟随；**总结页里退出**；语音确认页里粘贴，**已粘贴时再按一次发送** |
-| **长按 上 / 下** | 换宠物造型（六只循环，立即存盘） |
+| **长按 上 / 下** | 换 WorkBuddy 宠物造型（六只循环，立即存盘）；豆包造型请在 Web 后台改 |
 | **长按 确认** | 开始录音，松开结束（固件行为） |
 
 任务交还设备后按键到不了程序，属正常。屏幕上正显示「待办通知」时，长按确认会被固件解释成
@@ -234,7 +293,11 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `push [--demo <状态>] [--skin <id>] [--target <IP>]` | 推一帧当前画面；`--demo` 用演示数据 |
 | `preview [--demo <状态>] [--skin <id>] [--summary 页码] [--out 路径]` | 本地渲染 PNG，不连设备 |
 | `autostart on [--target <IP>]` / `off` / `status` | 开启 / 关闭跟随、查看状态 |
-| `skin list` / `skin set <id>` / `skin current` | 查看 / 切换造型（守护下一帧生效） |
+| `web [--port <端口>]` | 启动 Web 管理后台（守护默认自动启动，127.0.0.1:18765） |
+| `doubao push --session <id> --status <状态> [--title 标题]` | 推一条豆包状态（working/done/interrupted…） |
+| `doubao status` | 看豆包推送队列与窗口标题识别结果 |
+| `preview --demo-multi` | 本地渲染双 Agent 同屏预览 |
+| `skin list` / `skin set <id>` / `skin current` | 查看 / 切换 WorkBuddy 造型（守护下一帧生效） |
 | `summary on` / `off` / `show` | 开关「完成后翻页看总结」；`show` 预览分页结果 |
 | `voice doctor [--wav 路径]` | 检查语音环境，可顺带试转一段音频 |
 | `voice preview [--text 文本] [--pasted] [--out 路径]` | 本地渲染语音确认页（`--pasted` 出「已粘贴待发送」那版） |
@@ -279,6 +342,8 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `~/.workbuddy/projects/<项目>/<会话>.jsonl` | 轮次开始、提问/计划确认、助手消息状态、待办清单条目 |
 | `~/.workbuddy/logs/main.log` | `[TaskNotify] pending/completed`：提问与权限确认卡的权威信号 |
 | `~/.workbuddy/workbuddy.db` | 侧边栏会话名、上下文占用 |
+| 本机豆包推送（CLI / Web 后台写 `doubao-inbox.json`） | 你显式提供的会话名、状态、标题 |
+| 豆包窗口标题 | 只判会话是否还在，不读对话内容；**不碰加密的 `messages.db`** |
 
 **唯一的例外是任务总结**（`summary on` 时，默认开）：任务完成后读**最后一轮**助手回复的正文，
 压成纯文本、截断到 1200 字，**只放在内存里**给设备翻页看——不写 `state.json`、不进日志、
@@ -434,13 +499,17 @@ cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
 
 ```powershell
 $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
-cargo test --release        # 60 项单元测试 + 13 项集成测试（另有 1 项需真机，ignored）
+cargo test --release        # 单元 + 集成测试（另有 1 项需真机，ignored）
 cargo clippy --all-targets
 cargo build --release
 ```
 
-- 画布与版式在 `src/layout.rs`（400×300，灰阶 16 级），造型与骨架在 `src/sprite.rs`。
+- 同屏布局与卡片在 `src/layout.rs`（400×300，灰阶 16 级），造型与骨架在 `src/sprite.rs`；
+  `sprite::draw_compact` 是双 Agent 用的精简点阵，元素预算减半。
+- 多 Agent 聚合与排序在 `src/model.rs::agent_lines()`：有任务在跑的 Agent 在前，不轮播。
 - 会话状态推导在 `src/workbuddy.rs`，只读 `~/.workbuddy` 下的元数据。
+- 豆包适配器在 `src/doubao.rs`：只收显式推送 + 窗口标题兜底，不碰加密数据库。
+- Web 后台在 `src/web.rs`：零第三方 HTTP 依赖，内嵌守护，只绑 127.0.0.1。
 - 语音链路在 `src/voice.rs`，转写进程脚本见 `scripts/asr_worker.py`。
 - 发版：改 `Cargo.toml` 版本，**同时改 README 里三处**（元信息行的 `vX.Y.Z`、快速开始与
   完整部署里的下载文件名）→ 提交 → `git tag vX.Y.Z` → 上传 exe 与 `SHA256SUMS.txt`。

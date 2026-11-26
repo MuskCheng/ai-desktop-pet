@@ -1,4 +1,4 @@
-use crate::model::{Model, ProgressSource, Status, Task, TASKS_PER_PAGE};
+use crate::model::{AgentLine, Model, Status, Task};
 use crate::sprite;
 use serde_json::{json, Value};
 
@@ -69,7 +69,6 @@ fn ctx_label(model: &Model) -> Option<String> {
 
 pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
     // 总结视图优先：用户按了上下键就是明确要看这一页，别再混进任务状态。
-    // 条件同时校验「仍是完成态、文本还在」——期间任务被新轮次顶掉时要退回主界面。
     if let (Some(page), Some(t)) = (model.summary_page, model.current(now)) {
         if model.settings.summary_enabled
             && t.status() == Status::Done
@@ -78,257 +77,124 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
             return summary(&t, page).0;
         }
     }
-    let t = model.current(now);
-    let state = t.as_ref().map(|t| t.status());
-    let working = state == Some(Status::Working);
-    let animate = working && model.settings.animation;
-    let phase = if animate { frame % 6 } else { 0 };
+    render_multi(model, now, frame)
+}
+
+/// 同屏展示所有 Agent：每个 Agent 一张卡、一只宠物，前台的排上面。
+/// 不轮播、不分页：极端情况下 2-3 个任务也同时看得见。
+fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
     let mut e = vec![];
-    // 需要人处理时，界面让位给「回电脑操作」指引，不再做任务/选项导航。
-    let needs_action = state == Some(Status::Waiting);
     text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 19, 12, 260);
-    // 右上角实时/演示徽章：圆角黑底白字、加大、靠右上对齐；文字在徽章内居中
-    //（水平：2 字 28px 在 58 宽内居中；垂直：14 号字帽高约 10px，基线取 8+(22+10)/2=24）。
     rect_r(&mut e, 326, 8, 58, 22, 7, Some(0));
-    text_white(
-        &mut e,
-        if model.demo.is_some() {
-            "演示"
-        } else {
-            "实时"
-        },
-        341,
-        24,
-        14,
-        30,
-    );
-    text(&mut e, "AI 工作搭子", 16, 59, 28, 340);
-    rect(&mut e, 16, 82, 368, 0, None);
-    let active = model.running(now);
-    if active.len() > 1 && model.demo.is_none() {
-        let pages = active.len().div_ceil(TASKS_PER_PAGE);
-        let page = model
-            .selected
-            .as_ref()
-            .and_then(|key| active.iter().position(|t| &t.key() == key))
-            .unwrap_or(0)
-            / TASKS_PER_PAGE;
-        let heading = if pages > 1 {
-            format!("{} 个任务 · {}/{}", active.len(), page + 1, pages)
-        } else {
-            format!("{} 个任务", active.len())
-        };
-        text(&mut e, &heading, 20, 112, 20, 224);
-        let row_height = match active.len() {
-            2 => 62,
-            3 => 45,
-            _ => 36,
-        };
-        for (i, task) in active
-            .iter()
-            .skip(page * TASKS_PER_PAGE)
-            .take(TASKS_PER_PAGE)
-            .enumerate()
-        {
-            let y = 143 + i as i32 * row_height;
-            let title = title_lines(&task.event.title, 24, 1).join("");
-            text(&mut e, &title, 20, y, 17, 220);
-            let status = match task.event.progress {
-                Some(p) => format!("{} · {}%", task.label(), p),
-                // 无百分比时用最近活动描述补位，让每行都能回答「在干什么」。
-                None => {
-                    if task.status() == Status::Working && !task.event.detail.is_empty() {
-                        format!("{} · {}", task.label(), task.event.detail)
-                    } else {
-                        task.label().into()
-                    }
-                }
-            };
-            text(&mut e, &status, 20, y + 16, 11, 220);
-        }
+    text_white(&mut e, if model.demo.is_some() { "演示" } else { "实时" }, 341, 24, 14, 30);
+    text(&mut e, "AI 工作搭子", 16, 55, 26, 340);
+    rect(&mut e, 16, 76, 368, 0, None);
+
+    let lines = model.agent_lines(now);
+    let n = lines.len().min(3); // 屏幕最多放三张卡，超过的 Agent 会被折叠到第三行的"其他"
+    let cards = if lines.len() > 3 { 3 } else { lines.len().max(1) };
+    let area_top = 84;
+    let area_bottom = 268;
+    let gap = 6;
+    let h = (area_bottom - area_top - gap * (cards.saturating_sub(1) as i32)) / cards as i32;
+
+    if lines.is_empty() {
+        text(&mut e, "等待任务", 20, 120, 22, 260);
+        text(&mut e, "在本机 WorkBuddy 中开始一个任务", 20, 152, 16, 260);
     } else {
-        let headline = t.as_ref().map(|t| t.label()).unwrap_or("等待任务");
-        text(&mut e, headline, 20, 116, 22, 224);
-        let title = t.as_ref().map(|t| t.event.title.as_str()).unwrap_or(
-            if model.settings.follow_enabled {
-                "WorkBuddy 跟随已开启"
-            } else {
-                "本机 WorkBuddy 跟随已关闭"
-            },
-        );
-        for (line, title) in title_lines(title, 24, 3).iter().enumerate() {
-            text(&mut e, title, 20, 146 + line as i32 * 21, 18, 220);
+        for (i, line) in lines.iter().take(n).enumerate() {
+            let y = area_top + i as i32 * (h + gap);
+            agent_card(&mut e, model, line, y, h, i == 0, frame);
         }
-        // AskUserQuestion 上屏：只显示题干 + 「回电脑处理」提示，不列选项。
-        // 设备无法点击电脑上的选项，列出选项只会让人误以为能在设备上选。
-        let ask = t
-            .as_ref()
-            .filter(|t| t.status() == Status::Waiting)
-            .map(|t| t.event.detail.clone())
-            .filter(|d| {
-                !d.is_empty() && !d.starts_with("WorkBuddy 等待") && !d.starts_with("权限审批")
-            });
-        // 完成页先说结论：把总结的第一行作为「本轮任务已结束」的替代，
-        // 不用按键也能看到 AI 最后说了什么；要看全文再按下键翻页。
-        let summary_head = t
-            .as_ref()
-            .filter(|t| {
-                model.settings.summary_enabled
-                    && t.status() == Status::Done
-                    && !t.event.summary.is_empty()
-            })
-            .and_then(|t| t.event.summary.lines().next())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let detail = t
-            .as_ref()
-            .map(|t| {
-                if t.stale && !t.event.status.terminal() {
-                    "一段时间未收到更新".to_string()
-                } else if t.event.detail.starts_with("权限审批") {
-                    t.event.detail.clone()
-                } else if t.status() == Status::Waiting {
-                    match &ask {
-                        Some(q) => q.clone(),
-                        None => "请回到 WorkBuddy 确认".to_string(),
-                    }
-                } else if t.status() == Status::Done {
-                    match &summary_head {
-                        Some(head) => title_lines(head, 30, 1).join(""),
-                        None => "本轮任务已结束".to_string(),
-                    }
-                } else if t.status() == Status::Working {
-                    // 活动描述留给下方进度区显示，这里避免重复。
-                    "持续跟踪任务执行".to_string()
-                } else {
-                    t.event.detail.clone()
-                }
-            })
-            .unwrap_or(if model.settings.follow_enabled {
-                "在本机 WorkBuddy 中开始一个任务".to_string()
-            } else {
-                "请在网页开启跟随或接入 Agent".to_string()
-            });
-        text(
-            &mut e,
-            &title_lines(&detail, 30, 1).join(""),
-            20,
-            213,
-            13,
-            220,
-        );
-        // 题干放不下时的第二行（指引框上方，13 号字基线 230 不碰到框顶 240）。
-        if let Some(q) = &ask {
-            let lines = title_lines(q, 30, 2);
-            if lines.len() > 1 {
-                text(&mut e, &lines[1], 20, 230, 13, 220);
-            }
-        }
-        // 需要人处理时：圆角黑底白字徽章，一句话说清去哪确认；整体靠左对齐。
-        if needs_action {
-            rect_r(&mut e, 18, 238, 122, 24, 7, Some(0));
-            text_white(&mut e, "请回到电脑确认", 30, 255, 14, 106);
-        }
-        // 需要人处理时不画进度区：那条指引才是这一刻唯一要说的事。
-        let progress = t.as_ref().filter(|_| !needs_action).and_then(|t| {
-            t.event
-                .progress
-                .map(|p| (p, t.event.progress_source, t.event.progress_steps))
-        });
-        match progress {
-            Some((p, source, steps)) => {
-                rect(&mut e, 20, 228, 212, 13, None);
-                if p > 0 {
-                    rect(
-                        &mut e,
-                        23,
-                        231,
-                        (206u32 * p as u32 / 100) as i32,
-                        7,
-                        Some(0),
-                    );
-                }
-                // 来源不同，措辞必须不同：清单完成度不是 Agent 上报的进度。
-                let label = match (source, steps) {
-                    (ProgressSource::Todo, Some((done, total))) => {
-                        format!("任务清单 {done}/{total} · {p}%")
-                    }
-                    (ProgressSource::Todo, None) => format!("任务清单完成度 {p}%"),
-                    (ProgressSource::Agent, _) => format!("Agent 上报进度 {p}%"),
-                };
-                text(&mut e, &label, 20, 258, 12, 218);
-            }
-            // 没有可核对的百分比时，进度条区域改为文字描述当前实施状态
-            //（来自最近一次工具活动，只取工具名，不含任何参数或正文）。
-            None if working => {
-                let activity = t
-                    .as_ref()
-                    .map(|t| t.event.detail.as_str())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("处理中，暂无活动明细");
-                text(
-                    &mut e,
-                    &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
-                    20,
-                    236,
-                    14,
-                    300,
-                );
-            }
-            None => {}
+        if lines.len() > n {
+            let rest: Vec<&str> = lines[n..].iter().map(|l| l.name.as_str()).collect();
+            text(&mut e, &format!("另有 {} 个 Agent：{}", lines.len() - n, rest.join("、")),
+                 20, 258, 11, 360);
         }
     }
-    // 图鉴造型：30×40 点阵、4 倍像素，落在右侧 120×160 的区域。
-    // 形象、服装与道具由 sprite 按 skin 画，这里只决定位置与动画拍。
-    let skin = sprite::Skin::parse(&model.settings.pet_skin).unwrap_or_default();
-    sprite::draw(&mut e, 254, 98, 4, skin, state, phase);
 
     rect(&mut e, 16, 271, 368, 0, None);
-    // 左下角：当前展示会话的上下文占用（读 WorkBuddy 的 session_usage.used/size）。
-    // 选它的原因：本地精确可读、实时更新，且直接决定「还能聊多久」——
-    // 云端积分余额本地拿不到，手填快照会失真，已下线。
-    let source = match t
-        .as_ref()
-        .map(|t| (t.source.as_str(), t.event.agent.as_str()))
-    {
-        Some(("demo", _)) => "演示数据".to_string(),
-        Some(("workbuddy", _)) => match ctx_label(model) {
-            Some(label) => label,
-            None => "WorkBuddy 本机".to_string(),
-        },
-        Some((_, agent)) if !agent.is_empty() => agent.to_string(),
-        _ => "Agent 上报".to_string(),
-    };
-    text(&mut e, &source, 16, 285, 11, 143);
-    // 右下角：等待确认时保持回电脑指引；其余显示随任务变动轮换的花絮短语
-    // （WorkBuddy UI 的等待文案是前端随机的，磁盘拿不到，这里是同风格同步换）。
-    let quip = if model.quip.is_empty() {
-        "跟随中"
-    } else {
-        model.quip.as_str()
-    };
-    // 完成态且这一轮有总结时，右下角改成明确的入口：不说「按哪个键」，
-    // 用户根本不知道屏幕还能往下翻（设备只有三个键，没有提示就等于没有）。
-    let can_summary = model.settings.summary_enabled
-        && model.summary_page.is_none()
-        && t.as_ref()
-            .is_some_and(|t| t.status() == Status::Done && !t.event.summary.is_empty());
-    text_right(
-        &mut e,
-        if needs_action {
-            "设备仅作提示"
-        } else if can_summary {
-            "↓ 看总结"
+    if model.settings.fields.context {
+        if let Some(label) = ctx_label(model) {
+            text(&mut e, &label, 16, 285, 11, 143);
         } else {
-            quip
-        },
-        170,
-        285,
-        11,
-        214,
-    );
+            text(&mut e, "WorkBuddy 本机", 16, 285, 11, 143);
+        }
+    }
+    if model.settings.fields.quip {
+        let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
+        let can_summary = model.settings.fields.summary_hint
+            && model.settings.summary_enabled
+            && model.summary_page.is_none()
+            && model.current(now).is_some_and(|t| t.status() == Status::Done && !t.event.summary.is_empty());
+        let need_action = lines.iter().any(|l| l.status == Status::Waiting);
+        text_right(&mut e,
+            if need_action { "设备仅作提示" } else if can_summary { "↓ 看总结" } else { quip },
+            170, 285, 11, 214);
+    }
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
+
+/// 一张 Agent 卡：左侧文案区，右侧宠物。前台卡加粗边框和"前台"角标。
+fn agent_card(
+    e: &mut Vec<Value>,
+    model: &Model,
+    line: &AgentLine,
+    y: i32,
+    h: i32,
+    foreground: bool,
+    frame: usize,
+) {
+    // 卡片边框：前台用深色，后台用中灰。
+    rect_r(e, 16, y, 368, h, 6, Some(if foreground { 0 } else { 170 }));
+    rect_r(e, 17, y + 1, 366, h - 2, 5, Some(255));
+
+    // 左侧：Agent 名 + 短徽章 + 状态角标。名字与状态同一行，省出任务行空间。
+    let badge = if line.badge.trim().is_empty() { "AI" } else { &line.badge };
+    text(e, &format!("[{}] {}", badge, line.name), 24, y + 20, 14, 150);
+    let label = line.label_text(&model.settings);
+    let needs_action = line.status == Status::Waiting;
+    let label_x = 176;
+    let label_y = y + 20;
+    if needs_action {
+        rect_r(e, label_x - 4, label_y - 14, 96, 21, 6, Some(0));
+        text_white(e, &label, label_x + 4, label_y, 12, 82);
+        text(e, "请回到电脑确认", 24, y + h - 16, 12, 210);
+    } else {
+        text(e, &label, label_x, label_y, 13, 96);
+    }
+
+    // 任务标题：同 Agent 最多 3 条一起显示，不轮播。
+    // 卡片越矮，每行字数越少，保证极端三任务时不重叠。
+    let row_start = y + 38;
+    let title_width = 26;
+    let available_rows = ((y + h - 4 - row_start) / 14).max(0) as usize;
+    let shown = line.tasks.iter().take(available_rows.min(3)).collect::<Vec<_>>();
+    if shown.is_empty() && !line.title.is_empty() {
+        let text_lines = title_lines(&line.title, title_width, 2);
+        for (i, t) in text_lines.iter().enumerate() {
+            text(e, t, 24, row_start + i as i32 * 16, 13, 214);
+        }
+    } else {
+        for (i, task) in shown.iter().enumerate() {
+            let t = title_lines(&task.event.title, title_width, 1).join("");
+            text(e, &format!("· {t}"), 24, row_start + i as i32 * 14, 12, 214);
+        }
+    }
+
+    // 右侧宠物：同屏用精简点阵，两只加起来仍在元素预算内。
+    let state = line.status;
+    let animate = state == Status::Working && model.settings.animation;
+    let phase = if animate { frame % 6 } else { 0 };
+    let skin = sprite::Skin::parse(&line.skin).unwrap_or_default();
+    // draw_compact 把点阵 2×2 合并，实际高度 = (SIZE_H/2) * p * 2 = SIZE_H * p。
+    // p=2 时 80 高，能稳稳放进 89 高的卡；p=3 会溢出到下张卡。
+    let pet_size = if h >= 110 { 3 } else { 2 };
+    let px = 298;
+    let py = y + (h - sprite::SIZE_H * pet_size) / 2;
+    sprite::draw_compact(e, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+}
+
 
 /// 总结一页放几行、每行几个汉字。
 ///
@@ -637,88 +503,51 @@ mod tests {
     }
 
     #[test]
-    fn fixed_rows_survive_heartbeats_selection_and_time() {
-        for count in [2usize, 3, 4, 5, 9, 10] {
+    fn same_screen_shows_all_tasks_without_pagination() {
+        for count in [1usize, 2, 3] {
             let mut m = Model::default();
             for i in 0..count {
                 m.apply(
                     crate::model::Event {
-                        task_id: format!("task-{i:03}"),
-                        thread_id: None,
+                        task_id: format!("task-{i}"),
+                        thread_id: Some(format!("chat-{i}")),
                         seq: 1,
                         status: Status::Working,
                         title: format!("任务名称{i}"),
-                        detail: String::new(),
+                        detail: "正在执行命令".into(),
                         progress: None,
-                        progress_source: crate::model::ProgressSource::Agent,
+                        progress_source: crate::model::ProgressSource::Todo,
                         progress_steps: None,
-                        agent: "Test".into(),
+                        agent: "WorkBuddy".into(),
                         summary: String::new(),
                     },
-                    "agent",
+                    "workbuddy",
                     1,
                 )
                 .unwrap();
             }
-            // apply 会轮换右下角花絮短语；本测试只关心行序，先冻结它。
             m.quip = "测试花絮".into();
-            let baseline = draw(&m, 1, 0);
-            assert_eq!(baseline, draw(&m, 60, 0), "no automatic rotation");
-            let mut heartbeat = m.running(1)[0].event.clone();
-            heartbeat.seq = 2;
-            m.apply(heartbeat, "agent", 61).unwrap();
+            let v = draw(&m, 2, 0);
+            let s = v.to_string();
+            // 不再分页：所有任务同屏出现，没有 "x/y" 页码。
+            for i in 0..count {
+                assert!(s.contains(&format!("任务名称{i}")), "任务 {i} 必须同屏可见；scene={s}");
+            }
+            assert!(!s.contains(" 1/2"), "不允许轮播页码");
+            assert!(!v.to_string().contains('%'), "活动描述与百分比都不上屏");
+            let e = v["elements"].as_array().unwrap();
+            assert!(e.len() <= 200, "同屏元素不能超 Hub 上限，实际 {}", e.len());
+            // 心跳不改动画面（无轮播、无活动行）。
+            let baseline = draw(&m, 2, 0);
+            let mut hb = m.tasks[0].event.clone();
+            hb.seq = 2;
+            m.apply(hb, "workbuddy", 61).unwrap();
             m.quip = "测试花絮".into();
-            assert_eq!(baseline, draw(&m, 61, 0), "heartbeat must not reorder rows");
-            let pages = count.div_ceil(TASKS_PER_PAGE);
-            for page in 0..pages {
-                let v = draw(&m, 62, 0);
-                let e = v["elements"].as_array().unwrap();
-                let titles: Vec<_> = e
-                    .iter()
-                    .filter(|e| {
-                        e["content"]
-                            .as_str()
-                            .is_some_and(|s| s.starts_with("任务名称"))
-                    })
-                    .collect();
-                assert_eq!(
-                    titles.len(),
-                    (count - page * TASKS_PER_PAGE).min(TASKS_PER_PAGE)
-                );
-                for (row, title) in titles.iter().enumerate() {
-                    assert_eq!(
-                        title["content"],
-                        format!("任务名称{}", page * TASKS_PER_PAGE + row)
-                    );
-                }
-                assert!(titles
-                    .windows(2)
-                    .all(|w| w[0]["y"].as_i64() < w[1]["y"].as_i64()));
-                assert!(!v.to_string().contains('%'));
-                assert!(e.len() <= 200);
-                if pages > 1 {
-                    m.cycle(1, 62);
-                }
-            }
-            assert_eq!(baseline, draw(&m, 62, 0), "page navigation wraps");
-            m.selected = Some(m.running(62)[1].key());
-            if count <= TASKS_PER_PAGE {
-                assert_eq!(
-                    baseline,
-                    draw(&m, 62, 0),
-                    "selection keeps all rows visible"
-                );
-            } else {
-                m.selected = None;
-                m.cycle(-1, 62);
-                assert!(draw(&m, 62, 0)
-                    .to_string()
-                    .contains(&format!("{}/{}", pages, pages)));
-            }
+            assert_eq!(baseline, draw(&m, 61, 0), "心跳不应刷新画面");
         }
     }
     #[test]
-    fn no_progress_shows_activity_text_instead_of_bar() {
+    fn detail_and_progress_never_shown() {
         let mut m = Model::default();
         m.apply(
             crate::model::Event {
@@ -728,9 +557,9 @@ mod tests {
                 status: Status::Working,
                 title: "接入宠物".into(),
                 detail: "正在执行命令".into(),
-                progress: None,
+                progress: Some(60),
                 progress_source: crate::model::ProgressSource::Todo,
-                progress_steps: None,
+                progress_steps: Some((3, 5)),
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -738,26 +567,12 @@ mod tests {
             1,
         )
         .unwrap();
-        let v = draw(&m, 2, 0);
-        let s = v.to_string();
-        assert!(
-            s.contains("当前实施状态：正在执行命令"),
-            "进度区应显示活动描述"
-        );
-        assert!(s.contains("持续跟踪任务执行"), "detail 行不应与进度区重复");
-        assert!(!s.contains('%'), "无清单时不得出现百分比");
-
-        // 有清单时仍是进度条 + 可核对分母，且不再出现状态文字。
-        let mut ev = m.current(2).unwrap().event;
-        ev.seq = 2;
-        ev.progress = Some(43);
-        ev.progress_steps = Some((3, 7));
-        m.apply(ev, "workbuddy", 2).unwrap();
-        let s = draw(&m, 3, 0).to_string();
-        assert!(s.contains("任务清单 3/7 · 43%"));
-        assert!(!s.contains("当前实施状态"));
+        let s = draw(&m, 2, 0).to_string();
+        assert!(!s.contains("正在执行命令"), "detail 不上屏：减少闪烁");
+        assert!(!s.contains('%'), "进度百分比不上屏");
+        assert!(!s.contains("3/5"), "清单分母不上屏");
+        assert!(s.contains("接入宠物"), "任务标题仍要看得见");
     }
-
     #[test]
     fn bottom_bar_shows_credits_and_quip() {
         let mut m = Model::default();
@@ -814,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn waiting_shows_question_and_call_to_action() {
+    fn waiting_shows_call_to_action() {
         let mut m = Model::default();
         m.apply(
             crate::model::Event {
@@ -835,11 +650,42 @@ mod tests {
         )
         .unwrap();
         let v = draw(&m, 2, 0).to_string();
-        assert!(v.contains("采用哪种推送策略？"), "题干应上屏");
+        assert!(v.contains("等你处理"), "状态角标要在");
         assert!(v.contains("请回到电脑确认"), "要有回电脑的指引");
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
-        assert!(!v.contains("【"), "不再渲染选项高亮");
-        assert!(!v.contains("上下选选项"), "不再提示用上下键选选项");
+        assert!(!v.contains("采用哪种推送策略？"), "题干 detail 不上屏");
+    }
+    #[test]
+    fn two_agents_same_screen_stays_within_element_budget() {
+        let mut m = Model::default();
+        m.apply(crate::model::Event {
+            task_id: "wb-1".into(), thread_id: Some("wb-chat".into()), seq: 1,
+            status: Status::Working, title: "整理知识库索引".into(),
+            detail: String::new(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", 1).unwrap();
+        m.apply(crate::model::Event {
+            task_id: "db-1".into(), thread_id: Some("db-chat".into()), seq: 1,
+            status: Status::Done, title: "整理阅读笔记".into(),
+            detail: String::new(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "豆包工作".into(), summary: String::new(),
+        }, "doubao", 1).unwrap();
+        for frame in 0..6 {
+            let v = draw(&m, 2, frame);
+            let s = v.to_string();
+            assert!(s.contains("WorkBuddy") && s.contains("豆包工作"), "两只 Agent 都要同屏");
+            let e = v["elements"].as_array().unwrap();
+            assert!(e.len() <= 200, "双 Agent 元素超限：{}", e.len());
+            for el in e {
+                assert!(el["x"].as_i64().unwrap() >= 0);
+                assert!(el["y"].as_i64().unwrap() < 300);
+            }
+        }
+        // 前台排序：WorkBuddy 在跑、豆包完成 → WorkBuddy 的卡片在上。
+        let lines = m.agent_lines(2);
+        assert_eq!(lines[0].source, "workbuddy", "有任务在跑的 Agent 要排上面");
     }
 
     #[test]

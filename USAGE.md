@@ -1,6 +1,6 @@
 # workbuddy-pet — 使用说明
 
-[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，跟随本机 WorkBuddy。
+[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy 与豆包工作双 Agent 同屏。
 
 **第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 改名 → `init` → 验收四行），
 装不上时看 [README 的前置条件与排错](README.md#前置条件与常见坑)。这份文档是完整命令与行为细节，供查阅。
@@ -13,18 +13,23 @@
 | 上游（Hub 版） | 本机版（workbuddy-pet） |
 |---|---|
 | ZECTRIX Hub 负责渲染/连接/音频 | 直接用 [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) 局域网直连 |
-| 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy** |
+| 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**，并支持 **豆包工作** 显式推送 |
 | macOS aarch64 | Windows x64（本机验证） |
+| 单宠物轮播 | 双宠物同屏，前台在上、完成/打断角标常驻 |
+| 无配置界面 | 内嵌 Web 管理后台（127.0.0.1:18765） |
 
 ## 状态来源
 
-只读三处本机数据，全部只取元数据，**不读取、不保存、不上传对话正文、推理、工具参数或代码**：
+WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不保存、不上传对话正文、推理、工具参数或代码**：
 
 | 来源 | 取什么 |
 |---|---|
 | `%USERPROFILE%\.workbuddy\projects\<项目>\<会话>.jsonl` | 轮次开始、`AskUserQuestion`/`ExitPlanMode`、助手消息状态、`todo_write` 清单条目 |
 | `%USERPROFILE%\.workbuddy\logs\main.log` | `[TaskNotify] pending/completed`：提问与**权限确认卡**的权威信号 |
 | `%USERPROFILE%\.workbuddy\workbuddy.db` | `sessions`（侧边栏会话名）、`session_usage`（上下文占用） |
+
+豆包工作另走一条独立通道（详见 [双 Agent 同屏](#双-agent-同屏)）：只接收你显式推送的会话名/状态/标题，
+以及窗口标题 `xxx - 豆包工作` 用于兜底判断会话是否还在。**不读加密的 `messages.db`，不读对话内容。**
 
 状态映射（只认明确记录，不做推测）：
 
@@ -42,6 +47,92 @@
 - `上报 65%`——Agent 通过事件接口主动上报；未知进度不生成百分比
 - 清单按轮次计，新轮次从零开始；进度变化本身就是一次画面变化
 
+## 双 Agent 同屏
+
+### 画面规则
+
+- 每个 Agent 一张卡、一只宠物：WorkBuddy 与豆包工作同屏，**不轮播、不分页**。
+- **排序**：有任务在跑（`working` / `waiting`）的 Agent 在上；和 OS 窗口焦点无关。
+  两个都在跑时按最近更新时间；都不跑时固定 WorkBuddy → 豆包。
+- **角标常驻**：Agent 最近一次终态（完成 / 打断 / 出错 / 停止）一直挂在卡上，
+  直到该 Agent 有新任务（新的 `working`）才被取代。避免"做完一闪就看不见"。
+- **抗闪烁**：`detail`（正在干什么）和进度条/百分比**都不渲染**。
+  只有状态、标题、Agent 名和自定义角标会触发重绘。
+- **极端情况**：同一 Agent 的多个活跃任务逐行压缩显示（最多 3 行），
+  行高随卡高自适应；超过 3 个 Agent 时第三行折叠为"另有 N 个 Agent"。
+
+### 豆包状态来源
+
+豆包工作的 `messages.db` 是加密的（有 `db-newkey-mark`，文件头不是 SQLite），
+底层日志只有 SDK 调用记录，**都拿不到任务状态**。所以：
+
+- **唯一可信来源**：本机显式推送，写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`。
+- **兜底**：`voice::list_windows()` 里 `xxx - 豆包工作` 的标题只用于判断会话是否还在，
+  标题消失不猜完成，交给 `stale_minutes` 规则处理。窗口最小化不会被误判成结束。
+
+推送方式一（CLI）：
+
+```bat
+workbuddy-pet doubao push --session chat-1 --status working --title "整理资料"
+workbuddy-pet doubao push --session chat-1 --status done --title "整理资料"
+workbuddy-pet doubao push --session chat-1 --status interrupted --title "整理资料"
+workbuddy-pet doubao status
+```
+
+推送方式二（HTTP）：
+
+```bat
+curl -X POST http://127.0.0.1:18765/api/doubao -H "Content-Type: application/json" -d "{"session":"chat-1","status":"working","title":"整理资料"}"
+```
+
+`status` 可用值：`working` / `waiting` / `done` / `error` / `stopped` / `interrupted` / `unknown`
+（部分别名也接受：`completed`、`canceled`、`aborted` 等，见 `Status::parse`）。
+`seq` 省略时用当前 Unix 毫秒；守护只处理 `seq > last_seq` 的推送，重启不重放。
+
+### 本地预览
+
+```bat
+workbuddy-pet preview --demo-multi --out out/multi-preview.png
+workbuddy-pet preview --demo-multi --scene
+```
+
+`--demo-multi` 只在内存里注入两条示例任务（WorkBuddy 在跑、豆包刚完成），
+不碰真实会话、不写 state.json。
+
+## Web 管理后台
+
+守护进程内嵌一个只监听 `127.0.0.1:18765` 的 HTTP 服务：不新增进程、不开控制台窗口，
+和守护同生共死。端口被占用只警告，不影响跟随。
+
+```bat
+workbuddy-pet web                     :: 单独启动（默认 18765）
+workbuddy-pet web --port 18766        :: 换端口
+workbuddy-pet watch --web-port 0      :: 守护里关闭后台
+```
+
+浏览器打开 `http://127.0.0.1:18765/`，可自定义：
+
+| 分组 | 内容 |
+| --- | --- |
+| Agent 外观 | 每只宠物独立选皮肤（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`）、改名称、改短徽章、单独开关显示 |
+| 显示字段 | 花絮短语、上下文占用、进度条与百分比、看总结提示，四个开关 |
+| 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
+| 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量 |
+| 豆包推送 | 直接在页面上推状态，不必敲命令 |
+
+接口（均为本机）：
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| `GET` | `/api/config` | 读当前 Settings |
+| `POST` | `/api/config` | 局部更新配置（只提交要改的字段） |
+| `GET` | `/api/agents` | 看两个 Agent 的当前展示配置与字段开关 |
+| `POST` | `/api/doubao` | 推一条豆包状态 |
+| `GET` | `/api/health` | 健康检查 |
+
+配置写进 `state.json`，守护每帧读回（见 `main.rs::disk_settings`），**无需重启**。
+`skin set` 与设备长按换肤只改 WorkBuddy 的皮肤，豆包皮肤在后台改。
+
 ## 构建
 
 只在想改代码或自己出包时才需要；**只想用的话直接下 Release 的 exe，跳过本节**。
@@ -49,7 +140,7 @@
 ```powershell
 cd workbuddy-pet
 $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
-cargo test  --locked --release      # 60 项单元 + 13 项集成；1 项需真机，ignored
+cargo test  --locked --release      # 单元 + 集成；1 项需真机，ignored
 cargo build --locked --release
 ```
 
@@ -63,8 +154,14 @@ cargo build --locked --release
 ```bat
 workbuddy-pet init                               首次引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
 workbuddy-pet sessions                           列出本机会话及推导状态与清单进度（诊断）
-workbuddy-pet skin list|set <id>|current         查看/切换 Buddy 图鉴造型（守护下一帧生效）
-                                                 设备上长按上/下键也能换：短按翻任务、长按换造型
+workbuddy-pet skin list|set <id>|current         查看/切换 WorkBuddy 造型（守护下一帧生效）
+                                                 设备上长按上/下键也能换：短按诊断用翻任务、长按换造型
+                                                 豆包造型在 Web 后台单独选
+workbuddy-pet web [--port 18766]                 启动 Web 管理后台（守护默认自动启动，只绑 127.0.0.1:18765）
+workbuddy-pet doubao push --session <id>         推一条豆包状态：--status working|done|interrupted
+                      --status <状态> [--title 标题]
+workbuddy-pet doubao status                      看豆包推送队列与窗口标题识别结果
+workbuddy-pet preview --demo-multi               本地渲染双 Agent 同屏预览（不写 state.json）
 workbuddy-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
 workbuddy-pet voice doctor [--wav 路径]          语音自检：解释器/脚本/模型就绪耗时，可试转一段
@@ -103,9 +200,13 @@ workbuddy-pet forget                             删除本机状态缓存
 `latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）。`skin list` 看全部，`skin set astro` 或
 `skin set 星际喵` 切换，`skin current` 查当前。
 
-选中值存在 `state.json` 的 `model.settings.pet_skin`。守护每帧从磁盘读一次，所以换肤
-**不用重启守护、不用重新 `autostart on`**；如果是另一个进程刚写的，`save_store` 的合并
-会以磁盘值为准，不会被守护内存里的旧快照盖回去。旧配置没有这个字段时默认 `pixel`。
+选中值存在 `state.json` 的 `model.settings.pet_skin`，并同步到
+`model.settings.agents["workbuddy"].skin`（同屏布局读的是后者）。守护每帧从磁盘读一次，
+所以换肤**不用重启守护、不用重新 `autostart on`**。旧配置没有这个字段时默认 `pixel`。
+
+v0.6.0 起豆包有独立造型，默认镜头喵（`lens`）。CLI 与设备按键只改 WorkBuddy 的皮肤；
+给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。两套皮肤互不影响，
+也都不会被对方的操作覆盖。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。
