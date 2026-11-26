@@ -156,7 +156,8 @@ pub fn title_session(windows: &[String]) -> Option<String> {
             .and_then(|s| s.split_once('"').map(|(t, _)| t))
             .unwrap_or(title);
         let name = title.split(" - 豆包工作").next().unwrap_or(title).trim();
-        if !name.is_empty() {
+        // 窗口标题就是「豆包工作」本身时没有会话名，别把它当成一个会话。
+        if !name.is_empty() && name != "豆包工作" {
             return Some(name.to_string());
         }
     }
@@ -206,6 +207,11 @@ mod tests {
         ];
         assert_eq!(title_session(&wins).as_deref(), Some("整理阅读笔记？"));
         assert_eq!(title_session(&["WorkBuddy".into()]), None);
+        // 主窗口标题只有「豆包工作」时，没有会话名可拿。
+        assert_eq!(
+            title_session(&[r#"Chrome_WidgetWin_1 title="豆包工作" (0, 0) 800×600 iconic=false"#.into()]),
+            None
+        );
     }
 
     #[test]

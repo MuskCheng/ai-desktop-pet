@@ -91,25 +91,40 @@ fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
     rect(&mut e, 16, 76, 368, 0, None);
 
     let lines = model.agent_lines(now);
-    let n = lines.len().min(3); // 屏幕最多放三张卡，超过的 Agent 会被折叠到第三行的"其他"
-    let cards = if lines.len() > 3 { 3 } else { lines.len().max(1) };
+    let n = lines.len().min(3); // 屏幕最多放三张卡，超过的 Agent 会被折叠到第三行之外
     let area_top = 84;
     let area_bottom = 268;
     let gap = 6;
-    let h = (area_bottom - area_top - gap * (cards.saturating_sub(1) as i32)) / cards as i32;
+    // 空闲 Agent 压成一条细栏：只留名字、状态和小宠物，把高度让给在跑的任务。
+    // 有历史终态（完成/打断角标常驻）的 Agent 不算空闲，仍给正常卡。
+    const IDLE_H: i32 = 44;
+    let idle_count = lines.iter().take(n).filter(|l| l.idle).count();
+    let full_count = n - idle_count;
+    let usable = area_bottom - area_top - gap * (n as i32 - 1).max(0);
+    let full_h = if full_count > 0 {
+        ((usable - IDLE_H * idle_count as i32) / full_count as i32).max(56)
+    } else {
+        64
+    };
 
     if lines.is_empty() {
         text(&mut e, "等待任务", 20, 120, 22, 260);
         text(&mut e, "在本机 WorkBuddy 中开始一个任务", 20, 152, 16, 260);
     } else {
+        let mut y = area_top;
         for (i, line) in lines.iter().take(n).enumerate() {
-            let y = area_top + i as i32 * (h + gap);
-            agent_card(&mut e, model, line, y, h, i == 0, frame);
+            let h = if line.idle { IDLE_H } else { full_h };
+            // 前台 = 有活跃任务且排在第一张；空闲卡不标前台。
+            agent_card(&mut e, model, line, y, h, line.active && i == 0, frame);
+            y += h + gap;
         }
         if lines.len() > n {
             let rest: Vec<&str> = lines[n..].iter().map(|l| l.name.as_str()).collect();
             text(&mut e, &format!("另有 {} 个 Agent：{}", lines.len() - n, rest.join("、")),
                  20, 258, 11, 360);
+        } else if full_count == 0 {
+            text(&mut e, "等待任务", 20, 200, 18, 360);
+            text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 226, 13, 360);
         }
     }
 
@@ -145,6 +160,8 @@ fn agent_card(
     foreground: bool,
     frame: usize,
 ) {
+    // 细栏：44 高的空闲卡只放一行，宠物也缩到最小。
+    let compact = h <= 48;
     // 卡片边框：前台用深色，后台用中灰。
     rect_r(e, 16, y, 368, h, 6, Some(if foreground { 0 } else { 170 }));
     rect_r(e, 17, y + 1, 366, h - 2, 5, Some(255));
@@ -159,26 +176,30 @@ fn agent_card(
     if needs_action {
         rect_r(e, label_x - 4, label_y - 14, 96, 21, 6, Some(0));
         text_white(e, &label, label_x + 4, label_y, 12, 82);
-        text(e, "请回到电脑确认", 24, y + h - 16, 12, 210);
+        if !compact {
+            text(e, "请回到电脑确认", 24, y + h - 16, 12, 210);
+        }
     } else {
         text(e, &label, label_x, label_y, 13, 96);
     }
 
     // 任务标题：同 Agent 最多 3 条一起显示，不轮播。
-    // 卡片越矮，每行字数越少，保证极端三任务时不重叠。
-    let row_start = y + 38;
-    let title_width = 26;
-    let available_rows = ((y + h - 4 - row_start) / 14).max(0) as usize;
-    let shown = line.tasks.iter().take(available_rows.min(3)).collect::<Vec<_>>();
-    if shown.is_empty() && !line.title.is_empty() {
-        let text_lines = title_lines(&line.title, title_width, 2);
-        for (i, t) in text_lines.iter().enumerate() {
-            text(e, t, 24, row_start + i as i32 * 16, 13, 214);
-        }
-    } else {
-        for (i, task) in shown.iter().enumerate() {
-            let t = title_lines(&task.event.title, title_width, 1).join("");
-            text(e, &format!("· {t}"), 24, row_start + i as i32 * 14, 12, 214);
+    // 卡片越矮，每行字数越少，保证极端三任务时不重叠。细栏不画任务行。
+    if !compact {
+        let row_start = y + 38;
+        let title_width = 26;
+        let available_rows = ((y + h - 4 - row_start) / 14).max(0) as usize;
+        let shown = line.tasks.iter().take(available_rows.min(3)).collect::<Vec<_>>();
+        if shown.is_empty() && !line.title.is_empty() {
+            let text_lines = title_lines(&line.title, title_width, 2);
+            for (i, t) in text_lines.iter().enumerate() {
+                text(e, t, 24, row_start + i as i32 * 16, 13, 214);
+            }
+        } else {
+            for (i, task) in shown.iter().enumerate() {
+                let t = title_lines(&task.event.title, title_width, 1).join("");
+                text(e, &format!("· {t}"), 24, row_start + i as i32 * 14, 12, 214);
+            }
         }
     }
 
@@ -188,9 +209,14 @@ fn agent_card(
     let phase = if animate { frame % 6 } else { 0 };
     let skin = sprite::Skin::parse(&line.skin).unwrap_or_default();
     // draw_compact 把点阵 2×2 合并，实际高度 = (SIZE_H/2) * p * 2 = SIZE_H * p。
-    // p=2 时 80 高，能稳稳放进 89 高的卡；p=3 会溢出到下张卡。
-    let pet_size = if h >= 110 { 3 } else { 2 };
-    let px = 298;
+    // p=1 → 30×40，正好放进 44 高的细栏；p=2 → 60×80；p=3 → 90×120。
+    let (pet_size, px) = if compact {
+        (1, 344)
+    } else if h >= 110 {
+        (3, 288)
+    } else {
+        (2, 298)
+    };
     let py = y + (h - sprite::SIZE_H * pet_size) / 2;
     sprite::draw_compact(e, px, py.max(y + 2), pet_size, skin, Some(state), phase);
 }
