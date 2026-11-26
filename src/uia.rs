@@ -154,6 +154,18 @@ pub fn idle_seconds() -> Option<u64> {
     imp::idle_seconds()
 }
 
+/// 窗口的 UIA 后代节点数。比 `dump_window` 轻量得多——只取计数、
+/// 不读属性，用来判断豆包是否正在生成（生成时文字流入会让节点数持续增长）。
+pub fn descendant_count(needle: &str) -> Option<usize> {
+    imp::descendant_count(needle)
+}
+
+/// 找到标题含 `needle` 的窗口并返回完整标题（前台无关）。
+/// 豆包在后台生成时前台标题拿不到，用它读会话名。
+pub fn window_title_matching(needle: &str) -> Option<String> {
+    imp::window_title_matching(needle)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -184,7 +196,12 @@ mod imp {
 
     /// 诊断通道：同样是「独占 COM 的常驻线程」，避免每次探测都重开 COM。
     /// 参数是窗口标题关键字，这样同一个线程也能摊平豆包等其它客户端的窗口。
-    static DUMP: OnceLock<Sender<(String, Sender<Vec<Node>>)>> = OnceLock::new();
+    enum DumpReq {
+        Nodes(String, Sender<Vec<Node>>),
+        Count(String, Sender<Option<usize>>),
+        Title(String, Sender<Option<String>>),
+    }
+    static DUMP: OnceLock<Sender<DumpReq>> = OnceLock::new();
 
     pub fn dump_nodes() -> Vec<Node> {
         dump_window("WorkBuddy")
@@ -193,7 +210,7 @@ mod imp {
     pub fn dump_window(needle: &str) -> Vec<Node> {
         let tx = DUMP.get_or_init(spawn_dump).clone();
         let (reply_tx, reply_rx) = mpsc::channel();
-        if tx.send((needle.to_string(), reply_tx)).is_err() {
+        if tx.send(DumpReq::Nodes(needle.to_string(), reply_tx)).is_err() {
             return vec![];
         }
         reply_rx
@@ -201,8 +218,26 @@ mod imp {
             .unwrap_or_default()
     }
 
-    fn spawn_dump() -> Sender<(String, Sender<Vec<Node>>)> {
-        let (tx, rx) = mpsc::channel::<(String, Sender<Vec<Node>>)>();
+    pub fn descendant_count(needle: &str) -> Option<usize> {
+        let tx = DUMP.get_or_init(spawn_dump).clone();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(DumpReq::Count(needle.to_string(), reply_tx)).is_err() {
+            return None;
+        }
+        reply_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    }
+
+    pub fn window_title_matching(needle: &str) -> Option<String> {
+        let tx = DUMP.get_or_init(spawn_dump).clone();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(DumpReq::Title(needle.to_string(), reply_tx)).is_err() {
+            return None;
+        }
+        reply_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    }
+
+    fn spawn_dump() -> Sender<DumpReq> {
+        let (tx, rx) = mpsc::channel::<DumpReq>();
         std::thread::Builder::new()
             .name("uia-dump".into())
             .spawn(move || {
@@ -210,16 +245,45 @@ mod imp {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                     CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
                 };
-                for (needle, reply) in rx {
-                    let value = match &automation {
-                        Some(a) => read_nodes(a, &needle),
-                        None => vec![],
-                    };
-                    let _ = reply.send(value);
+                for req in rx {
+                    match req {
+                        DumpReq::Nodes(needle, reply) => {
+                            let value = match &automation {
+                                Some(a) => read_nodes(a, &needle),
+                                None => vec![],
+                            };
+                            let _ = reply.send(value);
+                        }
+                        DumpReq::Count(needle, reply) => {
+                            let value = automation.as_ref().and_then(|a| count_nodes(a, &needle));
+                            let _ = reply.send(value);
+                        }
+                        DumpReq::Title(needle, reply) => {
+                            let value = automation.as_ref().and_then(|a| title_of(a, &needle));
+                            let _ = reply.send(value);
+                        }
+                    }
                 }
             })
             .ok();
         tx
+    }
+
+    /// 只取后代数量，不读任何属性——比 read_nodes 轻量一个量级。
+    fn count_nodes(automation: &IUIAutomation, needle: &str) -> Option<usize> {
+        let root = element_by_title(automation, needle)?;
+        let condition = unsafe { automation.CreateTrueCondition() }.ok()?;
+        let found = unsafe { root.FindAll(TreeScope_Descendants, &condition) }.ok()?;
+        let count = unsafe { found.Length() }.ok()?;
+        Some(count as usize)
+    }
+
+    /// 取窗口的完整标题（比如「主对话 - 豆包工作」），用于后台窗口时读会话名。
+    fn title_of(automation: &IUIAutomation, needle: &str) -> Option<String> {
+        let root = element_by_title(automation, needle)?;
+        let name = unsafe { root.CurrentName() }.ok()?;
+        let name = name.to_string();
+        if name.trim().is_empty() { None } else { Some(name) }
     }
 
     fn spawn() -> mpsc::Sender<Sender<Option<String>>> {
@@ -484,6 +548,14 @@ mod imp {
 
     pub fn dump_window(_needle: &str) -> Vec<Node> {
         vec![]
+    }
+
+    pub fn descendant_count(_needle: &str) -> Option<usize> {
+        None
+    }
+
+    pub fn window_title_matching(_needle: &str) -> Option<String> {
+        None
     }
 
     pub fn foreground_title() -> Option<String> {

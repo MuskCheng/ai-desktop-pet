@@ -1535,65 +1535,143 @@ async fn scan_and_report(
 }
 
 
-/// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，界面的
-/// 对话内容也不进 UIA 树（只暴露标题栏三个按钮）。能读到的稳定信号只有两个：
-/// 前台窗口标题（就是当前会话名）和最后一次键鼠输入的时间。
+/// 豆包的自动跟随状态。窗口在不在前台无所谓——它在后台生成时照样能看出来。
+struct DoubaoTrack {
+    /// 上次上屏的会话名。
+    session: String,
+    /// 上次往 state.json 推送的时间（秒）。
+    last_push: i64,
+    /// 上一次采样到的 UIA 节点数。
+    last_count: Option<usize>,
+    /// 上一次判定是否「正在生成」。
+    generating: bool,
+}
+
+/// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，对话内容
+/// 虽然在 UIA 树里能读到，但没有稳定的「任务开始/结束」事件。
 ///
-/// 所以用「前台是豆包 + 两分钟内还在动键鼠」判定「你正在用它」，记一条
-/// working 上去，标题取会话名；停手之后不再刷新，靠 `agent_hide_minutes`
-/// 自然退场——总比屏幕上一直挂着两小时前的「空闲」强。
-fn track_doubao(model: &mut Model, store: &mut Store, seen: &mut Option<(String, i64)>) -> bool {
-    let Some(title) = uia::foreground_title() else { return false };
-    if !title.contains("豆包工作") {
+/// 能拿到的可靠信号是 **UIA 节点数是否持续增长**：豆包生成回答时文字会一块
+/// 块流入对话区，节点数每拍涨十几个；生成完就稳住不动。这比「你正在用它」
+/// （前台 + 键鼠活动）准得多——你开着豆包打字没发、翻历史、放着不管，
+/// 节点数都不涨，不该被当成「正在工作」。
+///
+/// 判定：
+/// - 节点数比上一拍涨 5 以上 → 正在生成 → 记 working
+/// - 刚才还在生成、现在不涨了 → 生成结束 → 记 done
+/// - 其它情况 → 不动，让闲置隐藏规则自然收拾
+fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoTrack>) -> bool {
+    let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
+        // 窗口不在了，状态清零，下次打开重新计。
+        *track = None;
         return false;
-    }
-    // 窗口开着但人已经走开：这时不该继续刷新，否则会一直显示「正在工作」。
-    if uia::idle_seconds().unwrap_or(u64::MAX) > 120 {
-        return false;
-    }
-    let session = title
-        .split(" - 豆包工作")
-        .next()
-        .unwrap_or(title.as_str())
-        .trim()
-        .to_string();
-    // 窗口标题就叫「豆包工作」时没有会话名，别把行名再重复一遍。
-    let session = if session.is_empty() || session == "豆包工作" {
-        "当前会话".to_string()
-    } else {
-        session
     };
+
     let at = now();
-    // 同一个会话 5 分钟刷一次就够：只为把 updated_at 推后，别让它 10 分钟后
-    // 被当成「闲置」撤掉。每拍都写 state.json 纯属磨损磁盘，画面内容也没变。
-    if let Some((prev, ts)) = seen {
-        if prev == &session && at - *ts < 300 {
-            return false;
+    let prev_count = track.as_ref().and_then(|t| t.last_count);
+    // 涨 5 个节点以上才算「正在生成」：翻页/加载历史偶尔也会让节点数变一两个，
+    // 但生成回答时每拍稳定涨十几个，5 这个阈值把噪音和真信号分得开。
+    let generating = prev_count.is_some_and(|prev| count > prev + 5);
+    let was_generating = track.as_ref().is_some_and(|t| t.generating);
+
+    // 会话名优先取前台标题（此时用户正看着），退而求其次读窗口自己的标题；
+    // 两个都拿不到就沿用上次的名字。
+    let title = workbuddy_pet::uia::foreground_title()
+        .filter(|t| t.contains("豆包工作"))
+        .or_else(|| workbuddy_pet::uia::window_title_matching("豆包工作"));
+    let session = title
+        .map(|t| {
+            t.split(" - 豆包工作")
+                .next()
+                .unwrap_or(t.as_str())
+                .trim()
+                .to_string()
+        })
+        .filter(|s| !s.is_empty() && s != "豆包工作")
+        .unwrap_or_else(|| {
+            track
+                .as_ref()
+                .map(|t| t.session.clone())
+                .unwrap_or_else(|| "当前会话".to_string())
+        });
+
+    if generating {
+        // 同一个会话 5 分钟推一次就够：只为把 updated_at 推后，别让闲置隐藏
+        // 把还在生成的会话撤掉。每拍都写 state.json 纯属磨损磁盘。
+        let stale_push = track
+            .as_ref()
+            .is_none_or(|t| t.session != session || at - t.last_push >= 300);
+        if stale_push {
+            let ev = TaskEvent {
+                task_id: workbuddy_pet::doubao::task_id(&session),
+                thread_id: Some(session.clone()),
+                // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住。
+                seq: at.max(1) as u64 * 1000,
+                status: Status::Working,
+                title: session.clone(),
+                detail: String::new(),
+                progress: None,
+                progress_source: workbuddy_pet::model::ProgressSource::Agent,
+                progress_steps: None,
+                agent: "豆包工作".into(),
+                summary: String::new(),
+            };
+            let _ = model.apply(ev, "doubao", at);
+            store.model = model.clone();
+            if let Err(e) = save_store(store) {
+                eprintln!("配置保存失败: {e}");
+            }
+            println!("[豆包] 正在生成：{session}");
         }
+        *track = Some(DoubaoTrack {
+            session,
+            last_push: if stale_push { at } else { track.as_ref().map(|t| t.last_push).unwrap_or(at) },
+            last_count: Some(count),
+            generating: true,
+        });
+        return stale_push;
     }
-    let ev = TaskEvent {
-        task_id: workbuddy_pet::doubao::task_id(&session),
-        thread_id: Some(session.clone()),
-        // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住，
-        // 自动跟随就永远上不了屏。
-        seq: at.max(1) as u64 * 1000,
-        status: Status::Working,
-        title: session.clone(),
-        detail: String::new(),
-        progress: None,
-        progress_source: workbuddy_pet::model::ProgressSource::Agent,
-        progress_steps: None,
-        agent: "豆包工作".into(),
-        summary: String::new(),
-    };
-    let _ = model.apply(ev, "doubao", at);
-    store.model = model.clone();
-    if let Err(e) = save_store(store) {
-        eprintln!("配置保存失败: {e}");
+
+    // 刚才还在生成、现在稳住了 → 生成结束，补一条 done。
+    // 这一下不走限流：用户正等着看结果，让他马上知道「跑完了」。
+    if was_generating {
+        let ev = TaskEvent {
+            task_id: workbuddy_pet::doubao::task_id(&session),
+            thread_id: Some(session.clone()),
+            seq: at.max(1) as u64 * 1000,
+            status: Status::Done,
+            title: session.clone(),
+            detail: String::new(),
+            progress: None,
+            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_steps: None,
+            agent: "豆包工作".into(),
+            summary: String::new(),
+        };
+        let _ = model.apply(ev, "doubao", at);
+        store.model = model.clone();
+        if let Err(e) = save_store(store) {
+            eprintln!("配置保存失败: {e}");
+        }
+        println!("[豆包] 生成结束：{session}");
+        // last_push 清零：紧接着再生成时 working 要立刻上屏，
+        // 不能被5 分钟限流误挡住（限流只为避免重复写盘，不该吞掉状态翻转）。
+        *track = Some(DoubaoTrack {
+            session,
+            last_push: 0,
+            last_count: Some(count),
+            generating: false,
+        });
+        return true;
     }
-    println!("[豆包] 前台在使用：{session}");
-    *seen = Some((session, at));
-    true
+
+    // 没在生成、刚才也没在生成：只更新计数，不动任务。
+    *track = Some(DoubaoTrack {
+        session,
+        last_push: track.as_ref().map(|t| t.last_push).unwrap_or(0),
+        last_count: Some(count),
+        generating: false,
+    });
+    false
 }
 
 /// 只在画面签名变化时推送。签名涵盖状态、标题、进度与当前选中项，
@@ -2642,7 +2720,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     // 等 RecordingFinished 再恢复，别让日志里刷一串「推送失败」。
     let mut recording = false;
     // 豆包前台跟随的「上次记录」，`(会话名, 时间)`，用于 60 秒限流。
-    let mut doubao_seen: Option<(String, i64)> = None;
+    let mut doubao_track: Option<DoubaoTrack> = None;
     let mut scan_tick = tokio::time::interval(Duration::from_secs(2));
     scan_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -2703,7 +2781,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                     continue;
                 }
                 let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
-                let changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_seen);
+                let changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_track);
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
                 // 或用户在侧边栏删了会话，就退回主界面——否则上下键会停在一个
                 // 画面上根本不存在的视图里，按下去看起来像失灵。
@@ -3434,9 +3512,11 @@ async fn main() {
             let pos = positional(&args);
             let needle = pos.first().copied().unwrap_or("WorkBuddy");
             if needle == "fg" {
-                // 诊断：豆包跟随靠的就是这两个读数，看不准时先查它。
+                // 诊断：豆包跟随靠的就是这几个读数，看不准时先查它。
                 println!("前台窗口：{:?}", uia::foreground_title());
                 println!("空闲秒数：{:?}", uia::idle_seconds());
+                println!("豆包节点数：{:?}", uia::descendant_count("豆包工作"));
+                println!("豆包窗口标题：{:?}", uia::window_title_matching("豆包工作"));
             }
             let nodes = if needle == "fg" { vec![] } else { uia::dump_window(needle) };
             if needle != "fg" {
