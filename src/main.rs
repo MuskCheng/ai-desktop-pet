@@ -2801,8 +2801,10 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 if stale_summary {
                     model.summary_page = None;
                 }
-                if (changed || stale_summary)
-                    && draft.is_none()
+                // 每拍都调 push_if_changed：它内部有签名检查（内容没变不会推），
+                // 但动画强推的判定也在里面——只在 changed 时调的话，内容没变时
+                // 动画永远不会被推上屏，宠物就钉着不动了。
+                if draft.is_none()
                     && push_if_changed(&dev, &mut model, &mut store, &fonts, fmt, frame, &mut last_sig, &mut last_push_at)
                         .await
                 {
