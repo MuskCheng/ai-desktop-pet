@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>墨水屏宠物 · 管理后台</title>
+<style>
+:root{--ink:#1c1b1a;--mid:#6b6862;--line:#e4e0d9;--bg:#f5f3ef;--card:#fff;--ok:#2c6e49}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:13.5px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding:16px 18px 22px}
+
+header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+h1{font-size:17px;margin:0;letter-spacing:.4px;white-space:nowrap}
+.sub{margin:0;color:var(--mid);font-size:12px}
+.actions{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mid);font-size:12px}
+button{border:0;border-radius:8px;background:var(--ink);color:#fff;
+  padding:7px 13px;font:inherit;font-size:12.5px;cursor:pointer}
+button:hover{opacity:.86}
+button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+
+main{display:grid;grid-template-columns:360px minmax(0,1fr);gap:14px;align-items:start}
+.col{display:grid;gap:14px;min-width:0}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:12px 14px 14px;box-shadow:0 1px 2px rgba(28,27,26,.035)}
+h2{font-size:11.5px;letter-spacing:1.5px;color:var(--mid);font-weight:700;
+  margin:0 0 9px}
+h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;margin-left:6px}
+
+/* 预览 */
+.side{position:sticky;top:14px}
+.pv-head{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.pv-head b{font-size:12px;letter-spacing:1.2px;color:var(--mid)}
+.live{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ok)}
+.live i{width:6px;height:6px;border-radius:50%;background:var(--ok);
+  box-shadow:0 0 0 3px rgba(44,110,73,.14);animation:pulse 2.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.preview img{width:100%;display:block;border-radius:9px;background:#fff;
+  box-shadow:0 0 0 1px #d9d4cb,0 6px 18px rgba(28,27,26,.07)}
+.pv-foot{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--mid);font-size:11.5px}
+.pv-foot span:last-child{margin-left:auto}
+.pv-hint{margin:8px 0 0;color:var(--mid);font-size:11.5px;line-height:1.5}
+
+/* Agent */
+.agent{display:block;padding:9px 0 11px;border-bottom:1px dashed var(--line)}
+.agent:first-of-type{padding-top:0}
+.agent:last-of-type{border-bottom:0;padding-bottom:0}
+.agent-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.agent-head input[type=text]{font-size:13.5px;font-weight:600;width:170px;
+  border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-family:inherit;color:inherit}
+.src{color:var(--mid);font-size:11px;letter-spacing:.4px;font-family:ui-monospace,Consolas,monospace}
+.switch{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--mid);font-size:12px;
+  cursor:pointer;user-select:none}
+.switch input{margin:0}
+
+.skins{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
+.skins.single{grid-template-columns:88px minmax(0,1fr);align-items:center}
+.skin{border:2px solid var(--line);border-radius:10px;background:#fff;padding:4px 4px 3px;
+  cursor:pointer;text-align:center;transition:border-color .12s,box-shadow .12s,transform .12s}
+.skin img{display:block;width:100%;height:70px;object-fit:contain;image-rendering:pixelated}
+.skin span{display:block;font-size:11.5px;color:var(--mid);margin-top:2px;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skin:hover{border-color:#b9b3a8;transform:translateY(-1px)}
+.skin.on{border-color:var(--ink);box-shadow:0 0 0 3px rgba(28,27,26,.09)}
+.skin.on span{color:var(--ink);font-weight:600}
+.solo-note{color:var(--mid);font-size:11.5px;line-height:1.55;padding-right:4px}
+
+/* 表单行 */
+.rows{display:grid;gap:1px}
+.rows.c2{grid-template-columns:1fr 1fr;column-gap:14px}
+.row{display:flex;align-items:center;gap:10px;min-height:28px;
+  border-bottom:1px solid #f0ede7;padding:3px 0}
+.rows>.row:nth-last-child(-n+2),.rows>.row:last-child{border-bottom:0}
+.row>label{color:var(--mid);font-size:12.5px;flex:0 0 auto;min-width:78px}
+.row.c2>label{min-width:62px}
+.row input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;
+  padding:4px 8px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
+.row input[type=number]{width:62px;border:1px solid var(--line);border-radius:7px;
+  padding:4px 7px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
+.row input[type=checkbox]{width:15px;height:15px;margin:0 0 0 auto;accent-color:#1c1b1a}
+.row>label{min-width:86px}
+
+/* 推送 */
+.push{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.push select,.push input{width:100%;border:1px solid var(--line);border-radius:7px;
+  padding:5px 8px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
+.push input#d-title{grid-column:1/-1}
+.push button{grid-column:1/-1;justify-self:start;margin-top:1px}
+.hint{color:var(--mid);font-size:11.5px;margin:8px 0 0;line-height:1.5}
+
+.keys{display:grid;gap:7px;margin-top:2px}
+.keys>div{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mid)}
+.keys>div>span{margin-left:5px;color:var(--ink)}
+kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;
+  background:#fbfaf8;color:var(--ink);padding:1px 6px;font:600 11px/1.5 ui-monospace,Consolas,monospace}
+#toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:#fff;
+  padding:8px 14px;border-radius:9px;font-size:12.5px;opacity:0;transform:translateY(6px);
+  transition:.18s;pointer-events:none;z-index:9}
+#toast.on{opacity:1;transform:none}
+#toast.err{background:#a3271d}
+
+@media (max-width:980px){
+  main{grid-template-columns:1fr}
+  .side{position:static}
+}
+</style></head><body>
+<div class="wrap">
+<header>
+  <h1>墨水屏宠物</h1>
+  <p class="sub">只监听 127.0.0.1 · 改动即时生效，不用重启</p>
+  <div class="actions"><span id="stamp">—</span></div>
+</header>
+
+<main>
+  <div class="col side">
+  <section class="card preview">
+    <div class="pv-head"><b>屏幕预览</b><span class="live"><i></i>实时</span></div>
+    <img id="shot" src="/screen.png" alt="设备屏幕预览" width="400" height="300">
+    <div class="pv-foot"><span>400 × 300 · 灰度</span><button class="ghost" onclick="refresh(true)">刷新</button></div>
+    <p class="pv-hint">这就是设备此刻会画的画面。改下面的设置会自动保存并刷新。</p>
+  </section>
+
+  <section class="card">
+    <h2>设备上怎么操作</h2>
+    <div class="keys">
+      <div><kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型</span></div>
+      <div><kbd>长按确认</kbd><span>说话输入，再按一次发送</span></div>
+      <div><kbd>↑ / ↓</kbd><span>完成页翻看总结</span></div>
+      <div><kbd>确认</kbd><span>退出总结 / 回到首页</span></div>
+    </div>
+    <p class="hint">豆包的造型只在左边这页改，设备按键不会动它。</p>
+  </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>Agent 外观<span class="tip">豆包只有专属造型，其余六套属于 WorkBuddy</span></h2>
+      <div id="agents"></div>
+    </section>
+
+    <div class="col" style="grid-template-columns:1fr 1fr">
+      <section class="card"><h2>显示字段</h2><div id="fields" class="rows"></div></section>
+      <section class="card"><h2>其他</h2><div id="other" class="rows"></div></section>
+    </div>
+
+    <div class="col" style="grid-template-columns:1fr 1fr">
+      <section class="card">
+        <h2>状态文案</h2>
+        <div id="labels" class="rows c2"></div>
+      </section>
+      <section class="card">
+        <h2>豆包状态推送</h2>
+        <div class="push">
+          <input type="text" id="d-session" value="当前会话" placeholder="会话">
+          <select id="d-status">
+            <option value="working">正在工作</option>
+            <option value="waiting">等你处理</option>
+            <option value="done">任务完成</option>
+            <option value="interrupted">已打断</option>
+            <option value="error">遇到问题</option>
+            <option value="stopped">已停止</option>
+          </select>
+          <input type="text" id="d-title" placeholder="设备上显示的任务名">
+          <button onclick="pushDoubao()">推送到设备</button>
+        </div>
+        <p class="hint">豆包本地库是加密的，状态只能这样推进来。</p>
+      </section>
+    </div>
+  </div>
+</main>
+</div>
+<div id="toast"></div>
+<script>
+let cfg = {}, skins = [], timer = null;
+const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作']];
+const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', progress:'进度条与百分比', summary_hint:'看总结提示'};
+const STATUS_KEYS = {working:'正在工作', waiting:'等你处理', done:'任务完成',
+  error:'遇到问题', stopped:'已停止', interrupted:'已打断', unknown:'状态待确认'};
+const FLAG_LABELS = {follow_enabled:'跟随 WorkBuddy', animation:'宠物动画',
+  summary_enabled:'允许看总结', sound_enabled:'提示音'};
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function toast(msg, bad) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'on' + (bad ? ' err' : '');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.className = '', 2200);
+}
+
+/* 预览：按 state.json 现画，加时间戳绕开缓存。 */
+function refresh(force) {
+  const img = document.getElementById('shot');
+  img.src = '/screen.png?t=' + Date.now();
+  if (force) img.onload = () => { document.getElementById('stamp').textContent = stampText(); };
+}
+function stampText() {
+  const d = new Date();
+  return '画面更新于 ' + String(d.getHours()).padStart(2,'0') + ':' +
+    String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
+}
+
+/* 某只 Agent 能选的造型：豆包只有豆包芽，WorkBuddy 是其余六套。 */
+function skinsFor(src) {
+  const own = skins.filter(k => k.owner === src);
+  return own.length ? own : skins;
+}
+
+function renderAgents() {
+  const box = document.getElementById('agents');
+  box.innerHTML = '';
+  for (const [src, fallback] of AGENTS) {
+    const a = (cfg.agents && cfg.agents[src]) || {name: fallback, skin: '', enabled: true};
+    const list = skinsFor(src);
+    const pick = list.some(k => k.id === a.skin) ? a.skin : (list[0] ? list[0].id : '');
+    const cards = list.map(k =>
+      '<div class="skin' + (k.id === pick ? ' on' : '') + '" data-src="' + src + '" data-id="' + k.id + '">' +
+        '<img src="/skin/' + k.id + '.png" alt="' + esc(k.name) + '" loading="lazy">' +
+        '<span>' + esc(k.name) + '</span></div>').join('');
+    // 只有一套造型时把说明摆在旁边，别让一格缩略图孤零零占一行。
+    const note = list.length === 1
+      ? '<div class="solo-note"><b>' + esc(list[0].desc) + '</b><br>豆包只有这一套专属造型。</div>' : '';
+    const el = document.createElement('div');
+    el.className = 'agent';
+    el.innerHTML =
+      '<div class="agent-head">' +
+        '<input type="text" id="a-' + src + '-name" value="' + esc(a.name) + '" maxlength="20">' +
+        '<span class="src">' + src + '</span>' +
+        '<label class="switch"><input type="checkbox" id="a-' + src + '-enabled" ' +
+          (a.enabled !== false ? 'checked' : '') + '> 显示</label>' +
+      '</div>' +
+      '<div class="skins' + (list.length === 1 ? ' single' : '') + '">' + cards + note + '</div>';
+    box.appendChild(el);
+  }
+  box.querySelectorAll('.skin').forEach(node => {
+    node.onclick = () => {
+      const src = node.dataset.src;
+      box.querySelectorAll('.skin[data-src="' + src + '"]')
+         .forEach(n => n.classList.toggle('on', n === node));
+      scheduleSave();
+    };
+  });
+  box.querySelectorAll('.agent-head input').forEach(n => n.addEventListener('change', scheduleSave));
+}
+
+function renderFields() {
+  document.getElementById('fields').innerHTML = Object.entries(FIELD_LABELS)
+    .map(([k, label]) => {
+      const on = (cfg.fields && cfg.fields[k] !== undefined) ? cfg.fields[k] : (k !== 'progress');
+      return '<div class="row"><label for="f-' + k + '">' + label + '</label>' +
+        '<input type="checkbox" id="f-' + k + '" ' + (on ? 'checked' : '') + '></div>';
+    }).join('');
+}
+
+function renderLabels() {
+  document.getElementById('labels').innerHTML = Object.entries(STATUS_KEYS)
+    .map(([k, label]) => '<div class="row c2"><label for="l-' + k + '">' + label + '</label>' +
+      '<input type="text" id="l-' + k + '" maxlength="20" value="' +
+      esc((cfg.labels && cfg.labels[k]) || label) + '"></div>').join('');
+}
+
+function renderOther() {
+  let html = Object.entries(FLAG_LABELS).map(([k, label]) =>
+    '<div class="row"><label for="g-' + k + '">' + label + '</label>' +
+    '<input type="checkbox" id="g-' + k + '" ' + (cfg[k] ? 'checked' : '') + '></div>').join('');
+  html += '<div class="row"><label for="g-volume">音量</label>' +
+    '<input type="number" id="g-volume" min="0" max="100" value="' + (cfg.volume ?? 90) + '"></div>';
+  document.getElementById('other').innerHTML = html;
+}
+
+function render() { renderAgents(); renderFields(); renderLabels(); renderOther(); }
+
+function collect() {
+  const out = {agents: {}, fields: {}, labels: {}};
+  for (const [src] of AGENTS) {
+    const on = document.querySelector('.skin[data-src="' + src + '"].on');
+    out.agents[src] = {
+      name: document.getElementById('a-' + src + '-name').value,
+      enabled: document.getElementById('a-' + src + '-enabled').checked,
+      skin: on ? on.dataset.id : (skinsFor(src)[0] || {}).id
+    };
+  }
+  for (const k of Object.keys(FIELD_LABELS)) out.fields[k] = document.getElementById('f-' + k).checked;
+  for (const k of Object.keys(STATUS_KEYS)) out.labels[k] = document.getElementById('l-' + k).value;
+  for (const k of Object.keys(FLAG_LABELS)) out[k] = document.getElementById('g-' + k).checked;
+  out.volume = parseInt(document.getElementById('g-volume').value) || 90;
+  return out;
+}
+
+function scheduleSave() {
+  clearTimeout(timer);
+  timer = setTimeout(save, 320);
+}
+
+async function save() {
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(collect())
+    });
+    const j = await r.json();
+    if (!r.ok) { toast(j.error || '保存失败', true); return; }
+    toast(j.message || '已保存');
+    // 保存成功再刷新预览，看到的就是这一版设置的效果。
+    refresh(true);
+  } catch (e) {
+    toast('保存失败：' + e, true);
+  }
+}
+
+async function pushDoubao() {
+  const body = {
+    session: document.getElementById('d-session').value,
+    status: document.getElementById('d-status').value,
+    title: document.getElementById('d-title').value
+  };
+  try {
+    const r = await fetch('/api/doubao', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!r.ok) { toast('失败：' + j.error, true); return; }
+    toast('豆包状态已推送 seq=' + j.seq);
+    setTimeout(() => refresh(true), 600);
+  } catch (e) {
+    toast('推送失败：' + e, true);
+  }
+}
+
+async function boot() {
+  const [c, s] = await Promise.all([
+    fetch('/api/config').then(r => r.json()),
+    fetch('/api/skins').then(r => r.json())
+  ]);
+  cfg = c || {};
+  skins = (s && s.skins) || [];
+  render();
+  document.querySelectorAll('#fields input,#labels input,#other input')
+    .forEach(n => n.addEventListener('change', scheduleSave));
+  const img = document.getElementById('shot');
+  img.addEventListener('load', () => { document.getElementById('stamp').textContent = stampText(); });
+  if (img.complete) document.getElementById('stamp').textContent = stampText();
+  // 任务状态自己会变，预览每 5 秒跟一次；页面在后台时不占资源。
+  setInterval(() => { if (!document.hidden) refresh(false); }, 5000);
+}
+boot();
+</script></body></html>

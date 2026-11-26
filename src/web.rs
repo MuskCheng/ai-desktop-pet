@@ -55,8 +55,16 @@ fn apply_patch(settings: &mut Settings, patch: ConfigPatch) -> Result<()> {
             if let Some(v) = obj.get("skin") { p.skin = serde_json::from_value(v.clone())?; }
             if let Some(v) = obj.get("enabled") { p.enabled = serde_json::from_value(v.clone())?; }
             p.name = p.name.chars().take(20).collect();
-            if crate::sprite::Skin::parse(&p.skin).is_none() {
-                anyhow::bail!("Agent {key} 的皮肤 {} 不存在", p.skin);
+            let skin = crate::sprite::Skin::parse(&p.skin)
+                .with_context(|| format!("Agent {key} 的皮肤 {} 不存在", p.skin))?;
+            // 造型是有归属的：豆包只有「豆包芽」，六只猫只属于 WorkBuddy。
+            // 放进来错的组合，屏幕上就会变成「豆包顶着一只猫」。
+            if !skin.fits(&key) {
+                let names: Vec<&str> = crate::sprite::Skin::for_agent(&key)
+                    .iter()
+                    .map(|s| s.name())
+                    .collect();
+                anyhow::bail!("{} 只能用：{}", key, names.join("、"));
             }
             settings.agents.insert(key, p);
         }
@@ -108,6 +116,25 @@ fn skin_png(id: &str) -> Result<Vec<u8>> {
     let bytes = crate::raster::crop_png(&pixels, 0, 0, 166, 216)?;
     skin_cache().lock().unwrap().insert(id.to_string(), bytes.clone());
     Ok(bytes)
+}
+
+/// 屏幕预览：把设备此刻会显示的那一帧现画成 PNG。
+///
+/// 直接读 state.json 的 model 走同一套 `layout::draw`，所以后台看到的
+/// 就是设备看到的——不用维护第二套渲染，也不会和真实画面跑偏。
+/// 不复用缓存：任务状态和设置都可能刚变，宁可多画一帧。
+fn screen_png(state_path: &PathBuf) -> Result<Vec<u8>> {
+    let store = read_store(state_path)?;
+    let model: crate::model::Model = store
+        .get("model")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let scene = crate::layout::draw(&model, now, 0);
+    crate::raster::to_png(&scene, fonts()?)
 }
 
 struct Request {
@@ -213,9 +240,17 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("GET", "/api/skins") => {
             let list: Vec<Value> = crate::sprite::Skin::ALL
                 .iter()
-                .map(|s| json!({"id": s.id(), "name": s.name(), "desc": s.desc()}))
+                .map(|s| json!({"id": s.id(), "name": s.name(), "desc": s.desc(), "owner": s.owner()}))
                 .collect();
             text("application/json; charset=utf-8", json!({"skins": list}).to_string())
+        }
+        // 屏幕预览：按 state.json 现画当前这一帧，改完设置就能立刻看到设备上的样子。
+        ("GET", "/screen.png") => {
+            match screen_png(state_path) {
+                Ok(bytes) => Ok(("200 OK".into(), "image/png".into(), bytes)),
+                Err(e) => Ok(("500 Internal Server Error".into(), "text/plain; charset=utf-8".into(),
+                             format!("预览生成失败：{e}").into_bytes())),
+            }
         }
         ("GET", "/api/config") => {
             let store = read_store(state_path)?;
@@ -306,231 +341,11 @@ pub async fn serve(port: u16, state_path: PathBuf, data_dir: PathBuf) -> Result<
     }
 }
 
-/// 管理页面：纯静态、无外部资源、无构建步骤，所有造型图由 `/skin/<id>.png` 现给。
-pub const PAGE: &str = r##"<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>墨水屏宠物 · 管理后台</title>
-<style>
-:root{--ink:#1c1b1a;--mid:#6b6862;--line:#e3dfd8;--bg:#faf9f7;--card:#fff}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);
-  font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
-.wrap{max-width:960px;margin:0 auto;padding:30px 22px 70px}
-header{display:flex;align-items:baseline;gap:14px;border-bottom:2px solid var(--ink);padding-bottom:14px}
-h1{font-size:21px;margin:0;letter-spacing:.5px}
-header p{margin:0;color:var(--mid);font-size:13px}
-h2{font-size:12px;letter-spacing:1.6px;color:var(--mid);font-weight:700;
-  margin:34px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-.agent{border:1px solid var(--line);border-radius:14px;background:var(--card);
-  padding:16px 18px 18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(28,27,26,.04)}
-.agent-head{display:flex;align-items:center;gap:12px}
-.agent-head input[type=text]{font-size:15px;font-weight:600;width:190px;
-  border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-family:inherit}
-.src{color:var(--mid);font-size:12px;letter-spacing:.5px}
-.switch{margin-left:auto;display:flex;align-items:center;gap:7px;color:var(--mid);font-size:13px}
-.skins{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:10px;margin-top:16px}
-.skin{border:2px solid var(--line);border-radius:11px;background:#fff;padding:6px 6px 4px;
-  cursor:pointer;text-align:center;transition:border-color .12s,box-shadow .12s}
-.skin img{display:block;width:100%;height:104px;object-fit:contain;image-rendering:pixelated}
-.skin span{display:block;font-size:12px;color:var(--mid);margin-top:3px;line-height:1.3}
-.skin:hover{border-color:var(--mid)}
-.skin.on{border-color:var(--ink);box-shadow:0 0 0 3px rgba(28,27,26,.10)}
-.skin.on span{color:var(--ink);font-weight:600}
-table{width:100%;border-collapse:collapse}
-td{padding:8px 0;border-bottom:1px solid var(--line);vertical-align:middle}
-td:first-child{color:var(--mid);width:180px}
-tr:last-child td{border-bottom:0}
-input[type=text],input[type=number],select{width:170px;border:1px solid var(--line);
-  border-radius:8px;padding:6px 9px;font:inherit;background:#fff;color:inherit}
-input[type=number]{width:90px}
-button{border:0;border-radius:8px;background:var(--ink);color:#fff;
-  padding:9px 18px;font:inherit;cursor:pointer;margin-top:14px}
-button:hover{opacity:.88}
-.hint{color:var(--mid);font-size:12.5px;margin:8px 0 0}
-#toast{position:fixed;right:22px;bottom:22px;background:var(--ink);color:#fff;
-  padding:10px 16px;border-radius:9px;font-size:13px;opacity:0;transform:translateY(6px);
-  transition:.18s;pointer-events:none}
-#toast.on{opacity:1;transform:none}
-#toast.err{background:#a3271d}
-</style></head><body>
-<div class="wrap">
-<header><h1>墨水屏宠物</h1><p>只监听本机 127.0.0.1 · 改完立即生效，不用重启</p></header>
-
-<h2>Agent 外观</h2>
-<div id="agents"></div>
-
-<h2>显示字段</h2>
-<table id="fields"></table>
-
-<h2>状态文案</h2>
-<table id="labels"></table>
-
-<h2>其他</h2>
-<table id="other"></table>
-
-<h2>豆包状态推送</h2>
-<div class="agent">
-  <table>
-    <tr><td>会话</td><td><input type="text" id="d-session" value="当前会话"></td></tr>
-    <tr><td>状态</td><td><select id="d-status">
-      <option value="working">working · 正在工作</option>
-      <option value="waiting">waiting · 等你处理</option>
-      <option value="done">done · 任务完成</option>
-      <option value="interrupted">interrupted · 已打断</option>
-      <option value="error">error · 遇到问题</option>
-      <option value="stopped">stopped · 已停止</option>
-    </select></td></tr>
-    <tr><td>标题</td><td><input type="text" id="d-title" placeholder="显示在设备上的任务名"></td></tr>
-  </table>
-  <button onclick="pushDoubao()">推送到设备</button>
-  <p class="hint">豆包本地库是加密的，状态只能这样推进来。窗口标题仅用于兜底校验会话是否还在。</p>
-</div>
-</div>
-<div id="toast"></div>
-<script>
-let cfg = {}, skins = [], timer = null;
-const AGENTS = [['workbuddy','WorkBuddy'], ['doubao','豆包工作']];
-const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', progress:'进度条与百分比', summary_hint:'看总结提示'};
-const STATUS_KEYS = {working:'正在工作', waiting:'等你处理', done:'任务完成',
-  error:'遇到问题', stopped:'已停止', interrupted:'已打断', unknown:'状态待确认'};
-const FLAG_LABELS = {follow_enabled:'跟随 WorkBuddy', animation:'宠物动画',
-  summary_enabled:'允许看总结', sound_enabled:'提示音'};
-
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-
-function toast(msg, bad) {
-  const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.className = 'on' + (bad ? ' err' : '');
-  clearTimeout(t._h);
-  t._h = setTimeout(() => t.className = '', 2200);
-}
-
-function renderAgents() {
-  const box = document.getElementById('agents');
-  box.innerHTML = '';
-  for (const [src, fallback] of AGENTS) {
-    const a = (cfg.agents && cfg.agents[src]) || {name: fallback, skin: 'pixel', enabled: true};
-    const pick = a.skin || 'pixel';
-    const cards = skins.map(k =>
-      '<div class="skin' + (k.id === pick ? ' on' : '') + '" data-src="' + src + '" data-id="' + k.id + '">' +
-        '<img src="/skin/' + k.id + '.png" alt="' + esc(k.name) + '" loading="lazy">' +
-        '<span>' + esc(k.name) + '</span></div>').join('');
-    const el = document.createElement('div');
-    el.className = 'agent';
-    el.innerHTML =
-      '<div class="agent-head">' +
-        '<input type="text" id="a-' + src + '-name" value="' + esc(a.name) + '">' +
-        '<span class="src">' + src + '</span>' +
-        '<label class="switch"><input type="checkbox" id="a-' + src + '-enabled" ' +
-          (a.enabled !== false ? 'checked' : '') + '> 显示这只宠物</label>' +
-      '</div>' +
-      '<div class="skins">' + cards + '</div>';
-    box.appendChild(el);
-  }
-  box.querySelectorAll('.skin').forEach(node => {
-    node.onclick = () => {
-      const src = node.dataset.src;
-      box.querySelectorAll('.skin[data-src="' + src + '"]')
-         .forEach(n => n.classList.toggle('on', n === node));
-      scheduleSave();
-    };
-  });
-}
-
-function renderFields() {
-  document.getElementById('fields').innerHTML = Object.entries(FIELD_LABELS)
-    .map(([k, label]) => {
-      const on = (cfg.fields && cfg.fields[k] !== undefined) ? cfg.fields[k] : (k !== 'progress');
-      return '<tr><td>' + label + '</td><td><input type="checkbox" id="f-' + k + '" ' +
-        (on ? 'checked' : '') + '></td></tr>';
-    }).join('');
-}
-
-function renderLabels() {
-  document.getElementById('labels').innerHTML = Object.entries(STATUS_KEYS)
-    .map(([k, label]) => '<tr><td>' + label + '</td><td><input type="text" id="l-' + k +
-      '" value="' + esc((cfg.labels && cfg.labels[k]) || label) + '"></td></tr>').join('');
-}
-
-function renderOther() {
-  let html = Object.entries(FLAG_LABELS).map(([k, label]) =>
-    '<tr><td>' + label + '</td><td><input type="checkbox" id="g-' + k + '" ' +
-    (cfg[k] ? 'checked' : '') + '></td></tr>').join('');
-  html += '<tr><td>音量</td><td><input type="number" id="g-volume" min="0" max="100" value="' +
-    (cfg.volume ?? 90) + '"></td></tr>';
-  document.getElementById('other').innerHTML = html;
-}
-
-function render() { renderAgents(); renderFields(); renderLabels(); renderOther(); }
-
-function collect() {
-  const out = {agents: {}, fields: {}, labels: {}};
-  for (const [src] of AGENTS) {
-    const on = document.querySelector('.skin[data-src="' + src + '"].on');
-    out.agents[src] = {
-      name: document.getElementById('a-' + src + '-name').value,
-      enabled: document.getElementById('a-' + src + '-enabled').checked,
-      skin: on ? on.dataset.id : 'pixel'
-    };
-  }
-  for (const k of Object.keys(FIELD_LABELS)) out.fields[k] = document.getElementById('f-' + k).checked;
-  for (const k of Object.keys(STATUS_KEYS)) out.labels[k] = document.getElementById('l-' + k).value;
-  for (const k of Object.keys(FLAG_LABELS)) out[k] = document.getElementById('g-' + k).checked;
-  out.volume = parseInt(document.getElementById('g-volume').value) || 90;
-  return out;
-}
-
-function scheduleSave() {
-  clearTimeout(timer);
-  timer = setTimeout(save, 350);
-}
-
-async function save() {
-  try {
-    const r = await fetch('/api/config', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(collect())
-    });
-    const j = await r.json();
-    toast(r.ok ? (j.message || '已保存') : (j.error || '保存失败'), !r.ok);
-  } catch (e) {
-    toast('保存失败：' + e, true);
-  }
-}
-
-async function pushDoubao() {
-  const body = {
-    session: document.getElementById('d-session').value,
-    status: document.getElementById('d-status').value,
-    title: document.getElementById('d-title').value
-  };
-  try {
-    const r = await fetch('/api/doubao', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-    });
-    const j = await r.json();
-    toast(r.ok ? ('豆包状态已推送 seq=' + j.seq) : ('失败：' + j.error), !r.ok);
-  } catch (e) {
-    toast('推送失败：' + e, true);
-  }
-}
-
-async function boot() {
-  const [c, s] = await Promise.all([
-    fetch('/api/config').then(r => r.json()),
-    fetch('/api/skins').then(r => r.json())
-  ]);
-  cfg = c || {};
-  skins = (s && s.skins) || [];
-  render();
-  // 名字输入框和「显示这只宠物」开关也要自动保存；皮肤卡在 renderAgents 里单独绑了。
-  document.querySelectorAll('#agents input,#fields input,#labels input,#other input')
-    .forEach(n => n.addEventListener('change', scheduleSave));
-}
-boot();
-</script></body></html>"##;
+/// 管理页面：纯静态、无外部资源、无构建步骤，造型图由 `/skin/<id>.png` 现给。
+///
+/// 页面单独放在 `web_page.html`，编译期嵌进二进制——省得在 Rust 字符串里
+/// 维护一大段 HTML/CSS/JS，改版式不用碰引号转义。
+pub const PAGE: &str = include_str!("web_page.html");
 
 #[cfg(test)]
 mod tests {
@@ -560,9 +375,48 @@ mod tests {
         }).is_err());
     }
 
+    /// 造型是有归属的：豆包只有豆包芽，六只猫只属于 WorkBuddy。
+    /// 越界组合必须在写盘前拒掉，否则屏幕会出现「豆包顶着一只猫」。
+    #[test]
+    fn patch_rejects_skin_owned_by_another_agent() {
+        let mut s = Settings::default();
+        let err = apply_patch(&mut s, ConfigPatch {
+            agents: Some(json!({"doubao": {"skin": "pixel"}})),
+            ..Default::default()
+        }).unwrap_err();
+        assert!(err.to_string().contains("豆包芽"), "错误里要说清能用哪些：{err}");
+        assert!(apply_patch(&mut s, ConfigPatch {
+            agents: Some(json!({"workbuddy": {"skin": "doubao"}})),
+            ..Default::default()
+        }).is_err(), "豆包芽不能给 WorkBuddy");
+        // 合法的组合照旧放行。
+        assert!(apply_patch(&mut s, ConfigPatch {
+            agents: Some(json!({"doubao": {"skin": "doubao"}})),
+            ..Default::default()
+        }).is_ok());
+    }
+
+    /// 手工改过 state.json 的越界组合，读取时就要就地纠正，
+    /// 不能等到渲染时才发现屏幕上站着错的人。
+    #[test]
+    fn stale_cross_agent_skin_falls_back_to_default() {
+        let mut s = Settings::default();
+        s.agents.insert("doubao".into(), AgentProfile {
+            name: "豆包工作".into(),
+            skin: "pixel".into(),
+            enabled: true,
+        });
+        assert_eq!(s.agent("doubao").skin, "doubao");
+        assert_eq!(s.agent("doubao").name, "豆包工作", "只纠皮肤，名字保持用户设置");
+    }
+
     #[test]
     fn page_has_all_customization_sections() {
         for needle in ["Agent 外观", "显示字段", "状态文案", "豆包状态推送", "/skin/"] {
+            assert!(PAGE.contains(needle), "后台页面缺少 {needle}");
+        }
+        // 设置页要能看见屏幕：预览图、刷新入口、按键说明。
+        for needle in ["/screen.png", "id=\"shot\"", "屏幕预览", "设备上怎么操作"] {
             assert!(PAGE.contains(needle), "后台页面缺少 {needle}");
         }
     }
@@ -572,6 +426,30 @@ mod tests {
         let png = skin_png("doubao").expect("造型缩略图应能生成");
         assert!(png.starts_with(b"\x89PNG"), "缩略图必须是 PNG");
         assert!(png.len() > 500, "缩略图不应为空图");
+    }
+
+    /// 预览接口走的是同一套 layout::draw，读 state.json 现画，
+    /// 所以后台看到的和推给设备的是同一帧。
+    #[test]
+    fn screen_preview_renders_current_frame() {
+        let dir = std::env::temp_dir().join(format!("pet-web-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state.json");
+        std::fs::write(&state, r#"{"model":{"settings":{"pet_skin":"astro","agents":{
+            "workbuddy":{"name":"WorkBuddy","skin":"astro","enabled":true},
+            "doubao":{"name":"豆包工作","skin":"doubao","enabled":true}}},
+            "ctx_used":119222,"ctx_size":300000,"quip":"正在给灵感浇水"}}"#).unwrap();
+        let (status, ct, body) = handle(
+            Request { method: "GET".into(), path: "/screen.png".into(), body: String::new() },
+            &state,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(status, "200 OK");
+        assert_eq!(ct, "image/png");
+        assert!(body.starts_with(b"\x89PNG"), "预览必须是 PNG");
+        assert!(body.len() > 2000, "预览不该是一张空白图：{} 字节", body.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// 真实配置里 agents 常常是空的，后台必须看到解析后的默认值，

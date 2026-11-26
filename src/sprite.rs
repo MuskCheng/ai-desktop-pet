@@ -78,6 +78,36 @@ impl Skin {
         }
     }
 
+    /// 这套造型属于哪个 Agent：`doubao` / `workbuddy`。
+    ///
+    /// 只有豆包芽是拟人形象，其余六套都是同一只机器猫的不同打扮——
+    /// 让豆包顶着猫、或让 WorkBuddy 顶着人，都会读成「认错了人」。
+    /// 后台与 API 都按这个归属过滤，别让配置里出现张冠李戴的组合。
+    pub fn owner(self) -> &'static str {
+        match self {
+            Skin::Doubao => "doubao",
+            _ => "workbuddy",
+        }
+    }
+
+    /// 某个 Agent 可选的造型。豆包只有专属的一套，WorkBuddy 是其余全部；
+    /// 未知 Agent（以后可能加的）不做限制，免得新来源一上来就没有造型可用。
+    pub fn for_agent(source: &str) -> Vec<Skin> {
+        match source {
+            "doubao" | "workbuddy" => Self::ALL.into_iter().filter(|s| s.fits(source)).collect(),
+            _ => Self::ALL.to_vec(),
+        }
+    }
+
+    /// 这套造型能不能给这个 Agent 用。
+    pub fn fits(self, source: &str) -> bool {
+        match source {
+            "doubao" => self == Skin::Doubao,
+            "workbuddy" => self != Skin::Doubao,
+            _ => true,
+        }
+    }
+
     /// 大小写不敏感，同时接受中文名，方便直接照着图鉴的名字敲。
     pub fn parse(value: &str) -> Option<Self> {
         let v = value.trim();
@@ -1132,6 +1162,23 @@ mod tests {
         }
         assert_eq!(Skin::parse("nope"), None);
         assert_eq!(Skin::parse(""), None);
+    }
+
+    /// 造型分两家：豆包只有豆包芽，其余六套是 WorkBuddy 的。
+    /// 这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
+    #[test]
+    fn skin_ownership_splits_cat_and_girl() {
+        assert_eq!(Skin::Doubao.owner(), "doubao");
+        for s in Skin::ALL.iter().filter(|s| **s != Skin::Doubao) {
+            assert_eq!(s.owner(), "workbuddy");
+        }
+        assert_eq!(Skin::for_agent("doubao"), vec![Skin::Doubao]);
+        let cats = Skin::for_agent("workbuddy");
+        assert_eq!(cats.len(), 6, "WorkBuddy 有六套猫");
+        assert!(!cats.contains(&Skin::Doubao), "人形造型不能混进猫的循环");
+        assert!(Skin::Doubao.fits("doubao") && !Skin::Doubao.fits("workbuddy"));
+        // 还不知道的 Agent 不做限制，免得新来源一上来就没有造型可用。
+        assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
     }
 
     /// 豆包是唯一一套拟人造型：脸画在浅色皮肤上，眼睛必须是深色。

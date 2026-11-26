@@ -99,7 +99,8 @@ fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool)
     let mut e = vec![];
     text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 21, 11, 250);
     rect_r(&mut e, 330, 5, 54, 21, 6, Some(0));
-    text_white(&mut e, if model.demo.is_some() { "演示" } else { "实时" }, 345, 21, 13, 28);
+    let demo = model.demo.is_some() || model.demo_badge;
+    text_white(&mut e, if demo { "演示" } else { "实时" }, 345, 21, 13, 28);
     rect(&mut e, 16, 27, 368, 0, None);
 
     let lines = model.agent_lines(now);

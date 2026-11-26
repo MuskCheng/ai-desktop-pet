@@ -114,7 +114,8 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 
 | 分组 | 内容 |
 | --- | --- |
-| Agent 外观 | 每只宠物独立选皮肤（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`/`doubao`）、改名称、单独开关显示（皮肤直接看缩略图挑） |
+| 屏幕预览 | 左侧实时显示设备当前那一帧（400×300），改设置立刻刷新；下方附设备按键说明 |
+| Agent 外观 | 每只宠物独立选皮肤、改名称、单独开关显示。皮肤带缩略图，且**按归属过滤**：WorkBuddy 只能选六只猫（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`），豆包只能选 `doubao` |
 | 显示字段 | 花絮短语、上下文与 token、进度条与百分比、看总结提示，四个开关 |
 | 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
 | 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量 |
@@ -127,6 +128,8 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 | `GET` | `/api/config` | 读当前 Settings |
 | `POST` | `/api/config` | 局部更新配置（只提交要改的字段） |
 | `GET` | `/api/agents` | 看两个 Agent 的当前展示配置与字段开关 |
+| `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent） |
+| `GET` | `/screen.png` | 按 `state.json` 现画设备当前画面，用于后台预览 |
 | `POST` | `/api/doubao` | 推一条豆包状态 |
 | `GET` | `/api/health` | 健康检查 |
 
@@ -194,11 +197,12 @@ workbuddy-pet forget                             删除本机状态缓存
 
 ## 换造型
 
-七套造型共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
+七套造型分两家。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
-`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）、`doubao` 豆包芽（齐肩棕发 + 小芽发夹 + 黑外套与绿领带，豆包默认）。`skin list` 看全部，`skin set astro` 或
-`skin set 星际喵` 切换，`skin current` 查当前。
+`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 豆包芽（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属，不在猫的循环里。`skin list` 看全部，`skin set astro` 或
+`skin set 星际喵` 切换，`skin current` 查当前。`skin set doubao` 会被拒绝——豆包芽是豆包的造型，
+只能去 Web 后台给它选。
 
 选中值存在 `state.json` 的 `model.settings.pet_skin`，并同步到
 `model.settings.agents["workbuddy"].skin`（同屏布局读的是后者）。守护每帧从磁盘读一次，

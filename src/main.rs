@@ -1899,11 +1899,17 @@ fn with_model(args: &Args, store: &mut Store) -> Model {
     if let Some(v) = args.get("skin") {
         match Skin::parse(v) {
             Some(s) => {
-                model.settings.pet_skin = s.id().into();
                 // 预览要能一眼看清某个造型，所以连每只 Agent 的皮肤一起盖掉；
                 // 只改全局字段的话，同屏的另一只仍会用各自的皮肤，看不出整体效果。
-                for profile in model.settings.agents.values_mut() {
-                    profile.skin = s.id().into();
+                // 但要守造型归属：豆包芽只给豆包、六只猫只给 WorkBuddy，
+                // 否则预览出来的就是「豆包顶着猫」这种不存在的组合。
+                for (source, profile) in model.settings.agents.iter_mut() {
+                    if s.fits(source) {
+                        profile.skin = s.id().into();
+                    }
+                }
+                if s.fits("workbuddy") {
+                    model.settings.pet_skin = s.id().into();
                 }
             }
             None => eprintln!("未知造型 {v}，用 `skin list` 看可选造型；本次沿用 {}", model.settings.pet_skin),
@@ -1963,6 +1969,7 @@ fn with_model_inner(args: &Args, store: &mut Store) -> Model {
         model.ctx_used = None;
         model.ctx_size = None;
         inject_multi_demo(&mut model, now());
+        model.demo_badge = true;
         model.quip.clear();
         return model;
     }
@@ -2017,10 +2024,11 @@ fn cmd_skin(args: &Args) -> Result<()> {
             println!("Buddy 图鉴（当前：{} · {}）", current.name(), current.id());
             for s in Skin::ALL {
                 println!(
-                    "  {} {:<8} {:<10} {}",
+                    "  {} {:<8} {:<10} {:<12} {}",
                     if s == current { "*" } else { " " },
                     s.id(),
                     s.name(),
+                    if s.fits("workbuddy") { "WorkBuddy" } else { "豆包专属" },
                     s.desc()
                 );
             }
@@ -2103,6 +2111,13 @@ fn set_skin(value: &str) -> Result<()> {
     let skin = Skin::parse(value).with_context(|| {
         format!("未知造型 {value}；可用 {}", Skin::ALL.iter().map(|s| s.id()).collect::<Vec<_>>().join(" / "))
     })?;
+    // `skin set` 改的是 WorkBuddy 的造型；豆包芽是豆包专属，只能去 Web 后台选。
+    if !skin.fits("workbuddy") {
+        anyhow::bail!(
+            "{} 是豆包的专属造型，不能在命令行给 WorkBuddy 设。豆包的造型请在 Web 后台改",
+            skin.name()
+        );
+    }
     let mut store = load_store();
     store.model.settings.pet_skin = skin.id().into();
     // 同步到 per-agent 配置：同屏布局读的是 agents[workbuddy].skin。
@@ -2119,11 +2134,21 @@ fn set_skin(value: &str) -> Result<()> {
 
 /// 图鉴里的下一只/上一只，走到头绕回去。
 ///
+/// 只在 WorkBuddy 的六套里循环：豆包芽是豆包的专属造型，长按上/下键不该
+/// 把 WorkBuddy 换成一个人形——那会把屏幕变成「豆包和 WorkBuddy 都顶着人」。
+///
 /// 单独拎出来是为了能单测：`cycle_skin` 要落盘，测试里不该碰 state.json。
 fn step_skin(cur: Skin, step: i32) -> Skin {
-    let n = Skin::ALL.len() as i32;
-    let at = Skin::ALL.iter().position(|s| *s == cur).unwrap_or(0) as i32;
-    Skin::ALL[(((at + step) % n + n) % n) as usize]
+    let list = Skin::for_agent("workbuddy");
+    let n = list.len() as i32;
+    // 当前造型不在这一组里（比如手工改成了豆包芽）时，按方向落到组的两端：
+    // 往下就是第一只，往上就是最后一只，别顺手切成人形。
+    let at = match list.iter().position(|s| *s == cur) {
+        Some(i) => i as i32,
+        None if step > 0 => n - 1,
+        None => 0,
+    };
+    list[(((at + step) % n + n) % n) as usize]
 }
 
 /// 设备端换造型：内存、磁盘一起改，下一次渲染就能取到。
@@ -3598,12 +3623,14 @@ mod tests {
         // 长按一下换一只，走到头绕回去，正反两个方向都要对。
         assert_eq!(step_skin(Skin::Pixel, 1), Skin::Abacus);
         assert_eq!(step_skin(Skin::Lens, 1), Skin::Latte);
-        assert_eq!(step_skin(Skin::Latte, 1), Skin::Doubao);
+        // 豆包芽不在 WorkBuddy 的循环里：绕回第一只，而不是切成人形。
+        assert_eq!(step_skin(Skin::Latte, 1), Skin::Pixel);
+        assert_eq!(step_skin(Skin::Pixel, -1), Skin::Latte);
+        // 就算当前存的是豆包芽（手工改过配置），也回到 WorkBuddy 的第一只。
         assert_eq!(step_skin(Skin::Doubao, 1), Skin::Pixel);
-        assert_eq!(step_skin(Skin::Pixel, -1), Skin::Doubao);
-        // 按满一轮回到原样，不会越界 panic（造型数量以 ALL 为准）。
+        // 按满一轮回到原样，不会越界 panic（造型数量以可选项为准）。
         let mut s = Skin::Pixel;
-        for _ in 0..Skin::ALL.len() {
+        for _ in 0..Skin::for_agent("workbuddy").len() {
             s = step_skin(s, 1);
         }
         assert_eq!(s, Skin::Pixel);

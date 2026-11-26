@@ -255,6 +255,10 @@ impl Default for Settings {
 impl Settings {
     /// 取某 Agent 的展示配置：没配过就用内置默认；WorkBuddy 没配过时
     /// 沿用老的 `pet_skin`，这样升级不会把画面换成别的猫。
+    ///
+    /// 皮肤还要过一遍归属校验：豆包只有「豆包芽」，WorkBuddy 是其余六套。
+    /// 手工改过 state.json、或老版本留下的越界组合在这里就地纠正，
+    /// 否则屏幕上会出现「豆包顶着一只猫」这种认错人的画面。
     pub fn agent(&self, source: &str) -> AgentProfile {
         let mut p = self
             .agents
@@ -263,6 +267,10 @@ impl Settings {
             .unwrap_or_else(|| default_agent_profile(source));
         if source == "workbuddy" && !self.agents.contains_key(source) {
             p.skin = self.pet_skin.clone();
+        }
+        let ok = crate::sprite::Skin::parse(&p.skin).is_some_and(|s| s.fits(source));
+        if !ok {
+            p.skin = default_agent_profile(source).skin;
         }
         p
     }
@@ -305,6 +313,10 @@ pub struct Model {
     pub summary_page: Option<usize>,
     #[serde(skip)]
     pub demo: Option<Status>,
+    /// 同屏演示：`--demo-multi` 注入的是两条**真任务形状**的样例，
+    /// 不走 `demo` 那条替换逻辑，但顶栏仍要标「演示」，否则配图会被当成真实状态。
+    #[serde(skip)]
+    pub demo_badge: bool,
 }
 
 /// 拟人花絮短语池。只取动作中的幽默状态，不碰任务内容。
