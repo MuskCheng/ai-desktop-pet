@@ -28,17 +28,25 @@ button{border:0;border-radius:8px;background:var(--ink);color:var(--card);
   padding:7px 13px;font:inherit;font-size:12.5px;cursor:pointer}
 button:hover{opacity:.86}
 button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button.icon{width:32px;height:32px;padding:0;border-radius:50%;display:inline-flex;
+  align-items:center;justify-content:center}
+button.icon svg{width:16px;height:16px;fill:currentColor}
 
-/* 左右两栏各自滚动：左栏（预览 + 按键卡）保持不动，只有右栏内容超出时滚动 */
+/* 左栏与顶栏固定，只让右栏滚动。用块级流 + margin，不用 grid 行——
+   grid 在容器高度受限时会把行压扁，卡片会互相重叠。 */
 main{flex:1;min-height:0;display:grid;grid-template-columns:360px minmax(0,1fr);gap:14px}
-.col{display:grid;gap:14px;min-width:0;min-height:0;align-content:start;
-  overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.col .col{overflow:visible}
-.col::-webkit-scrollbar{width:8px}
-.col::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
+.col{min-width:0;min-height:0}
+.side{overflow:hidden}
+.scroll{overflow-y:auto;overflow-x:hidden;padding-right:6px;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.scroll::-webkit-scrollbar{width:8px}
+.scroll::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
 
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:12px 14px 14px;box-shadow:0 1px 2px var(--shadow)}
+  padding:12px 14px 14px;box-shadow:0 1px 2px var(--shadow);margin-bottom:14px}
+.card:last-child{margin-bottom:0}
+.cols2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px}
+.cols2>.card{margin-bottom:0}
 h2{font-size:11.5px;letter-spacing:1.5px;color:var(--mid);font-weight:700;
   margin:0 0 9px}
 h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;margin-left:6px}
@@ -123,7 +131,7 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
 <header>
   <h1>墨水屏宠物</h1>
   <p class="sub">只监听 127.0.0.1 · 改动即时生效，不用重启</p>
-  <div class="actions"><span id="stamp">—</span><button class="ghost" id="theme-btn">夜间模式</button></div>
+  <div class="actions"><span id="stamp">—</span><button class="ghost icon" id="theme-btn" title="切换夜间模式" aria-label="切换夜间模式"></button></div>
 </header>
 
 <main>
@@ -147,13 +155,13 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
   </section>
   </div>
 
-  <div class="col">
+  <div class="col scroll">
     <section class="card">
       <h2>Agent 外观<span class="tip">豆包只有专属造型，其余六套属于 WorkBuddy</span></h2>
       <div id="agents"></div>
     </section>
 
-    <div class="col" style="grid-template-columns:1fr 1fr">
+    <div class="cols2">
       <section class="card"><h2>显示字段</h2><div id="fields" class="rows"></div></section>
       <section class="card"><h2>其他</h2><div id="other" class="rows"></div></section>
     </div>
@@ -177,10 +185,18 @@ const FLAG_LABELS = {follow_enabled:'跟随 WorkBuddy', animation:'宠物动画'
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-/* 夜间模式：只切 CSS 变量，偏好存本地；设备画面本身是黑白图，不受影响。 */
+/* 夜间模式：只切 CSS 变量，偏好存本地；设备画面本身是黑白图，不受影响。
+   按钮用月亮/太阳图形，直观且不受中英文影响。 */
+const ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14.2A8.6 8.6 0 0 1 9.8 3.3 8.7 8.7 0 1 0 20.7 14.2Z"/></svg>';
+const ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Zm0-5h1.6v3.2H12ZM0 10.4h3.2v1.6H0Zm20.8 0H24v1.6h-3.2ZM4.3 2.1l2.3 2.3-1.1 1.1-2.3-2.3Zm13.1 13.1 2.3 2.3-1.1 1.1-2.3-2.3ZM19.9 2.1l1.1 1.1-2.3 2.3-1.1-1.1ZM6.6 15.2l1.1 1.1-2.3 2.3-1.1-1.1ZM12 18.9h1.6v3.2H12ZM0 22.4h3.2V24H0Z"/></svg>';
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
-  document.getElementById('theme-btn').textContent = t === 'dark' ? '日间模式' : '夜间模式';
+  const b = document.getElementById('theme-btn');
+  // 日间时显示月亮（点它进夜间），夜间时显示太阳（点它回日间）。
+  const dark = t === 'dark';
+  b.innerHTML = dark ? ICON_SUN : ICON_MOON;
+  b.title = dark ? '切换到日间模式' : '切换到夜间模式';
+  b.setAttribute('aria-label', b.title);
   try { localStorage.setItem('pet-theme', t); } catch (e) {}
 }
 
