@@ -236,6 +236,33 @@ pub fn encode_png(pixels: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// 从整幅渲染结果里裁一块出来单独编码 PNG。
+///
+/// 管理后台的造型缩略图只关心宠物那一小块，整幅 400×300 编码出去
+/// 既费流量又要前端再缩放；裁完只剩 166×216，体积小一个量级。
+pub fn crop_png(pixels: &[u8], x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>> {
+    anyhow::ensure!(w > 0 && h > 0, "裁切尺寸必须为正");
+    let mut out = vec![255u8; (w * h) as usize];
+    for row in 0..h {
+        let sy = y + row;
+        if sy < 0 || sy >= H {
+            continue;
+        }
+        for col in 0..w {
+            let sx = x + col;
+            if sx < 0 || sx >= W {
+                continue;
+            }
+            out[(row * w + col) as usize] = pixels[(sy * W + sx) as usize];
+        }
+    }
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png)
+        .write_image(&out, w as u32, h as u32, ExtendedColorType::L8)
+        .context("PNG 编码失败")?;
+    Ok(png)
+}
+
 pub fn to_png(scene: &Value, fonts: &Fonts) -> Result<Vec<u8>> {
     encode_png(&render(scene, fonts))
 }

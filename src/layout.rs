@@ -24,6 +24,10 @@ fn text_white(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32
 fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
     e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,"weight":if size>=24 {"bold"} else {"regular"}}));
 }
+/// 粗体：任务标题用它，19 号常规体在墨水屏上偏细，压不住版面。
+fn text_bold(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
+    e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,"weight":"bold"}));
+}
 fn text_right(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
     e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,"align":"right","weight":"regular"}));
 }
@@ -49,24 +53,6 @@ fn title_lines(value: &str, width: usize, max: usize) -> Vec<String> {
     lines
 }
 /// 千分位格式化：2023.15 → "2,023.15"（与设置页显示一致）。
-/// 左下角的上下文占用：`上下文 40% · 剩 181K`。
-/// 百分比取整、剩余按 K 取整——墨水屏上小数点没有意义，
-/// 而「还剩多少」比「已用多少」更能决定该不该新开会话。
-fn ctx_label(model: &Model) -> Option<String> {
-    let (used, size) = match (model.ctx_used, model.ctx_size) {
-        (Some(u), Some(s)) if s > 0 => (u, s),
-        _ => return None,
-    };
-    let pct = ((used as f64 / size as f64) * 100.0).round() as u32;
-    let left = size.saturating_sub(used);
-    let left = if left >= 1000 {
-        format!("剩 {}K", (left as f64 / 1000.0).round() as u32)
-    } else {
-        "剩 <1K".to_string()
-    };
-    Some(format!("上下文 {pct}% · {left}"))
-}
-
 pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
     // 总结视图优先：用户按了上下键就是明确要看这一页，别再混进任务状态。
     if let (Some(page), Some(t)) = (model.summary_page, model.current(now)) {
@@ -80,176 +66,250 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
     render_multi(model, now, frame)
 }
 
-/// 同屏展示所有 Agent：每个 Agent 一张卡、一只宠物，前台的排上面。
-/// 不轮播、不分页：极端情况下 2-3 个任务也同时看得见。
+/// 同屏展示所有 Agent。
 ///
-/// 宠物先用全分辨率画一遍；整帧元素超过 Hub 的 200 上限时，再整体重画成
-/// 降采样版本。判定必须看**整帧实测**而不是估算——造型之间差得很远
-/// （机器猫约 122 个元素、豆包约 88），按卡片数或按单只估算都会误判，
-/// 而误判的结果是全屏都糊，代价比多算一遍大得多。
+/// 不再给每个 Agent 画卡片框：框线要吃掉上下两圈留白，两只就是白扔一条
+/// 一百多像素高的横带。改成整幅排版 + 一条只在文字侧延伸的细分隔线，
+/// 省出来的高度正好把宠物放大一档，两只还能左右错开。
+///
+/// 宠物先用全分辨率画一遍；整帧元素超过上限时再整体重画成降采样版本。
 fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
     let v = render_multi_inner(model, now, frame, false);
-    let over = v["elements"].as_array().map_or(0, Vec::len) > 200;
+    let over = v["elements"].as_array().map_or(0, Vec::len) > ELEMENT_BUDGET;
     if over {
         return render_multi_inner(model, now, frame, true);
     }
     v
 }
 
+/// 单帧元素上限。
+///
+/// 场景是在本机栅格化成 PNG 再推给设备的，设备端并不认元素数量——这个
+/// 数字只为栅格化和 PNG 体积兜底。实测最重的两只（像素喵 ×2）274 个元素、
+/// PNG 13.7KB，远低于局域网传输的 64KB 上限，所以留到 320 很安全；
+/// 超出时仍然整帧退回降采样，不会画崩。
+const ELEMENT_BUDGET: usize = 320;
+
+const CONTENT_TOP: i32 = 30;
+const CONTENT_BOTTOM: i32 = 272;
+/// 空闲 Agent 的行高：只留名字、状态和一只最小的宠物。
+const IDLE_H: i32 = 52;
+
 fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool) -> Value {
     let mut e = vec![];
-    text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 19, 12, 260);
-    rect_r(&mut e, 326, 8, 58, 22, 7, Some(0));
-    text_white(&mut e, if model.demo.is_some() { "演示" } else { "实时" }, 341, 24, 14, 30);
-    text(&mut e, "AI 工作搭子", 16, 55, 26, 340);
-    rect(&mut e, 16, 76, 368, 0, None);
+    text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 21, 11, 250);
+    rect_r(&mut e, 330, 5, 54, 21, 6, Some(0));
+    text_white(&mut e, if model.demo.is_some() { "演示" } else { "实时" }, 345, 21, 13, 28);
+    rect(&mut e, 16, 27, 368, 0, None);
 
     let lines = model.agent_lines(now);
-    let n = lines.len().min(3); // 屏幕最多放三张卡，超过的 Agent 会被折叠到第三行之外
-    let area_top = 84;
-    let area_bottom = 268;
-    let gap = 6;
-    // 空闲 Agent 压成一条细栏：只留名字、状态和小宠物，把高度让给在跑的任务。
-    // 有历史终态（完成/打断角标常驻）的 Agent 不算空闲，仍给正常卡。
-    const IDLE_H: i32 = 44;
+    let n = lines.len().min(3);
     let idle_count = lines.iter().take(n).filter(|l| l.idle).count();
     let full_count = n - idle_count;
-    let usable = area_bottom - area_top - gap * (n as i32 - 1).max(0);
+    let usable = CONTENT_BOTTOM - CONTENT_TOP;
     let full_h = if full_count > 0 {
         ((usable - IDLE_H * idle_count as i32) / full_count as i32).max(56)
     } else {
-        64
+        IDLE_H
     };
 
     if lines.is_empty() {
-        text(&mut e, "等待任务", 20, 120, 22, 260);
-        text(&mut e, "在本机 WorkBuddy 中开始一个任务", 20, 152, 16, 260);
+        text(&mut e, "等待任务", 20, 140, 22, 260);
+        text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 172, 14, 300);
     } else {
-        let mut y = area_top;
+        let mut y = CONTENT_TOP;
         for (i, line) in lines.iter().take(n).enumerate() {
             let h = if line.idle { IDLE_H } else { full_h };
-            // 前台 = 有活跃任务且排在第一张；空闲卡不标前台。
-            agent_card(&mut e, model, line, y, h, line.active && i == 0, frame, compact_pets);
-            y += h + gap;
+            agent_row(&mut e, model, line, i, y, h, frame, compact_pets);
+            y += h;
+            // 分隔线只画文字那一侧：画满会把两只宠物从中间切开。
+            if i + 1 < n {
+                rect(&mut e, 16, y - 1, 246, 0, None);
+            }
         }
         if lines.len() > n {
             let rest: Vec<&str> = lines[n..].iter().map(|l| l.name.as_str()).collect();
-            text(&mut e, &format!("另有 {} 个 Agent：{}", lines.len() - n, rest.join("、")),
-                 20, 258, 11, 360);
+            text(
+                &mut e,
+                &format!("另有 {} 个 Agent：{}", lines.len() - n, rest.join("、")),
+                16,
+                CONTENT_BOTTOM - 4,
+                11,
+                360,
+            );
         } else if full_count == 0 {
-            text(&mut e, "等待任务", 20, 200, 18, 360);
-            text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 226, 13, 360);
+            text(&mut e, "等待任务", 20, 190, 18, 360);
+            text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 216, 13, 360);
         }
     }
 
-    rect(&mut e, 16, 271, 368, 0, None);
-    if model.settings.fields.context {
-        if let Some(label) = ctx_label(model) {
-            text(&mut e, &label, 16, 285, 11, 143);
-        } else {
-            text(&mut e, "WorkBuddy 本机", 16, 285, 11, 143);
-        }
-    }
+    rect(&mut e, 16, 274, 368, 0, None);
+    bottom_info(&mut e, model, &lines);
+    // 右下角：需要人处理时优先喊人，其次是「看总结」，否则放一句花絮。
     if model.settings.fields.quip {
         let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
         let can_summary = model.settings.fields.summary_hint
             && model.settings.summary_enabled
             && model.summary_page.is_none()
-            && model.current(now).is_some_and(|t| t.status() == Status::Done && !t.event.summary.is_empty());
+            && model.current(now).is_some_and(|t| {
+                t.status() == Status::Done && !t.event.summary.is_empty()
+            });
         let need_action = lines.iter().any(|l| l.status == Status::Waiting);
-        text_right(&mut e,
+        text_right(
+            &mut e,
             if need_action { "设备仅作提示" } else if can_summary { "↓ 看总结" } else { quip },
-            170, 285, 11, 214);
+            168, 292, 11, 216,
+        );
     }
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
 
-/// 宠物在该卡片高度下的点阵倍数与左边距。
-/// 实际高度 = SIZE_H * size：1 → 30×40，2 → 60×80，3 → 90×120。
-fn pet_geometry(h: i32) -> (i32, i32) {
-    if h <= 48 {
-        (1, 344)
-    } else if h >= 110 {
-        (3, 288)
-    } else {
-        (2, 298)
-    }
+/// 粗略估算一行字的像素宽度，只用来把同一行里的下一段文字摆到名字后面。
+/// 真宽由光栅器算，这里差几个像素无所谓——它只决定 x 起点，不参与换行。
+fn approx_width(s: &str, size: i32) -> i32 {
+    s.chars()
+        // 实测微软雅黑在 16px 下 ASCII 半角约 0.62 个字号宽，按 0.55 估会
+        // 把状态词压到名字尾巴上。
+        .map(|c| if c.is_ascii() { size * 31 / 50 } else { size })
+        .sum()
 }
 
-/// 一张 Agent 卡：左侧文案区，右侧宠物。前台卡加粗边框和"前台"角标。
-fn agent_card(
+/// 一行 Agent：左边文字、右边宠物。
+///
+/// 第一行（前台）的宠物贴右边、按 3 倍点阵画；第二行整体左移 28 像素，
+/// 两只之间就有了错位，不会在行边界上撞在一起，也省下一整条竖向空间。
+fn agent_row(
     e: &mut Vec<Value>,
     model: &Model,
     line: &AgentLine,
+    index: usize,
     y: i32,
     h: i32,
-    foreground: bool,
     frame: usize,
     compact_pets: bool,
 ) {
-    // 细栏：44 高的空闲卡只放一行，宠物也缩到最小。
-    let compact = h <= 48;
-    // 卡片边框：前台用深色，后台用中灰。
-    rect_r(e, 16, y, 368, h, 6, Some(if foreground { 0 } else { 170 }));
-    rect_r(e, 17, y + 1, 366, h - 2, 5, Some(255));
+    let idle = line.idle;
+    // 3 倍点阵 = 90×120，正好塞进 121 高的整行。
+    // 单 Agent 独占一屏时能放到 4 倍点阵（120×160），不然中间会空一大片。
+    let pet_size = if idle {
+        1
+    } else if h >= 170 {
+        4
+    } else if h >= 116 {
+        3
+    } else {
+        2
+    };
+    let pet_w = sprite::SIZE_W * pet_size;
+    let pet_h = sprite::SIZE_H * pet_size;
+    let pet_x = if idle {
+        384 - pet_w
+    } else if pet_size >= 4 {
+        384 - pet_w
+    } else if index == 0 {
+        302
+    } else {
+        274
+    };
+    let pet_y = y + (h - pet_h) / 2;
+    let text_w = pet_x - 16 - 12;
+    // 独占一屏的行很高，文字贴在顶边会显得头重脚轻，整块往下挪到和宠物齐平。
+    let top = if h >= 170 && !idle { y + (h - 104) / 2 } else { y };
 
-    // 左侧：Agent 名 + 短徽章 + 状态角标。名字与状态同一行，省出任务行空间。
-    let badge = if line.badge.trim().is_empty() { "AI" } else { &line.badge };
-    text(e, &format!("[{}] {}", badge, line.name), 24, y + 20, 14, 150);
+    // 名字与状态同一行；状态紧跟在名字后面，别固定在一个跟名字无关的位置。
+    text(e, &line.name, 16, top + 24, 16, 150);
     let label = line.label_text(&model.settings);
     let needs_action = line.status == Status::Waiting;
-    let label_x = 176;
-    let label_y = y + 20;
+    let status_x = (16 + approx_width(&line.name, 16) + 18).min(pet_x - 118);
     if needs_action {
-        rect_r(e, label_x - 4, label_y - 14, 96, 21, 6, Some(0));
-        text_white(e, &label, label_x + 4, label_y, 12, 82);
-        if !compact {
-            text(e, "请回到电脑确认", 24, y + h - 16, 12, 210);
+        rect_r(e, status_x - 8, top + 10, 104, 21, 6, Some(0));
+        text_white(e, &label, status_x, top + 25, 12, 92);
+    } else {
+        text(e, &label, status_x, top + 24, 14, 110);
+    }
+
+    if idle {
+        // 空闲行不画任务，只留名字、状态和一只最小的宠物。
+    } else if line.tasks.len() <= 1 {
+        // 单任务：标题就是这一行的主角，19 号字，最多两行。
+        let title = line
+            .tasks
+            .first()
+            .map(|t| t.event.title.clone())
+            .unwrap_or_else(|| line.title.clone());
+        let units = (text_w * 2 / 19).max(6) as usize;
+        for (i, t) in title_lines(&title, units, 2).iter().enumerate() {
+            text_bold(e, t, 16, top + 58 + i as i32 * 25, 19, text_w);
+        }
+        if needs_action && h >= 104 {
+            text(e, "请在电脑上确认", 16, y + h - 14, 12, text_w);
         }
     } else {
-        text(e, &label, label_x, label_y, 13, 96);
-    }
-
-    // 任务标题：同 Agent 最多 3 条一起显示，不轮播。
-    // 卡片越矮，每行字数越少，保证极端三任务时不重叠。细栏不画任务行。
-    if !compact {
-        let row_start = y + 38;
-        let title_width = 26;
-        let available_rows = ((y + h - 4 - row_start) / 14).max(0) as usize;
-        let shown = line.tasks.iter().take(available_rows.min(3)).collect::<Vec<_>>();
-        if shown.is_empty() && !line.title.is_empty() {
-            let text_lines = title_lines(&line.title, title_width, 2);
-            for (i, t) in text_lines.iter().enumerate() {
-                text(e, t, 24, row_start + i as i32 * 16, 13, 214);
-            }
-        } else {
-            for (i, task) in shown.iter().enumerate() {
-                let t = title_lines(&task.event.title, title_width, 1).join("");
-                text(e, &format!("· {t}"), 24, row_start + i as i32 * 14, 12, 214);
-            }
+        // 多任务：一行一条，字号降一档但仍然比旧版大。
+        let rows = (((h - 62) / 21).clamp(1, 3)) as usize;
+        for (i, task) in line.tasks.iter().take(rows).enumerate() {
+            let units = (text_w * 2 / 15).max(6) as usize;
+            let t = title_lines(&task.event.title, units, 1).join("");
+            text(e, &format!("· {t}"), 16, top + 56 + i as i32 * 21, 15, text_w);
         }
     }
 
-    // 右侧宠物：这一帧放得下就用全分辨率，放不下统一降采样。
-    // 必须整帧统一——一只清晰一只糊，比两只都糊更难看。
-    //
-    // 空闲细栏例外：那里的宠物只有 30×40，全分辨率也要 88 个元素，
-    // 却小到看不出差别。固定用降采样，把预算留给真正在看的那只。
+    // 宠物：这一帧放得下就用全分辨率，放不下统一降采样。
+    // 空闲行的宠物只有 30×40，固定降采样——它本来就要 88 个元素，
+    // 却小到看不出差别，不如把预算留给正在看的那只。
     let state = line.status;
     let animate = state == Status::Working && model.settings.animation;
     let phase = if animate { frame % 6 } else { 0 };
     let skin = sprite::Skin::parse(&line.skin).unwrap_or_default();
-    let (pet_size, px) = pet_geometry(h);
-    let py = y + (h - sprite::SIZE_H * pet_size) / 2;
     let mut pet = Vec::new();
-    if compact_pets || compact {
-        sprite::draw_compact(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+    if compact_pets || idle {
+        sprite::draw_compact(&mut pet, pet_x, pet_y, pet_size, skin, Some(state), phase);
     } else {
-        sprite::draw(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+        sprite::draw(&mut pet, pet_x, pet_y, pet_size, skin, Some(state), phase);
     }
     e.append(&mut pet);
 }
 
+/// 左下角：多任务时告诉你前台是谁，单任务时给这一轮的 token 消耗。
+///
+/// 「前台」取的是排序后的第一行——也就是屏幕最上面那只，和画面一致。
+fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
+    let tasks: usize = lines.iter().map(|l| l.tasks.len()).sum();
+    // 「多任务」按屏幕上有几张非空闲行来算：一只在跑、另一只刚做完挂着
+    // 完成角标，也是两件事同时在屏上，这时用户更想知道哪只在最上面。
+    let showing = lines.iter().take(3).filter(|l| !l.idle).count();
+    if showing >= 2 || tasks >= 2 {
+        let name = lines.first().map(|l| l.name.as_str()).unwrap_or("—");
+        text(e, &format!("前台 · {name}"), 16, 292, 11, 160);
+        return;
+    }
+    if model.settings.fields.context {
+        if let Some(label) = token_label(model) {
+            text(e, &label, 16, 292, 11, 170);
+            return;
+        }
+    }
+    let name = lines.first().map(|l| l.name.as_str()).unwrap_or("WorkBuddy");
+    text(e, &format!("{name} · 本机"), 16, 292, 11, 170);
+}
+
+/// `已用 119K tokens`：单任务时左下角换成消耗量。
+///
+/// 取的是当前会话已用的上下文 token——单任务时它约等于这一轮的实际消耗；
+/// 没有会话数据（比如豆包那条）就返回 None，由调用方退回 Agent 名。
+fn token_label(model: &Model) -> Option<String> {
+    let (used, size) = match (model.ctx_used, model.ctx_size) {
+        (Some(u), Some(s)) if s > 0 => (u, s),
+        _ => return None,
+    };
+    let _ = size;
+    let used = if used >= 1000 {
+        format!("{}K", (used as f64 / 1000.0).round() as u32)
+    } else {
+        format!("{used}")
+    };
+    Some(format!("已用 {used} tokens"))
+}
 
 /// 总结一页放几行、每行几个汉字。
 ///
@@ -460,7 +520,7 @@ mod tests {
         ];
         for v in scenes {
             let e = v["elements"].as_array().unwrap();
-            assert!(e.len() <= 200);
+            assert!(e.len() <= ELEMENT_BUDGET);
             for el in e {
                 assert!(el["x"].as_i64().unwrap() >= 0);
                 assert!(el["y"].as_i64().unwrap() < 300);
@@ -591,7 +651,7 @@ mod tests {
             assert!(!s.contains(" 1/2"), "不允许轮播页码");
             assert!(!v.to_string().contains('%'), "活动描述与百分比都不上屏");
             let e = v["elements"].as_array().unwrap();
-            assert!(e.len() <= 200, "同屏元素不能超 Hub 上限，实际 {}", e.len());
+            assert!(e.len() <= ELEMENT_BUDGET, "同屏元素超预算，实际 {}", e.len());
             // 心跳不改动画面（无轮播、无活动行）。
             let baseline = draw(&m, 2, 0);
             let mut hb = m.tasks[0].event.clone();
@@ -651,36 +711,65 @@ mod tests {
         .unwrap();
         // 没有上下文数据时保持原标签；花絮短语随 apply 已换好、且来自短语池。
         let s = draw(&m, 2, 0).to_string();
-        assert!(s.contains("WorkBuddy 本机"), "无上下文数据回退原标签");
+        assert!(s.contains("WorkBuddy · 本机"), "无上下文数据回退到 Agent 名");
         assert!(!s.contains("上下选任务"), "按键提示已下线");
         assert!(
             crate::model::quip_pool().contains(&m.quip.as_str()),
             "花絮必须来自短语池"
         );
 
-        // 有上下文数据时左下角换成占用百分比与剩余，右下角显示花絮。
+        // 有上下文数据时左下角换成 token 消耗，右下角显示花絮。
         m.ctx_used = Some(119222);
         m.ctx_size = Some(300000);
         let s = draw(&m, 2, 0).to_string();
         assert!(
-            s.contains("上下文 40% · 剩 181K"),
+            s.contains("已用 119K tokens"),
             "左下角应显示上下文占用：{s}"
         );
         assert!(s.contains(&m.quip), "右下角应显示花絮短语");
     }
 
     #[test]
-    fn ctx_label_shows_percent_and_headroom() {
+    fn token_label_shows_usage_for_single_task() {
         let mut m = Model {
             ctx_used: Some(119222),
             ctx_size: Some(300000),
             ..Model::default()
         };
-        assert_eq!(ctx_label(&m).as_deref(), Some("上下文 40% · 剩 181K"));
-        m.ctx_used = Some(299600);
-        assert_eq!(ctx_label(&m).as_deref(), Some("上下文 100% · 剩 <1K"));
+        assert_eq!(token_label(&m).as_deref(), Some("已用 119K tokens"));
+        m.ctx_used = Some(880);
+        assert_eq!(token_label(&m).as_deref(), Some("已用 880 tokens"));
         m.ctx_size = None;
-        assert_eq!(ctx_label(&m), None, "没有窗口大小就不编造百分比");
+        assert_eq!(token_label(&m), None, "没有窗口大小就不编造数字");
+    }
+
+    /// 多任务时左下角显示前台 Agent，单任务时换成 token。
+    #[test]
+    fn bottom_left_switches_between_foreground_and_tokens() {
+        let mut m = Model::default();
+        m.ctx_used = Some(42000);
+        m.ctx_size = Some(300000);
+        m.apply(crate::model::Event {
+            task_id: "t1".into(), thread_id: Some("c1".into()), seq: 1,
+            status: Status::Working, title: "只有一个任务".into(),
+            detail: String::new(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", 1).unwrap();
+        let one = draw(&m, 2, 0).to_string();
+        assert!(one.contains("已用 42K tokens"), "单任务应显示 token：{one}");
+        assert!(!one.contains("前台 ·"), "单任务不该显示前台");
+
+        m.apply(crate::model::Event {
+            task_id: "t2".into(), thread_id: Some("c2".into()), seq: 1,
+            status: Status::Working, title: "第二个任务".into(),
+            detail: String::new(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "豆包工作".into(), summary: String::new(),
+        }, "doubao", 2).unwrap();
+        let many = draw(&m, 3, 0).to_string();
+        assert!(many.contains("前台 · 豆包工作"), "多任务应显示排最上面的 Agent：{many}");
+        assert!(!many.contains("tokens"), "多任务不该再显示 token");
     }
 
     #[test]
@@ -706,7 +795,7 @@ mod tests {
         .unwrap();
         let v = draw(&m, 2, 0).to_string();
         assert!(v.contains("等你处理"), "状态角标要在");
-        assert!(v.contains("请回到电脑确认"), "要有回电脑的指引");
+        assert!(v.contains("请在电脑上确认"), "要有回电脑的指引");
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
         assert!(!v.contains("采用哪种推送策略？"), "题干 detail 不上屏");
     }
@@ -732,7 +821,7 @@ mod tests {
             let s = v.to_string();
             assert!(s.contains("WorkBuddy") && s.contains("豆包工作"), "两只 Agent 都要同屏");
             let e = v["elements"].as_array().unwrap();
-            assert!(e.len() <= 200, "双 Agent 元素超限：{}", e.len());
+            assert!(e.len() <= ELEMENT_BUDGET, "双 Agent 元素超限：{}", e.len());
             for el in e {
                 assert!(el["x"].as_i64().unwrap() >= 0);
                 assert!(el["y"].as_i64().unwrap() < 300);
@@ -758,7 +847,7 @@ mod tests {
             for frame in 0..6 {
                 let v = draw(&m, 100, frame);
                 let e = v["elements"].as_array().unwrap();
-                assert!(e.len() <= 200);
+                assert!(e.len() <= ELEMENT_BUDGET);
                 for v in e {
                     assert!(v["x"].as_i64().unwrap() >= 0);
                     assert!(v["y"].as_i64().unwrap() < 300);

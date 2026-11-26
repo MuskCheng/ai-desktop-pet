@@ -133,15 +133,13 @@ impl Task {
 }
 /// 单个 Agent 的外显配置：名字、徽章、宠物造型、是否显示。
 ///
-/// `source` 是稳定身份（`workbuddy` / `doubao`），名字与徽章只是文案，
+/// `source` 是稳定身份（`workbuddy` / `doubao`），名字只是文案，
 /// 用户可以在 Web 后台改而不影响跟随逻辑。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AgentProfile {
     /// 屏上显示的 Agent 名称。
     pub name: String,
-    /// 名称旁的短徽章（1–4 字），如 WB / 豆。
-    pub badge: String,
     /// 该 Agent 的宠物造型 id（sprite::Skin）。
     pub skin: String,
     /// 是否参与同屏显示。关掉后该 Agent 的任务仍进模型，只是不上屏。
@@ -152,7 +150,6 @@ impl Default for AgentProfile {
     fn default() -> Self {
         Self {
             name: String::new(),
-            badge: String::new(),
             skin: default_pet_skin(),
             enabled: true,
         }
@@ -226,14 +223,13 @@ fn default_pet_skin() -> String {
 
 /// 内置 Agent 默认配置。Web 后台第一次打开时会把这份写进 state.json。
 pub fn default_agent_profile(source: &str) -> AgentProfile {
-    let (name, badge, skin) = match source {
-        "workbuddy" => ("WorkBuddy", "WB", "pixel"),
-        "doubao" => ("豆包工作", "豆", "doubao"),
-        other => (other, "AI", "pixel"),
+    let (name, skin) = match source {
+        "workbuddy" => ("WorkBuddy", "pixel"),
+        "doubao" => ("豆包工作", "doubao"),
+        other => (other, "pixel"),
     };
     AgentProfile {
         name: name.into(),
-        badge: badge.into(),
         skin: skin.into(),
         enabled: true,
     }
@@ -389,7 +385,6 @@ const FOCUS_HYSTERESIS: i64 = 120;
 pub struct AgentLine {
     pub source: String,
     pub name: String,
-    pub badge: String,
     pub skin: String,
     /// 该 Agent 是否在跑（Working / Waiting）。决定上下排序。
     pub active: bool,
@@ -780,7 +775,6 @@ impl Model {
             lines.push(AgentLine {
                 source,
                 name: profile.name,
-                badge: profile.badge,
                 skin: profile.skin,
                 active: !active.is_empty(),
                 idle: active.is_empty() && last_terminal.is_none(),
