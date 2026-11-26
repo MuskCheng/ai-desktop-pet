@@ -27,7 +27,7 @@ pub enum Skin {
     Lens,
     /// 深棕头、端咖啡的咖啡师：针织帽、绿围巾、马甲与手冲杯。
     Latte,
-    /// 豆包专属：圆脸、头顶一株豆芽、系围裙、抱一本小册子。
+    /// 豆包专属：齐肩棕发、小芽发夹、黑外套与绿领带的拟人助手。
     Doubao,
 }
 
@@ -62,7 +62,7 @@ impl Skin {
             Skin::Astro => "星际喵",
             Skin::Lens => "镜头喵",
             Skin::Latte => "拿铁喵",
-            Skin::Doubao => "豆包喵",
+            Skin::Doubao => "豆包芽",
         }
     }
 
@@ -74,7 +74,7 @@ impl Skin {
             Skin::Astro => "白色宇航服 · 头盔与背包 · 猫爪旗",
             Skin::Lens => "黄色毛线帽 · 条纹衫与背带裤 · 旁轴相机",
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
-            Skin::Doubao => "圆脸 · 头顶豆芽 · 围裙与小册子",
+            Skin::Doubao => "齐肩棕发 · 小芽发夹 · 黑外套与绿领带",
         }
     }
 
@@ -474,32 +474,130 @@ fn body_latte(g: &mut Grid) {
     g.rect(7, 3, 21, 3, BLACK);
 }
 
-/// 豆包喵：圆脸、头顶一株豆芽、系围裙。
+/// 豆包：齐肩棕发 + 头顶小芽发夹 + 黑色连帽外套 + 绿领带 + 百褶裙。
 ///
-/// 灰阶下没有品牌色可用，圆脸靠「浅色底盘 + 黑面罩留一圈浅边」做出轮廓；
-/// 豆芽是它唯一的识别点，必须高出头顶、不能被脸盖掉。
+/// 参考形象是拟人化的「AI 效率助手」，不是机器猫，所以这套要另起一张脸
+/// （见 `face_doubao`）。30×40 装不下五官，识别度全压在剪影上：
+/// 齐肩波波头、头顶那点小芽、黑外套里露出的白衬衫领口与领带。
 fn body_doubao(g: &mut Grid) {
-    // 围裙：金属灰，比浅色脸深一档，又不像纯黑那样把小尺寸压暗。
-    g.rrect(9, 22, 21, 35, 2, METAL);
-    g.rect(12, 29, 18, 34, LIGHT);
-    g.rect(12, 29, 18, 29, DEEP);
-    legs(g, DEEP);
+    // 头发：整块深棕先落，脸和衣服再压上去——这样两侧才留得下鬓发，
+    // 而不是让脸直接顶着头发的外轮廓。底线比两侧收一格，发尾才不方。
+    g.ellipse(14, 10, 9, 9, HAT);
+    g.rect(5, 10, 23, 20, HAT);
+    g.rect(6, 21, 22, 21, HAT);
 
-    // 小圆耳：比三角猫耳圆，露在脸外沿。
-    g.circle(3, 9, 2, METAL);
-    g.circle(25, 9, 2, METAL);
+    // 呆毛：头顶一根细发，chibi 的关键小动作。
+    g.set(12, 0, HAT);
+    g.set(13, 1, HAT);
 
-    // 圆脸：浅色底盘先落，黑面罩缩一圈压上去，四周留出脸颊。
-    g.ellipse(14, 15, 11, 10, LIGHT);
-    g.rrect(9, 13, 19, 21, 4, BLACK);
+    // 脸：浅色圆盘压在头发上，四周自然留出鬓发。
+    g.ellipse(14, 15, 6, 6, LIGHT);
 
-    // 头顶豆芽：一茎两叶。叶子用平展的横块 + 一个下垂点，
-    // 小尺寸下才读得出「芽」，用椭圆会被合并成两撮头发。
-    g.rect(14, 0, 15, 7, DEEP);
-    g.rect(10, 1, 12, 1, DEEP);
-    g.rect(17, 1, 19, 1, DEEP);
-    g.set(10, 2, DEEP);
-    g.set(19, 2, DEEP);
+    // 齐刘海：参考图就是整片齐刘海，留碎发会读成"帽子檐"，也把脸拉长。
+    g.rect(8, 9, 20, 11, HAT);
+
+    // 小芽发夹：5×4 的完整芽形——两片叶在上、中间汇合、一根茎垂下。
+    // 两片叶等高并列会被读成两颗方块，错开一格又会啃掉头发轮廓，
+    // 所以整株画在头发内侧，靠"叶→汇合→茎"的层递读形状。
+    g.set(8, 5, LIGHT);
+    g.set(10, 5, LIGHT);
+    g.rect(7, 6, 8, 6, LIGHT);
+    g.rect(10, 6, 11, 6, LIGHT);
+    g.rect(8, 7, 10, 7, LIGHT);
+    g.set(9, 8, LIGHT);
+
+    // 连帽外套：黑色大廓形。肩比头发窄得多——chibi 的关键就是「大头窄身」，
+    // 肩宽接近头宽会立刻变成成年人比例。
+    g.rrect(8, 22, 20, 30, 3, BLACK);
+    // 帽兜堆在颈后：深灰一道，把头发和外套分开。
+    g.rect(10, 22, 18, 22, DEEP);
+
+    // 白衬衫 V 领：整只角色唯一的高亮块，用来断开深发与黑外套。
+    g.poly(&[(12, 23), (17, 23), (16, 26), (13, 26)], WHITE);
+    // 领带：中调，压在 V 领里——灰阶下这是唯一能读出「绿」的地方。
+    g.rect(14, 23, 15, 25, CLOTH);
+
+    // 插手口袋：一道横线，暗示双手在外套口袋里。合并成一条而不是左右两条，
+    // 每条横线都会把一行黑外套切成三段，全分辨率下两只宠物就多出 4 个元素。
+    g.rect(11, 28, 16, 28, DEEP);
+
+    // 百褶裙：A 字下摆比外套宽，用亮线勾出褶。褶线只画三道——
+    // 四道时同屏两只就顶到 200 元素上限了。
+    g.poly(&[(9, 30), (19, 30), (22, 35), (7, 35)], DEEP);
+    for x in [10, 14, 18] {
+        g.rect(x, 31, x, 33, METAL);
+    }
+
+    // 腿与球鞋：肤色短腿 + 黑白球鞋，脚之间留缝，否则两只鞋会连成一条。
+    g.rect(11, 35, 12, 37, LIGHT);
+    g.rect(17, 35, 18, 37, LIGHT);
+    g.rect(9, 38, 13, 38, BLACK);
+    g.rect(16, 38, 20, 38, BLACK);
+    g.rect(9, 39, 13, 39, WHITE);
+    g.rect(16, 39, 20, 39, WHITE);
+}
+
+/// 豆包这张脸：浅色皮肤上的深色大眼睛。
+///
+/// 与机器猫正好相反——那边是黑面罩上的白瞳孔，这边是白皮肤上的黑瞳孔。
+/// 共用 `face()` 会画成一只戴黑面罩的猫，所以这套必须单独一套表情。
+fn face_doubao(g: &mut Grid, state: Status, phase: usize) {
+    // 3 像素宽、起点在偶数列：既能让左右眼以脸中线（x=14）对称，
+    // 降采样成 15×20 时也正好各占一格——起点在奇数列的那只眼会被 2×2
+    // 拆成两半，各被多数色吃掉，同屏缩小时就只剩一只眼。
+    let lx = 10;
+    let rx = 16;
+    let top = 14;
+    match state {
+        Status::Working => {
+            // 正常大眼睛，每 6 拍眨一次。
+            let h = if phase == 5 { 1 } else { 3 };
+            g.rect(lx, top, lx + 2, top + h - 1, BLACK);
+            g.rect(rx, top, rx + 2, top + h - 1, BLACK);
+            g.rect(13, 18, 15, 18, DEEP);
+        }
+        Status::Waiting => {
+            // 一只睁大、一只眯起：像在等你回话。
+            g.rect(lx, top, lx + 2, top + 2, BLACK);
+            g.rect(rx, top + 2, rx + 2, top + 2, BLACK);
+            g.rect(13, 18, 15, 18, DEEP);
+        }
+        Status::Done => {
+            // 笑眼：顶点 + 一道实心下沿。只画三点弧不行——2×2 降采样时
+            // 每格只分到一个黑像素，会被浅色皮肤按多数票吃掉，同屏缩小时
+            // 整张脸会变成白板。带下沿后每只眼至少占满一格。
+            for ex in [lx, rx] {
+                g.set(ex + 1, top + 1, BLACK);
+                g.rect(ex, top + 2, ex + 2, top + 2, BLACK);
+            }
+            // 张嘴笑：嘴角上挑。
+            g.rect(13, 18, 15, 18, DEEP);
+            g.set(12, 17, DEEP);
+            g.set(16, 17, DEEP);
+        }
+        Status::Error => {
+            // × 眼。
+            for ex in [lx, rx] {
+                g.set(ex, top, BLACK);
+                g.set(ex + 2, top, BLACK);
+                g.set(ex + 1, top + 1, BLACK);
+                g.set(ex, top + 2, BLACK);
+                g.set(ex + 2, top + 2, BLACK);
+            }
+            g.rect(13, 18, 15, 18, DEEP);
+        }
+        Status::Stopped | Status::Interrupted => {
+            // 闭眼一条横线；打断与停止共用疲惫表情。
+            g.rect(lx, top + 1, lx + 2, top + 1, BLACK);
+            g.rect(rx, top + 1, rx + 2, top + 1, BLACK);
+            g.rect(13, 18, 15, 18, DEEP);
+        }
+        Status::Unknown => {
+            // 半睁：只画下面两格，像在辨认。
+            g.rect(lx, top + 1, lx + 2, top + 2, BLACK);
+            g.rect(rx, top + 1, rx + 2, top + 2, BLACK);
+        }
+    }
 }
 
 /// 表情：眼睛是主要区分手段。
@@ -580,16 +678,12 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     }
 }
 
-/// 豆包喵：抱一本小册子，完成时举高、等待时垂下。
+/// 豆包：双手插在外套口袋里，没有手持道具。
+///
+/// 这一点刻意跟其他六套不同——参考形象就是插兜站姿，硬塞一本册子进手
+/// 反而会在 30 像素宽的画面上把外套轮廓切碎。状态靠表情和头顶符号表达。
 fn arms_doubao(g: &mut Grid, lift: i32) {
-    // 两条短胳膊扶着册子。
-    g.rect(6, 25, 8, 33, METAL);
-    g.rect(20, 25, 22, 33, METAL);
-    // 册子：浅灰封面 + 深色书脊，别和围裙混在一起。
-    g.rect(11, 26 + lift, 19, 33 + lift, LIGHT);
-    g.rect(11, 26 + lift, 12, 33 + lift, DEEP);
-    g.rect(14, 28 + lift, 18, 28 + lift, CLOTH);
-    g.rect(14, 30 + lift, 18, 30 + lift, CLOTH);
+    let _ = (g, lift);
 }
 
 /// 像素喵：光剑 + 圆盾。剑一直握着，抬起就是胜利。
@@ -822,6 +916,20 @@ fn badge(g: &mut Grid, state: Status, phase: usize) {
     }
 }
 
+/// 按「身体 → 脸 → 手臂 → 状态符」的次序把一只宠物画进点阵。
+///
+/// 豆包是拟人形象，脸画在浅色皮肤上；其余六套是机器猫，脸画在黑面罩上。
+/// 这个分叉必须在这里收口，否则两套脸会互相覆盖。
+fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
+    body(g, skin, state);
+    match skin {
+        Skin::Doubao => face_doubao(g, state, phase),
+        _ => face(g, state, phase),
+    }
+    arms(g, skin, state, phase);
+    badge(g, state, phase);
+}
+
 /// 把当前造型与状态的宠物画进场景元素。
 pub fn draw(
     e: &mut Vec<Value>,
@@ -834,10 +942,7 @@ pub fn draw(
 ) {
     let state = state.unwrap_or(Status::Unknown);
     let mut g = Grid::new();
-    body(&mut g, skin, state);
-    face(&mut g, state, phase);
-    arms(&mut g, skin, state, phase);
-    badge(&mut g, state, phase);
+    paint(&mut g, skin, state, phase);
     g.emit(e, ox, oy, p);
 }
 
@@ -855,10 +960,7 @@ pub fn draw_compact(
 ) {
     let state = state.unwrap_or(Status::Unknown);
     let mut g = Grid::new();
-    body(&mut g, skin, state);
-    face(&mut g, state, phase);
-    arms(&mut g, skin, state, phase);
-    badge(&mut g, state, phase);
+    paint(&mut g, skin, state, phase);
     // 每 2×2 取出现次数最多的颜色；并列时取更深者，保证轮廓不丢。
     //
     // 小格图必须用自己的 sw×sh 索引，不能复用 Grid——Grid 固定按 30×40
@@ -1030,5 +1132,25 @@ mod tests {
         }
         assert_eq!(Skin::parse("nope"), None);
         assert_eq!(Skin::parse(""), None);
+    }
+
+    /// 豆包是唯一一套拟人造型：脸画在浅色皮肤上，眼睛必须是深色。
+    /// 这条断言防的是"以后有人把它并回共用 face()"，那样会变成黑面罩白眼。
+    #[test]
+    fn doubao_face_is_dark_eyes_on_light_skin() {
+        let mut g = Grid::new();
+        paint(&mut g, Skin::Doubao, Status::Working, 0);
+        // 脸中央是浅色皮肤。
+        assert_eq!(g.get(9, 13), Some(LIGHT), "脸颊应为浅色");
+        // 两只眼都是纯黑，且左右对称（以 x=14 为中线）。
+        for (x, mirror) in [(10, 18), (11, 17), (12, 16)] {
+            assert_eq!(g.get(x, 15), Some(BLACK), "({x},15) 应为黑眼");
+            assert_eq!(g.get(x, 15), g.get(mirror, 15), "眼睛左右应对称");
+        }
+        // 完成态是笑眼，原眼位要让出来。
+        let mut done = Grid::new();
+        paint(&mut done, Skin::Doubao, Status::Done, 0);
+        assert_ne!(done.get(10, 15), Some(BLACK), "完成态不该是圆眼");
+        assert_eq!(done.get(11, 15), Some(BLACK), "完成态应为向上弯的笑眼");
     }
 }

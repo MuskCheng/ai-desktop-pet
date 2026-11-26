@@ -1898,7 +1898,14 @@ fn with_model(args: &Args, store: &mut Store) -> Model {
     let mut model = with_model_inner(args, store);
     if let Some(v) = args.get("skin") {
         match Skin::parse(v) {
-            Some(s) => model.settings.pet_skin = s.id().into(),
+            Some(s) => {
+                model.settings.pet_skin = s.id().into();
+                // 预览要能一眼看清某个造型，所以连每只 Agent 的皮肤一起盖掉；
+                // 只改全局字段的话，同屏的另一只仍会用各自的皮肤，看不出整体效果。
+                for profile in model.settings.agents.values_mut() {
+                    profile.skin = s.id().into();
+                }
+            }
             None => eprintln!("未知造型 {v}，用 `skin list` 看可选造型；本次沿用 {}", model.settings.pet_skin),
         }
     }

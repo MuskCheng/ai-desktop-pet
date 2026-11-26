@@ -82,7 +82,21 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
 
 /// 同屏展示所有 Agent：每个 Agent 一张卡、一只宠物，前台的排上面。
 /// 不轮播、不分页：极端情况下 2-3 个任务也同时看得见。
+///
+/// 宠物先用全分辨率画一遍；整帧元素超过 Hub 的 200 上限时，再整体重画成
+/// 降采样版本。判定必须看**整帧实测**而不是估算——造型之间差得很远
+/// （机器猫约 122 个元素、豆包约 88），按卡片数或按单只估算都会误判，
+/// 而误判的结果是全屏都糊，代价比多算一遍大得多。
 fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
+    let v = render_multi_inner(model, now, frame, false);
+    let over = v["elements"].as_array().map_or(0, Vec::len) > 200;
+    if over {
+        return render_multi_inner(model, now, frame, true);
+    }
+    v
+}
+
+fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool) -> Value {
     let mut e = vec![];
     text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 19, 12, 260);
     rect_r(&mut e, 326, 8, 58, 22, 7, Some(0));
@@ -115,7 +129,7 @@ fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
         for (i, line) in lines.iter().take(n).enumerate() {
             let h = if line.idle { IDLE_H } else { full_h };
             // 前台 = 有活跃任务且排在第一张；空闲卡不标前台。
-            agent_card(&mut e, model, line, y, h, line.active && i == 0, frame);
+            agent_card(&mut e, model, line, y, h, line.active && i == 0, frame, compact_pets);
             y += h + gap;
         }
         if lines.len() > n {
@@ -150,6 +164,18 @@ fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
 
+/// 宠物在该卡片高度下的点阵倍数与左边距。
+/// 实际高度 = SIZE_H * size：1 → 30×40，2 → 60×80，3 → 90×120。
+fn pet_geometry(h: i32) -> (i32, i32) {
+    if h <= 48 {
+        (1, 344)
+    } else if h >= 110 {
+        (3, 288)
+    } else {
+        (2, 298)
+    }
+}
+
 /// 一张 Agent 卡：左侧文案区，右侧宠物。前台卡加粗边框和"前台"角标。
 fn agent_card(
     e: &mut Vec<Value>,
@@ -159,6 +185,7 @@ fn agent_card(
     h: i32,
     foreground: bool,
     frame: usize,
+    compact_pets: bool,
 ) {
     // 细栏：44 高的空闲卡只放一行，宠物也缩到最小。
     let compact = h <= 48;
@@ -203,22 +230,21 @@ fn agent_card(
         }
     }
 
-    // 右侧宠物：同屏用精简点阵，两只加起来仍在元素预算内。
+    // 右侧宠物：这一帧放得下就用全分辨率，放不下统一降采样。
+    // 必须整帧统一——一只清晰一只糊，比两只都糊更难看。
     let state = line.status;
     let animate = state == Status::Working && model.settings.animation;
     let phase = if animate { frame % 6 } else { 0 };
     let skin = sprite::Skin::parse(&line.skin).unwrap_or_default();
-    // draw_compact 把点阵 2×2 合并，实际高度 = (SIZE_H/2) * p * 2 = SIZE_H * p。
-    // p=1 → 30×40，正好放进 44 高的细栏；p=2 → 60×80；p=3 → 90×120。
-    let (pet_size, px) = if compact {
-        (1, 344)
-    } else if h >= 110 {
-        (3, 288)
-    } else {
-        (2, 298)
-    };
+    let (pet_size, px) = pet_geometry(h);
     let py = y + (h - sprite::SIZE_H * pet_size) / 2;
-    sprite::draw_compact(e, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+    let mut pet = Vec::new();
+    if compact_pets {
+        sprite::draw_compact(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+    } else {
+        sprite::draw(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
+    }
+    e.append(&mut pet);
 }
 
 
