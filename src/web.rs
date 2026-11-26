@@ -288,7 +288,7 @@ code{background:#f4f4f4;padding:.1rem .3rem;border-radius:3px}
 <button onclick="save()">保存全部配置</button><button onclick="load()">重新载入</button>
 <script>
 let cfg={};
-const SKINS=['pixel','abacus','fortune','astro','lens','latte'];
+const SKINS=['pixel','abacus','fortune','astro','lens','latte','doubao'];
 const FIELD_LABELS={quip:'花絮短语',context:'上下文占用',progress:'进度条与百分比',summary_hint:'看总结提示'};
 const STATUS_KEYS={working:'正在工作',waiting:'等你处理',done:'任务完成',error:'遇到问题',stopped:'已停止',interrupted:'已打断',unknown:'状态待确认'};
 const FLAG_LABELS={follow_enabled:'跟随 WorkBuddy',animation:'宠物动画',summary_enabled:'允许看总结',sound_enabled:'提示音'};

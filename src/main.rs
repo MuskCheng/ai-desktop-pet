@@ -3591,11 +3591,12 @@ mod tests {
         // 长按一下换一只，走到头绕回去，正反两个方向都要对。
         assert_eq!(step_skin(Skin::Pixel, 1), Skin::Abacus);
         assert_eq!(step_skin(Skin::Lens, 1), Skin::Latte);
-        assert_eq!(step_skin(Skin::Latte, 1), Skin::Pixel);
-        assert_eq!(step_skin(Skin::Pixel, -1), Skin::Latte);
-        // 六只一轮回：连按六次回到原样，不会越界 panic。
+        assert_eq!(step_skin(Skin::Latte, 1), Skin::Doubao);
+        assert_eq!(step_skin(Skin::Doubao, 1), Skin::Pixel);
+        assert_eq!(step_skin(Skin::Pixel, -1), Skin::Doubao);
+        // 按满一轮回到原样，不会越界 panic（造型数量以 ALL 为准）。
         let mut s = Skin::Pixel;
-        for _ in 0..6 {
+        for _ in 0..Skin::ALL.len() {
             s = step_skin(s, 1);
         }
         assert_eq!(s, Skin::Pixel);

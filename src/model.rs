@@ -228,7 +228,7 @@ fn default_pet_skin() -> String {
 pub fn default_agent_profile(source: &str) -> AgentProfile {
     let (name, badge, skin) = match source {
         "workbuddy" => ("WorkBuddy", "WB", "pixel"),
-        "doubao" => ("豆包工作", "豆", "lens"),
+        "doubao" => ("豆包工作", "豆", "doubao"),
         other => (other, "AI", "pixel"),
     };
     AgentProfile {

@@ -114,7 +114,7 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 
 | 分组 | 内容 |
 | --- | --- |
-| Agent 外观 | 每只宠物独立选皮肤（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`）、改名称、改短徽章、单独开关显示 |
+| Agent 外观 | 每只宠物独立选皮肤（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`/`doubao`）、改名称、改短徽章、单独开关显示 |
 | 显示字段 | 花絮短语、上下文占用、进度条与百分比、看总结提示，四个开关 |
 | 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
 | 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量 |
@@ -194,17 +194,17 @@ workbuddy-pet forget                             删除本机状态缓存
 
 ## 换造型
 
-六套造型共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
+七套造型共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
-`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）。`skin list` 看全部，`skin set astro` 或
+`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）、`doubao` 豆包喵（圆脸 + 头顶豆芽 + 围裙与小册子，豆包默认）。`skin list` 看全部，`skin set astro` 或
 `skin set 星际喵` 切换，`skin current` 查当前。
 
 选中值存在 `state.json` 的 `model.settings.pet_skin`，并同步到
 `model.settings.agents["workbuddy"].skin`（同屏布局读的是后者）。守护每帧从磁盘读一次，
 所以换肤**不用重启守护、不用重新 `autostart on`**。旧配置没有这个字段时默认 `pixel`。
 
-v0.6.0 起豆包有独立造型，默认镜头喵（`lens`）。CLI 与设备按键只改 WorkBuddy 的皮肤；
+v0.6.0 起豆包有独立造型「豆包喵」（`doubao`）：圆脸、头顶豆芽、围裙与小册子。CLI 与设备按键只改 WorkBuddy 的皮肤；
 给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。两套皮肤互不影响，
 也都不会被对方的操作覆盖。
 

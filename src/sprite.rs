@@ -27,16 +27,19 @@ pub enum Skin {
     Lens,
     /// 深棕头、端咖啡的咖啡师：针织帽、绿围巾、马甲与手冲杯。
     Latte,
+    /// 豆包专属：圆脸、头顶一株豆芽、系围裙、抱一本小册子。
+    Doubao,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 6] = [
+    pub const ALL: [Skin; 7] = [
         Skin::Pixel,
         Skin::Abacus,
         Skin::Fortune,
         Skin::Astro,
         Skin::Lens,
         Skin::Latte,
+        Skin::Doubao,
     ];
 
     pub fn id(self) -> &'static str {
@@ -47,6 +50,7 @@ impl Skin {
             Skin::Astro => "astro",
             Skin::Lens => "lens",
             Skin::Latte => "latte",
+            Skin::Doubao => "doubao",
         }
     }
 
@@ -58,6 +62,7 @@ impl Skin {
             Skin::Astro => "星际喵",
             Skin::Lens => "镜头喵",
             Skin::Latte => "拿铁喵",
+            Skin::Doubao => "豆包喵",
         }
     }
 
@@ -69,6 +74,7 @@ impl Skin {
             Skin::Astro => "白色宇航服 · 头盔与背包 · 猫爪旗",
             Skin::Lens => "黄色毛线帽 · 条纹衫与背带裤 · 旁轴相机",
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
+            Skin::Doubao => "圆脸 · 头顶豆芽 · 围裙与小册子",
         }
     }
 
@@ -281,6 +287,7 @@ fn body(g: &mut Grid, skin: Skin, state: Status) {
         Skin::Astro => body_astro(g),
         Skin::Lens => body_lens(g),
         Skin::Latte => body_latte(g),
+        Skin::Doubao => body_doubao(g),
     }
 }
 
@@ -467,6 +474,34 @@ fn body_latte(g: &mut Grid) {
     g.rect(7, 3, 21, 3, BLACK);
 }
 
+/// 豆包喵：圆脸、头顶一株豆芽、系围裙。
+///
+/// 灰阶下没有品牌色可用，圆脸靠「浅色底盘 + 黑面罩留一圈浅边」做出轮廓；
+/// 豆芽是它唯一的识别点，必须高出头顶、不能被脸盖掉。
+fn body_doubao(g: &mut Grid) {
+    // 围裙：金属灰，比浅色脸深一档，又不像纯黑那样把小尺寸压暗。
+    g.rrect(9, 22, 21, 35, 2, METAL);
+    g.rect(12, 29, 18, 34, LIGHT);
+    g.rect(12, 29, 18, 29, DEEP);
+    legs(g, DEEP);
+
+    // 小圆耳：比三角猫耳圆，露在脸外沿。
+    g.circle(3, 9, 2, METAL);
+    g.circle(25, 9, 2, METAL);
+
+    // 圆脸：浅色底盘先落，黑面罩缩一圈压上去，四周留出脸颊。
+    g.ellipse(14, 15, 11, 10, LIGHT);
+    g.rrect(9, 13, 19, 21, 4, BLACK);
+
+    // 头顶豆芽：一茎两叶。叶子用平展的横块 + 一个下垂点，
+    // 小尺寸下才读得出「芽」，用椭圆会被合并成两撮头发。
+    g.rect(14, 0, 15, 7, DEEP);
+    g.rect(10, 1, 12, 1, DEEP);
+    g.rect(17, 1, 19, 1, DEEP);
+    g.set(10, 2, DEEP);
+    g.set(19, 2, DEEP);
+}
+
 /// 表情：眼睛是主要区分手段。
 fn face(g: &mut Grid, state: Status, phase: usize) {
     let lx = 10;
@@ -541,7 +576,20 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
         Skin::Astro => arms_astro(g, state, lift),
         Skin::Lens => arms_lens(g, state, lift),
         Skin::Latte => arms_latte(g, state, lift),
+        Skin::Doubao => arms_doubao(g, lift),
     }
+}
+
+/// 豆包喵：抱一本小册子，完成时举高、等待时垂下。
+fn arms_doubao(g: &mut Grid, lift: i32) {
+    // 两条短胳膊扶着册子。
+    g.rect(6, 25, 8, 33, METAL);
+    g.rect(20, 25, 22, 33, METAL);
+    // 册子：浅灰封面 + 深色书脊，别和围裙混在一起。
+    g.rect(11, 26 + lift, 19, 33 + lift, LIGHT);
+    g.rect(11, 26 + lift, 12, 33 + lift, DEEP);
+    g.rect(14, 28 + lift, 18, 28 + lift, CLOTH);
+    g.rect(14, 30 + lift, 18, 30 + lift, CLOTH);
 }
 
 /// 像素喵：光剑 + 圆盾。剑一直握着，抬起就是胜利。
@@ -812,9 +860,14 @@ pub fn draw_compact(
     arms(&mut g, skin, state, phase);
     badge(&mut g, state, phase);
     // 每 2×2 取出现次数最多的颜色；并列时取更深者，保证轮廓不丢。
-    let mut small = Grid::new();
-    for sy in 0..(H / 2) {
-        for sx in 0..(W / 2) {
+    //
+    // 小格图必须用自己的 sw×sh 索引，不能复用 Grid——Grid 固定按 30×40
+    // 存，写进去用 y*30+x、读出来用 y*15+x 会整体错位，像素被拉成横条。
+    let sw = W / 2;
+    let sh = H / 2;
+    let mut small: Vec<Option<u8>> = vec![None; (sw * sh) as usize];
+    for sy in 0..sh {
+        for sx in 0..sw {
             let mut counts = std::collections::BTreeMap::<u8, usize>::new();
             for dy in 0..2 {
                 for dx in 0..2 {
@@ -823,32 +876,29 @@ pub fn draw_compact(
                     }
                 }
             }
-            let picked = counts
+            small[(sy * sw + sx) as usize] = counts
                 .into_iter()
                 .max_by_key(|(c, n)| (*n, u8::MAX - *c))
                 .map(|(c, _)| c);
-            small.set(sx, sy, picked.unwrap_or(255) /* 255 = 透明 */);
         }
     }
-    // 直接按小格 emit（复用 Grid::emit 需要 W/H 常量，这里手写等价逻辑）。
-    let mut used = vec![false; ((W / 2) * (H / 2)) as usize];
-    let sw = W / 2;
-    let sh = H / 2;
+    // 同色贪婪合并，减少元素数。
+    let mut used = vec![false; (sw * sh) as usize];
     for y in 0..sh {
         for x in 0..sw {
             let idx = (y * sw + x) as usize;
-            let Some(c) = small.cells[idx] else { continue };
-            if c == 255 || used[idx] {
+            let Some(c) = small[idx] else { continue };
+            if used[idx] {
                 continue;
             }
             let mut ww = 1;
-            while x + ww < sw && small.cells[(y * sw + x + ww) as usize] == Some(c) {
+            while x + ww < sw && small[(y * sw + x + ww) as usize] == Some(c) {
                 ww += 1;
             }
             let mut hh = 1;
             'grow: while y + hh < sh {
                 for k in 0..ww {
-                    if small.cells[((y + hh) * sw + x + k) as usize] != Some(c) {
+                    if small[((y + hh) * sw + x + k) as usize] != Some(c) {
                         break 'grow;
                     }
                 }
