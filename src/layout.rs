@@ -232,6 +232,9 @@ fn agent_card(
 
     // 右侧宠物：这一帧放得下就用全分辨率，放不下统一降采样。
     // 必须整帧统一——一只清晰一只糊，比两只都糊更难看。
+    //
+    // 空闲细栏例外：那里的宠物只有 30×40，全分辨率也要 88 个元素，
+    // 却小到看不出差别。固定用降采样，把预算留给真正在看的那只。
     let state = line.status;
     let animate = state == Status::Working && model.settings.animation;
     let phase = if animate { frame % 6 } else { 0 };
@@ -239,7 +242,7 @@ fn agent_card(
     let (pet_size, px) = pet_geometry(h);
     let py = y + (h - sprite::SIZE_H * pet_size) / 2;
     let mut pet = Vec::new();
-    if compact_pets {
+    if compact_pets || compact {
         sprite::draw_compact(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
     } else {
         sprite::draw(&mut pet, px, py.max(y + 2), pet_size, skin, Some(state), phase);
