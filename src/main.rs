@@ -2792,7 +2792,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                     continue;
                 }
                 let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
-                let changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_track);
+                let _changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_track);
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
                 // 或用户在侧边栏删了会话，就退回主界面——否则上下键会停在一个
                 // 画面上根本不存在的视图里，按下去看起来像失灵。

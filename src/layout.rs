@@ -119,16 +119,20 @@ fn top_bar(e: &mut Vec<Value>, model: &Model) {
 }
 
 /// 底栏：左下角信息（前台 Agent / token）+ 右下角花絮。同样是最新样式。
-fn bottom_bar(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine], now: i64) {
+fn bottom_bar(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine], _now: i64) {
     rect(e, 16, 274, 368, 0, None);
     bottom_info(e, model, lines);
     if model.settings.fields.quip {
         let quip = if model.quip.is_empty() { "跟随中" } else { model.quip.as_str() };
+        // 用屏上的任务判定，不用 model.current()——后者优先返回 Working 任务，
+        // 于是「一条完成待看总结 + 另一条还在跑」时，完成的总结入口被盖掉。
         let can_summary = model.settings.fields.summary_hint
             && model.settings.summary_enabled
             && model.summary_page.is_none()
-            && model.current(now).is_some_and(|t| {
-                t.status() == Status::Done && !t.event.summary.is_empty()
+            && lines.iter().any(|l| {
+                l.tasks.iter().chain(l.last_terminal.iter()).any(|t| {
+                    t.status() == Status::Done && !t.event.summary.is_empty()
+                })
             });
         let need_action = lines.iter().any(|l| l.status == Status::Waiting);
         text_right(
@@ -152,7 +156,6 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
     text(&mut e, "AI 工作搭子", 16, 59, 28, 340);
 
     let line = lines.first();
-    let task = line.and_then(|l| l.tasks.first());
     let state = line.map(|l| l.status);
     let needs_action = state == Some(Status::Waiting);
     let working = state == Some(Status::Working);
@@ -161,93 +164,143 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
         // 状态：22 号粗体，先回答「现在怎么样」。
         text(&mut e, &line.label_text(&model.settings), 16, 116, 22, 224);
 
-        // 任务标题：18 号、最多三行，这是这一屏的主角。
-        let title = task
-            .map(|t| t.event.title.clone())
-            .unwrap_or_else(|| line.title.clone());
-        for (i, row) in title_lines(&title, 24, 3).iter().enumerate() {
-            text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
-        }
-
-        // AskUserQuestion 的题干先说清要确认什么；设备上不列选项，
-        // 因为按不动——点了只会让人误以为能在这里回答。
-        let ask = task
-            .filter(|t| t.status() == Status::Waiting)
-            .map(|t| t.event.detail.clone())
-            .filter(|d| {
-                !d.is_empty() && !d.starts_with("WorkBuddy 等待") && !d.starts_with("权限审批")
-            });
-
-        // 进展一行：按状态给不同说法，别让标题下面空着。
-        let detail = match task {
-            Some(t) if t.stale && !t.event.status.terminal() => {
-                "一段时间未收到更新".to_string()
+        let tasks = &line.tasks;
+        if tasks.len() <= 1 {
+            // ── 单任务详情：标题 + 进展 + 进度条，中间区当主角 ──
+            let task = tasks.first();
+            let title = task
+                .map(|t| t.event.title.clone())
+                .unwrap_or_else(|| line.title.clone());
+            for (i, row) in title_lines(&title, 24, 3).iter().enumerate() {
+                text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
             }
-            Some(t) if t.event.detail.starts_with("权限审批") => t.event.detail.clone(),
-            Some(t) if t.status() == Status::Waiting => ask
-                .clone()
-                .unwrap_or_else(|| "请回到电脑确认".to_string()),
-            Some(t) if t.status() == Status::Done => t
-                .event
-                .summary
-                .lines()
-                .next()
-                .map(|h| title_lines(h.trim(), 30, 1).join(""))
-                .filter(|h| !h.is_empty())
-                .unwrap_or_else(|| "本轮任务已结束".to_string()),
-            Some(t) if t.status() == Status::Working => "持续跟踪任务执行".to_string(),
-            Some(t) => t.event.detail.clone(),
-            None => String::new(),
-        };
-        text(&mut e, &title_lines(&detail, 30, 1).join(""), 16, 213, 13, 220);
-        if let Some(q) = &ask {
-            let more = title_lines(q, 30, 2);
-            if more.len() > 1 {
-                text(&mut e, &more[1], 16, 230, 13, 220);
+
+            // AskUserQuestion 的题干：说清确认什么，设备上不列选项（按不动）。
+            let ask = task
+                .filter(|t| t.status() == Status::Waiting)
+                .map(|t| t.event.detail.clone())
+                .filter(|d| {
+                    !d.is_empty() && !d.starts_with("WorkBuddy 等待") && !d.starts_with("权限审批")
+                });
+
+            // 进展一行：完成态取总结首句，等待态取题干，工作态固定文案。
+            let detail = match task {
+                Some(t) if t.stale && !t.event.status.terminal() => {
+                    "一段时间未收到更新".to_string()
+                }
+                Some(t) if t.event.detail.starts_with("权限审批") => t.event.detail.clone(),
+                Some(t) if t.status() == Status::Waiting => ask
+                    .clone()
+                    .unwrap_or_else(|| "请回到电脑确认".to_string()),
+                Some(t) if t.status() == Status::Done => {
+                    let head = t
+                        .event
+                        .summary
+                        .lines()
+                        .next()
+                        .map(str::trim)
+                        .filter(|h| !h.is_empty())
+                        .map(str::to_string);
+                    head.or_else(|| {
+                        let d = t.event.detail.trim();
+                        if d.is_empty() { None } else { Some(d.to_string()) }
+                    })
+                    .unwrap_or_else(|| "本轮任务已结束".to_string())
+                }
+                Some(t) if t.status() == Status::Working => "持续跟踪任务执行".to_string(),
+                Some(t) => t.event.detail.clone(),
+                None => String::new(),
+            };
+            text(&mut e, &title_lines(&detail, 30, 1).join(""), 16, 213, 13, 220);
+            if let Some(q) = &ask {
+                let more = title_lines(q, 30, 2);
+                if more.len() > 1 {
+                    text(&mut e, &more[1], 16, 230, 13, 220);
+                }
             }
-        }
 
-        // 需要人处理：黑底白字徽章，一句话说清去哪确认。
-        if needs_action {
-            rect_r(&mut e, 16, 238, 122, 24, 7, Some(0));
-            text_white(&mut e, "请回到电脑确认", 28, 255, 14, 106);
-        }
+            if needs_action {
+                rect_r(&mut e, 16, 238, 122, 24, 7, Some(0));
+                text_white(&mut e, "请回到电脑确认", 28, 255, 14, 106);
+            }
 
-        // 进度区：有百分比就给进度条，没有就把当前动作顶上。
-        // 需要人处理时不画——那条指引才是这一刻唯一要说的事。
-        if !needs_action {
-            match task.map(|t| (t.event.progress, t.event.progress_source, t.event.progress_steps))
-            {
-                Some((Some(p), source, steps)) => {
-                    rect(&mut e, 16, 228, 212, 13, None);
-                    if p > 0 {
-                        rect(&mut e, 19, 231, (206u32 * p as u32 / 100) as i32, 7, Some(0));
-                    }
-                    // 来源不同，措辞必须不同：清单完成度不是 Agent 上报的进度。
-                    let label = match (source, steps) {
-                        (ProgressSource::Todo, Some((done, total))) => {
-                            format!("任务清单 {done}/{total} · {p}%")
+            // 进度区：有百分比就画进度条，没有就把当前动作顶上；等待时让位给指引。
+            if !needs_action {
+                match task.map(|t| (t.event.progress, t.event.progress_source, t.event.progress_steps))
+                {
+                    Some((Some(p), source, steps)) => {
+                        rect(&mut e, 16, 228, 212, 13, None);
+                        if p > 0 {
+                            rect(&mut e, 19, 231, (206u32 * p as u32 / 100) as i32, 7, Some(0));
                         }
-                        (ProgressSource::Todo, None) => format!("任务清单完成度 {p}%"),
-                        (ProgressSource::Agent, _) => format!("Agent 上报进度 {p}%"),
-                    };
-                    text(&mut e, &label, 16, 258, 12, 218);
+                        let label = match (source, steps) {
+                            (ProgressSource::Todo, Some((done, total))) => {
+                                format!("任务清单 {done}/{total} · {p}%")
+                            }
+                            (ProgressSource::Todo, None) => format!("任务清单完成度 {p}%"),
+                            (ProgressSource::Agent, _) => format!("Agent 上报进度 {p}%"),
+                        };
+                        text(&mut e, &label, 16, 258, 12, 218);
+                    }
+                    _ if working => {
+                        let activity = task
+                            .map(|t| t.event.detail.as_str())
+                            .filter(|d| !d.is_empty())
+                            .unwrap_or("处理中，暂无活动明细");
+                        text(
+                            &mut e,
+                            &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
+                            16,
+                            236,
+                            14,
+                            300,
+                        );
+                    }
+                    _ => {}
                 }
-                _ if working => {
-                    let activity = task
-                        .map(|t| t.event.detail.as_str())
-                        .filter(|d| !d.is_empty())
-                        .unwrap_or("处理中，暂无活动明细");
-                    text(
-                        &mut e,
-                        &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
-                        16,
-                        236,
-                        14,
-                        300,
-                    );
+            }
+        } else {
+            // ── 同 Agent 多任务：逐行列出，每条带状态点与摘要 ──
+            // 之前多 Agent 版式能显示全部任务，solo 版式却只画第一条——
+            // 用户在同一 Agent 开两个会话时只看到一个，功能倒退了。这里补齐。
+            let rows = tasks.len().min(4);
+            let row_h = 30;
+            for (i, task) in tasks.iter().take(rows).enumerate() {
+                let y = 146 + i as i32 * row_h;
+                let status_mark = match task.status() {
+                    Status::Working => "●",
+                    Status::Waiting => "▲",
+                    Status::Done => "✓",
+                    Status::Error => "✗",
+                    _ => "·",
+                };
+                text(&mut e, status_mark, 16, y, 14, 16);
+                let title = title_lines(&task.event.title, 25, 1).join("");
+                text(&mut e, &title, 36, y, 16, 210);
+
+                // 摘要：工作态取活动明细，完成态取总结首句，等待态取题干。
+                let sub = if task.status() == Status::Waiting {
+                    let d = task.event.detail.trim();
+                    if d.is_empty() { "请回到电脑确认" } else { d }
+                } else if task.status() == Status::Done {
+                    task.event
+                        .summary
+                        .lines()
+                        .next()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("本轮任务已结束")
+                } else {
+                    task.event.detail.trim()
+                };
+                if !sub.is_empty() {
+                    text_dim(&mut e, &title_lines(sub, 28, 1).join(""), 36, y + 17, 11, 210);
                 }
-                _ => {}
+            }
+            // 有任务在等待时给一句明确指引。
+            if needs_action {
+                rect_r(&mut e, 16, 258, 122, 20, 6, Some(0));
+                text_white(&mut e, "请回到电脑确认", 26, 272, 12, 108);
             }
         }
     } else {
@@ -400,7 +453,7 @@ fn agent_row(
 
     if idle {
         // 空闲行不画任务，只留名字、状态和一只最小的宠物。
-    } else if line.tasks.len() <= 1 {
+    } else if line.tasks.len() == 1 {
         // 单任务：标题就是这一行的主角，19 号字，最多两行。
         let title = line
             .tasks
@@ -465,12 +518,15 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
     let tasks: usize = lines.iter().map(|l| l.tasks.len()).sum();
     // 「多任务」按屏幕上有几张非空闲行来算：一只在跑、另一只刚做完挂着
     // 完成角标，也是两件事同时在屏上，这时用户更想知道哪只在最上面。
+    // 只看屏上有几个 Agent，不看任务数：同一个 Agent 开两个会话仍是单 Agent，
+    // 左下角该显示 token 而不是「前台 · xxx」。只有两只 Agent 同屏才报前台。
     let showing = lines.iter().take(3).filter(|l| !l.idle).count();
-    if showing >= 2 || tasks >= 2 {
+    if showing >= 2 {
         let name = lines.first().map(|l| l.name.as_str()).unwrap_or("—");
         text(e, &format!("前台 · {name}"), 16, 292, 11, 160);
         return;
     }
+    let _ = tasks;
     if model.settings.fields.context {
         if let Some(label) = token_label(model) {
             text(e, &label, 16, 292, 11, 170);
@@ -916,6 +972,52 @@ mod tests {
             "左下角应显示上下文占用：{s}"
         );
         assert!(s.contains(&m.quip), "右下角应显示花絮短语");
+    }
+
+    /// 完成态且有总结时，右下角必须给「↓ 看总结」入口；
+    /// 哪怕屏上另一条任务还在跑（model.current 会返回它），也不能被盖掉。
+    #[test]
+    fn done_summary_hint_survives_another_running_task() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(crate::model::Event {
+            task_id: "done-1".into(), thread_id: Some("chat-done".into()), seq: 1,
+            status: Status::Done, title: "微信阅读".into(), detail: String::new(),
+            progress: None, progress_source: crate::model::ProgressSource::Agent,
+            progress_steps: None, agent: "WorkBuddy".into(),
+            summary: "这次读完了三章，记了五条笔记".into(),
+        }, "workbuddy", now).unwrap();
+        // 另一条还在跑的最新任务——model.current() 会优先返回它。
+        m.apply(crate::model::Event {
+            task_id: "work-1".into(), thread_id: Some("chat-work".into()), seq: 2,
+            status: Status::Working, title: "整理会议纪要".into(), detail: "正在读取".into(),
+            progress: None, progress_source: crate::model::ProgressSource::Agent,
+            progress_steps: None, agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", now + 1).unwrap();
+        let s = draw(&m, now + 1, 0).to_string();
+        assert!(s.contains("↓ 看总结"), "完成态的总结入口不能被 Working 任务盖掉：{s}");
+    }
+
+    /// 同 Agent 两个活跃任务，solo 版式也要两条都显示。
+    #[test]
+    fn solo_shows_all_tasks_of_one_agent() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        for (id, title) in [("t1", "整理会议纪要"), ("t2", "写本周周报")] {
+            m.apply(crate::model::Event {
+                task_id: id.into(), thread_id: Some(format!("{id}-chat")), seq: 1,
+                status: Status::Working, title: title.into(), detail: "正在读取文件".into(),
+                progress: None, progress_source: crate::model::ProgressSource::Agent,
+                progress_steps: None, agent: "WorkBuddy".into(), summary: String::new(),
+            }, "workbuddy", now).unwrap();
+        }
+        m.ctx_used = Some(42000);
+        m.ctx_size = Some(300000);
+        let s = draw(&m, now, 0).to_string();
+        assert!(s.contains("整理会议纪要"), "第一条任务要在：{s}");
+        assert!(s.contains("写本周周报"), "第二条任务也要在：{s}");
+        assert!(s.contains("已用 42K tokens"), "单 Agent 左下角给 token，不是前台：{s}");
+        assert!(!s.contains("前台 ·"), "单 Agent 不该显示前台 Agent");
     }
 
     #[test]
