@@ -1534,6 +1534,61 @@ async fn scan_and_report(
     changed
 }
 
+
+/// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，界面的
+/// 对话内容也不进 UIA 树（只暴露标题栏三个按钮）。能读到的稳定信号只有两个：
+/// 前台窗口标题（就是当前会话名）和最后一次键鼠输入的时间。
+///
+/// 所以用「前台是豆包 + 两分钟内还在动键鼠」判定「你正在用它」，记一条
+/// working 上去，标题取会话名；停手之后不再刷新，靠 `agent_hide_minutes`
+/// 自然退场——总比屏幕上一直挂着两小时前的「空闲」强。
+fn track_doubao(model: &mut Model, store: &mut Store, seen: &mut Option<(String, i64)>) -> bool {
+    let Some(title) = uia::foreground_title() else { return false };
+    if !title.contains("豆包工作") {
+        return false;
+    }
+    // 窗口开着但人已经走开：这时不该继续刷新，否则会一直显示「正在工作」。
+    if uia::idle_seconds().unwrap_or(u64::MAX) > 120 {
+        return false;
+    }
+    let session = title
+        .split(" - 豆包工作")
+        .next()
+        .unwrap_or(title.as_str())
+        .trim()
+        .to_string();
+    let session = if session.is_empty() { "豆包工作".to_string() } else { session };
+    let at = now();
+    // 同一个会话 5 分钟刷一次就够：只为把 updated_at 推后，别让它 10 分钟后
+    // 被当成「闲置」撤掉。每拍都写 state.json 纯属磨损磁盘，画面内容也没变。
+    if let Some((prev, ts)) = seen {
+        if prev == &session && at - *ts < 300 {
+            return false;
+        }
+    }
+    let ev = TaskEvent {
+        task_id: workbuddy_pet::doubao::task_id(&session),
+        thread_id: Some(session.clone()),
+        seq: at.max(1) as u64,
+        status: Status::Working,
+        title: session.clone(),
+        detail: String::new(),
+        progress: None,
+        progress_source: workbuddy_pet::model::ProgressSource::Agent,
+        progress_steps: None,
+        agent: "豆包工作".into(),
+        summary: String::new(),
+    };
+    let _ = model.apply(ev, "doubao", at);
+    store.model = model.clone();
+    if let Err(e) = save_store(store) {
+        eprintln!("配置保存失败: {e}");
+    }
+    println!("[豆包] 前台在使用：{session}");
+    *seen = Some((session, at));
+    true
+}
+
 /// 只在画面签名变化时推送。签名涵盖状态、标题、进度与当前选中项，
 /// 没有真实变化就一个字节都不发——电子墨水屏刷新很贵，也不该无谓闪烁。
 /// 把当前模型渲染上屏；画面没变就不重刷。
@@ -1565,7 +1620,10 @@ async fn push_if_changed(
     }
     let phase = if model.settings.animation { frame } else { 0 };
     let mut scene = layout::draw(model, now(), phase);
-    let mut sig = scene.to_string();
+    // 签名必须用**不含动画相位**的那一版：phase 每推一次就 +1，把它的产物
+    // 算进签名，下一拍必然「和上一帧不同」，于是 2 秒一推、永远停不下来——
+    // 屏幕上看着就是两秒闪一次。动画只在真的要换页时顺带变一格。
+    let mut sig = layout::draw(model, now(), 0).to_string();
     if last_sig.as_ref() == Some(&sig) {
         return false;
     }
@@ -1579,7 +1637,7 @@ async fn push_if_changed(
                 eprintln!("配置保存失败: {e}");
             }
             scene = layout::draw(model, now(), phase);
-            sig = scene.to_string();
+            sig = layout::draw(model, now(), 0).to_string();
             // 花絮不在这一屏上（比如完成页）时，别为了它白刷一次墨水屏。
             if last_sig.as_ref() == Some(&sig) {
                 return false;
@@ -1934,7 +1992,7 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             seq: 1,
             status: Status::Working,
             title: "整理知识库索引".into(),
-            detail: String::new(),
+            detail: "正在读取索引文件".into(),
             progress: None,
             progress_source: workbuddy_pet::model::ProgressSource::Agent,
             progress_steps: None,
@@ -1951,7 +2009,7 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             seq: 1,
             status: Status::Done,
             title: "整理阅读笔记".into(),
-            detail: String::new(),
+            detail: "已整理 3 条阅读线索".into(),
             progress: None,
             progress_source: workbuddy_pet::model::ProgressSource::Agent,
             progress_steps: None,
@@ -2576,6 +2634,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
     // 设备正在录音时固件占着采集，推送和响铃都会拿到 Busy——这一拍直接跳过，
     // 等 RecordingFinished 再恢复，别让日志里刷一串「推送失败」。
     let mut recording = false;
+    // 豆包前台跟随的「上次记录」，`(会话名, 时间)`，用于 60 秒限流。
+    let mut doubao_seen: Option<(String, i64)> = None;
     let mut scan_tick = tokio::time::interval(Duration::from_secs(2));
     scan_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -2635,7 +2695,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 if !model.settings.follow_enabled {
                     continue;
                 }
-                let changed = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
+                let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
+                let changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_seen);
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
                 // 或用户在侧边栏删了会话，就退回主界面——否则上下键会停在一个
                 // 画面上根本不存在的视图里，按下去看起来像失灵。
@@ -3361,9 +3422,19 @@ async fn main() {
             workbuddy_pet::web::serve(port, state_path(), data_dir()).await
         }
         "uia" | "tree" => {
-            // 诊断用：把 WorkBuddy 窗口的可访问性树打出来，定位输入框与发送按钮。
-            let nodes = uia::dump_nodes();
-            println!("共 {} 个节点（只列可聚焦 / 可编辑 / 按钮）", nodes.len());
+            // 诊断用：把窗口的可访问性树打出来，定位输入框与发送按钮。
+            // 默认看 WorkBuddy；传一个标题关键字可以看别的客户端（如 `uia 豆包`）。
+            let pos = positional(&args);
+            let needle = pos.first().copied().unwrap_or("WorkBuddy");
+            if needle == "fg" {
+                // 诊断：豆包跟随靠的就是这两个读数，看不准时先查它。
+                println!("前台窗口：{:?}", uia::foreground_title());
+                println!("空闲秒数：{:?}", uia::idle_seconds());
+            }
+            let nodes = if needle == "fg" { vec![] } else { uia::dump_window(needle) };
+            if needle != "fg" {
+                println!("窗口「{needle}」共 {} 个节点（只列可聚焦 / 可编辑 / 按钮）", nodes.len());
+            }
             for (i, n) in nodes.iter().enumerate() {
                 if !(n.focusable
                     || n.patterns.contains("value")

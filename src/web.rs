@@ -29,6 +29,8 @@ pub struct ConfigPatch {
     pub fields: Option<Value>,
     pub agents: Option<Value>,
     pub labels: Option<Value>,
+    /// 某个 Agent 多久没动作就从同屏撤掉（分钟，0 = 不隐藏）。
+    pub agent_hide_minutes: Option<u32>,
 }
 
 fn apply_patch(settings: &mut Settings, patch: ConfigPatch) -> Result<()> {
@@ -68,6 +70,9 @@ fn apply_patch(settings: &mut Settings, patch: ConfigPatch) -> Result<()> {
             }
             settings.agents.insert(key, p);
         }
+    }
+    if let Some(v) = patch.agent_hide_minutes {
+        settings.agent_hide_minutes = v.min(180);
     }
     if let Some(v) = patch.labels {
         let map: serde_json::Map<String, Value> = serde_json::from_value(v)

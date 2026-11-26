@@ -24,6 +24,13 @@ fn text_white(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32
 fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
     e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,"weight":if size>=24 {"bold"} else {"regular"}}));
 }
+/// 浅一档的正文：运行细节（「正在阅读文件」这类）用它，
+/// 深色留给标题，扫读时先看到在做哪件事，再看进展到哪一步。
+fn text_dim(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
+    e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,
+                  "weight":"regular","color":110}));
+}
+
 /// 粗体：任务标题用它，19 号常规体在墨水屏上偏细，压不住版面。
 fn text_bold(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, width: i32) {
     e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":width,"weight":"bold"}));
@@ -97,7 +104,7 @@ const IDLE_H: i32 = 52;
 
 fn render_multi_inner(model: &Model, now: i64, frame: usize, compact_pets: bool) -> Value {
     let mut e = vec![];
-    text(&mut e, "ZECTRIX / WORKBUDDY PET", 16, 21, 11, 250);
+    text(&mut e, "ZECTRIX / AI DESKTOP PET", 16, 21, 11, 250);
     rect_r(&mut e, 330, 5, 54, 21, 6, Some(0));
     let demo = model.demo.is_some() || model.demo_badge;
     text_white(&mut e, if demo { "演示" } else { "实时" }, 345, 21, 13, 28);
@@ -239,8 +246,26 @@ fn agent_row(
             .map(|t| t.event.title.clone())
             .unwrap_or_else(|| line.title.clone());
         let units = (text_w * 2 / 19).max(6) as usize;
-        for (i, t) in title_lines(&title, units, 2).iter().enumerate() {
+        let rows = title_lines(&title, units, 2);
+        for (i, t) in rows.iter().enumerate() {
             text_bold(e, t, 16, top + 58 + i as i32 * 25, 19, text_w);
+        }
+        // 标题下面补一行运行摘要（「正在阅读文件」/「正在处理任务」）。
+        // 多 Agent 时每行只有两三行字的高度，这块留白正好放它——
+        // 比把标题重复放大有用，也省得屏幕下半截空着一大片。
+        let detail = line
+            .tasks
+            .first()
+            .map(|t| t.event.detail.trim())
+            .filter(|d| !d.is_empty())
+            .unwrap_or("");
+        if !detail.is_empty() && h >= 100 {
+            let dy = top + 58 + rows.len() as i32 * 25 + 1;
+            if dy + 14 < y + h - 2 {
+                let du = (text_w * 2 / 12).max(8) as usize;
+                let d = title_lines(detail, du, 1).join("");
+                text_dim(e, &d, 16, dy, 12, text_w);
+            }
         }
         if needs_action && h >= 104 {
             text(e, "请在电脑上确认", 16, y + h - 14, 12, text_w);
@@ -684,7 +709,8 @@ mod tests {
         )
         .unwrap();
         let s = draw(&m, 2, 0).to_string();
-        assert!(!s.contains("正在执行命令"), "detail 不上屏：减少闪烁");
+        // 运行摘要要上屏：多 Agent 时每行只有两三行字的高度，那点留白正好放它。
+        assert!(s.contains("正在执行命令"), "detail 应作为运行摘要上屏");
         assert!(!s.contains('%'), "进度百分比不上屏");
         assert!(!s.contains("3/5"), "清单分母不上屏");
         assert!(s.contains("接入宠物"), "任务标题仍要看得见");
@@ -798,7 +824,6 @@ mod tests {
         assert!(v.contains("等你处理"), "状态角标要在");
         assert!(v.contains("请在电脑上确认"), "要有回电脑的指引");
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
-        assert!(!v.contains("采用哪种推送策略？"), "题干 detail 不上屏");
     }
     #[test]
     fn two_agents_same_screen_stays_within_element_budget() {

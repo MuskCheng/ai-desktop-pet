@@ -75,6 +75,7 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .row.c2>label{min-width:62px}
 .row input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;
   padding:4px 8px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
+.row .unit{color:var(--mid);font-size:12px}
 .row input[type=number]{width:62px;border:1px solid var(--line);border-radius:7px;
   padding:4px 7px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
 .row input[type=checkbox]{width:15px;height:15px;margin:0 0 0 auto;accent-color:#1c1b1a}
@@ -163,7 +164,7 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
           <input type="text" id="d-title" placeholder="设备上显示的任务名">
           <button onclick="pushDoubao()">推送到设备</button>
         </div>
-        <p class="hint">豆包本地库是加密的，状态只能这样推进来。</p>
+        <p class="hint">在前台用豆包时屏幕会自动跟随；这个表单用来手动改状态（比如脚本里推）。</p>
       </section>
     </div>
   </div>
@@ -266,6 +267,10 @@ function renderOther() {
     '<input type="checkbox" id="g-' + k + '" ' + (cfg[k] ? 'checked' : '') + '></div>').join('');
   html += '<div class="row"><label for="g-volume">音量</label>' +
     '<input type="number" id="g-volume" min="0" max="100" value="' + (cfg.volume ?? 90) + '"></div>';
+  // 屏上只留还在动的 Agent：多一只久没动静的，在干活的那只就得挤小。
+  html += '<div class="row"><label for="g-hide">闲置隐藏</label>' +
+    '<input type="number" id="g-hide" min="0" max="180" value="' + (cfg.agent_hide_minutes ?? 10) +
+    '"><span class="unit">分钟</span></div>';
   document.getElementById('other').innerHTML = html;
 }
 
@@ -285,6 +290,8 @@ function collect() {
   for (const k of Object.keys(STATUS_KEYS)) out.labels[k] = document.getElementById('l-' + k).value;
   for (const k of Object.keys(FLAG_LABELS)) out[k] = document.getElementById('g-' + k).checked;
   out.volume = parseInt(document.getElementById('g-volume').value) || 90;
+  const hide = parseInt(document.getElementById('g-hide').value);
+  out.agent_hide_minutes = Number.isFinite(hide) && hide >= 0 ? Math.min(hide, 180) : 10;
   return out;
 }
 

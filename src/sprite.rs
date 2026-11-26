@@ -580,25 +580,34 @@ fn face_doubao(g: &mut Grid, state: Status, phase: usize) {
     let top = 14;
     match state {
         Status::Working => {
-            // 正常大眼睛，每 6 拍眨一次。
-            let h = if phase == 5 { 1 } else { 3 };
-            g.rect(lx, top, lx + 2, top + h - 1, BLACK);
-            g.rect(rx, top, rx + 2, top + h - 1, BLACK);
+            if phase == 5 {
+                // 眨眼：一条横线。整块消失会让这一拍看着像「闭眼睡着」。
+                g.rect(lx, top + 1, lx + 2, top + 1, BLACK);
+                g.rect(rx, top + 1, rx + 2, top + 1, BLACK);
+            } else {
+                // 圆眼 + 右上角一点高光。3×3 的纯黑块在 90×120 下是两颗铆钉，
+                // 抠掉一格皮肤色才有「眼睛在看」的感觉。
+                for ex in [lx, rx] {
+                    g.rect(ex, top, ex + 2, top + 2, BLACK);
+                    g.set(ex + 2, top, LIGHT);
+                }
+            }
             g.rect(13, 18, 15, 18, DEEP);
         }
         Status::Waiting => {
-            // 一只睁大、一只眯起：像在等你回话。
-            g.rect(lx, top, lx + 2, top + 2, BLACK);
-            g.rect(rx, top + 2, rx + 2, top + 2, BLACK);
+            // `||` 竖线眼：眯起来盯着你，比一只大一只小更像「等你回话」。
+            // 竖线只有 1 像素宽，同屏降采样时会淡掉，但那是空闲行——真在等
+            // 你的时候它必然是全分辨率的主行。
+            g.rect(lx + 1, top, lx + 1, top + 2, BLACK);
+            g.rect(rx + 1, top, rx + 1, top + 2, BLACK);
             g.rect(13, 18, 15, 18, DEEP);
         }
         Status::Done => {
-            // 笑眼：顶点 + 一道实心下沿。只画三点弧不行——2×2 降采样时
-            // 每格只分到一个黑像素，会被浅色皮肤按多数票吃掉，同屏缩小时
-            // 整张脸会变成白板。带下沿后每只眼至少占满一格。
+            // `++` 星星眼：横竖各一笔，比 `^^` 更像「开心到冒光」。
+            // 每只眼 5 个黑点，2×2 降采样时仍能占住多数，不会变成白脸。
             for ex in [lx, rx] {
-                g.set(ex + 1, top + 1, BLACK);
-                g.rect(ex, top + 2, ex + 2, top + 2, BLACK);
+                g.rect(ex, top + 1, ex + 2, top + 1, BLACK);
+                g.rect(ex + 1, top, ex + 1, top + 2, BLACK);
             }
             // 张嘴笑：嘴角上挑。
             g.rect(13, 18, 15, 18, DEEP);
@@ -1190,14 +1199,25 @@ mod tests {
         // 脸中央是浅色皮肤。
         assert_eq!(g.get(9, 13), Some(LIGHT), "脸颊应为浅色");
         // 两只眼都是纯黑，且左右对称（以 x=14 为中线）。
-        for (x, mirror) in [(10, 18), (11, 17), (12, 16)] {
+        for (x, mirror) in [(10, 18), (11, 17)] {
             assert_eq!(g.get(x, 15), Some(BLACK), "({x},15) 应为黑眼");
             assert_eq!(g.get(x, 15), g.get(mirror, 15), "眼睛左右应对称");
         }
-        // 完成态是笑眼，原眼位要让出来。
+        // 右上角留一格高光：3×3 全黑在屏幕上像两颗铆钉，抠掉才有神。
+        assert_eq!(g.get(12, 14), Some(LIGHT), "眼睛右上角应有高光");
+        assert_eq!(g.get(18, 14), Some(LIGHT), "高光要左右对称");
+        // 完成态是 `++` 星星眼：横竖各一笔，圆眼的左上角要让出来。
         let mut done = Grid::new();
         paint(&mut done, Skin::Doubao, Status::Done, 0);
-        assert_ne!(done.get(10, 15), Some(BLACK), "完成态不该是圆眼");
-        assert_eq!(done.get(11, 15), Some(BLACK), "完成态应为向上弯的笑眼");
+        assert_eq!(done.get(10, 14), Some(LIGHT), "完成态不该是圆眼");
+        assert_eq!(done.get(11, 15), Some(BLACK), "完成态应为十字眼的中心");
+        assert_eq!(done.get(11, 14), Some(BLACK), "十字眼要有竖笔");
+        // 等待态是 `||` 竖线眼：三行只中间一列是黑的。
+        let mut wait = Grid::new();
+        paint(&mut wait, Skin::Doubao, Status::Waiting, 0);
+        for y in 14..=16 {
+            assert_eq!(wait.get(11, y), Some(BLACK), "竖线眼 (11,{y}) 应为黑");
+            assert_eq!(wait.get(10, y), Some(LIGHT), "竖线眼两侧要留皮肤");
+        }
     }
 }

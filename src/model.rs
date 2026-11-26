@@ -211,6 +211,12 @@ pub struct Settings {
     /// 显示字段开关。
     #[serde(default)]
     pub fields: FieldFlags,
+    /// 某个 Agent 超过这么多分钟没有任何动作，就从同屏布局里撤掉。
+    ///
+    /// 屏幕不是档案柜：一只两小时前跑完、之后再没动过的 Agent 留在屏上，
+    /// 只会把真正在干活的那只挤小。0 表示不隐藏。
+    #[serde(default = "default_hide_minutes")]
+    pub agent_hide_minutes: u32,
 }
 
 fn default_true() -> bool {
@@ -219,6 +225,10 @@ fn default_true() -> bool {
 
 fn default_pet_skin() -> String {
     "pixel".into()
+}
+
+fn default_hide_minutes() -> u32 {
+    10
 }
 
 /// 内置 Agent 默认配置。Web 后台第一次打开时会把这份写进 state.json。
@@ -248,6 +258,7 @@ impl Default for Settings {
             agents: std::collections::BTreeMap::new(),
             labels: std::collections::BTreeMap::new(),
             fields: FieldFlags::default(),
+            agent_hide_minutes: default_hide_minutes(),
         }
     }
 }
@@ -784,6 +795,16 @@ impl Model {
             } else {
                 (Status::Unknown, String::new())
             };
+            // 久没动静就退场，回到单 Agent 的版面。
+            // 「等你处理」例外：球在用户这边，这条提醒必须留着，否则关掉窗口
+            // 干活回来就看不见该确认什么了。
+            let hide_after = i64::from(self.settings.agent_hide_minutes) * 60;
+            if hide_after > 0 && status != Status::Waiting {
+                let last_touch = mine.iter().map(|t| t.updated_at).max().unwrap_or(0);
+                if now - last_touch > hide_after {
+                    continue;
+                }
+            }
             lines.push(AgentLine {
                 source,
                 name: profile.name,

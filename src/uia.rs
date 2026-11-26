@@ -138,6 +138,22 @@ pub fn dump_nodes() -> Vec<Node> {
     imp::dump_nodes()
 }
 
+/// 诊断：把标题里含 `needle` 的窗口摊平（豆包等其它客户端也走同一套 UIA）。
+pub fn dump_window(needle: &str) -> Vec<Node> {
+    imp::dump_window(needle)
+}
+
+/// 当前前台窗口的标题。豆包的对话内容既不落盘（加密）也不在 UIA 树里，
+/// 只剩「窗口标题 = 会话名」这一个可读信号。
+pub fn foreground_title() -> Option<String> {
+    imp::foreground_title()
+}
+
+/// 距离最后一次键盘/鼠标输入过了多少秒。用来判断人是不是还坐在这儿。
+pub fn idle_seconds() -> Option<u64> {
+    imp::idle_seconds()
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -151,7 +167,8 @@ mod imp {
         UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_TextControlTypeId,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+        IsWindowVisible,
     };
 
     /// 待命的工作线程：UIA 必须在初始化过 COM 的线程上调用，且一旦常驻，
@@ -166,12 +183,17 @@ mod imp {
     }
 
     /// 诊断通道：同样是「独占 COM 的常驻线程」，避免每次探测都重开 COM。
-    static DUMP: OnceLock<Sender<Sender<Vec<Node>>>> = OnceLock::new();
+    /// 参数是窗口标题关键字，这样同一个线程也能摊平豆包等其它客户端的窗口。
+    static DUMP: OnceLock<Sender<(String, Sender<Vec<Node>>)>> = OnceLock::new();
 
     pub fn dump_nodes() -> Vec<Node> {
+        dump_window("WorkBuddy")
+    }
+
+    pub fn dump_window(needle: &str) -> Vec<Node> {
         let tx = DUMP.get_or_init(spawn_dump).clone();
         let (reply_tx, reply_rx) = mpsc::channel();
-        if tx.send(reply_tx).is_err() {
+        if tx.send((needle.to_string(), reply_tx)).is_err() {
             return vec![];
         }
         reply_rx
@@ -179,8 +201,8 @@ mod imp {
             .unwrap_or_default()
     }
 
-    fn spawn_dump() -> Sender<Sender<Vec<Node>>> {
-        let (tx, rx) = mpsc::channel::<Sender<Vec<Node>>>();
+    fn spawn_dump() -> Sender<(String, Sender<Vec<Node>>)> {
+        let (tx, rx) = mpsc::channel::<(String, Sender<Vec<Node>>)>();
         std::thread::Builder::new()
             .name("uia-dump".into())
             .spawn(move || {
@@ -188,9 +210,9 @@ mod imp {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                     CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
                 };
-                for reply in rx {
+                for (needle, reply) in rx {
                     let value = match &automation {
-                        Some(a) => read_nodes(a),
+                        Some(a) => read_nodes(a, &needle),
                         None => vec![],
                     };
                     let _ = reply.send(value);
@@ -224,8 +246,8 @@ mod imp {
     }
 
     /// 摊平整棵树（诊断用）。控件类型按 UIA 的 50000 段编号翻成短名。
-    fn read_nodes(automation: &IUIAutomation) -> Vec<Node> {
-        let Some(root) = element_of_workbuddy(automation) else {
+    fn read_nodes(automation: &IUIAutomation, needle: &str) -> Vec<Node> {
+        let Some(root) = element_by_title(automation, needle) else {
             return vec![];
         };
         let Ok(condition) = (unsafe { automation.CreateTrueCondition() }) else {
@@ -378,15 +400,22 @@ mod imp {
     /// 找 WorkBuddy 主窗口：多进程 Electron，按「可见 + 标题含 WorkBuddy +
     /// 面积最大」挑主窗口（与侧边栏所在的那个一致）。
     fn element_of_workbuddy(automation: &IUIAutomation) -> Option<IUIAutomationElement> {
+        element_by_title(automation, "WorkBuddy")
+    }
+
+    /// 按标题找面积最大的窗口。同时要求 Chromium 窗口类名——WorkBuddy 与豆包
+    /// 都是 Chromium 壳，这样不会误选到命令行窗口或输入法候选框。
+    fn element_by_title(automation: &IUIAutomation, needle: &str) -> Option<IUIAutomationElement> {
         struct Search {
             best: Option<(i64, HWND)>,
+            needle: String,
         }
         unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: lparam 由本函数下方传入，始终指向栈上的 Search。
             let search = unsafe { &mut *(lparam.0 as *mut Search) };
             if unsafe { IsWindowVisible(hwnd) }.as_bool() {
                 let title = window_title(hwnd);
-                if title.contains("WorkBuddy") && class_name(hwnd) == "Chrome_WidgetWin_1" {
+                if title.contains(&search.needle) && class_name(hwnd) == "Chrome_WidgetWin_1" {
                     let mut rect = RECT::default();
                     if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
                         let area = i64::from(rect.right - rect.left)
@@ -399,11 +428,35 @@ mod imp {
             }
             BOOL(1)
         }
-        let mut search = Search { best: None };
+        let mut search = Search { best: None, needle: needle.to_string() };
         // SAFETY: 回调只在本调用期间使用 search；EnumWindows 同步执行。
         unsafe { EnumWindows(Some(callback), LPARAM(&mut search as *mut Search as isize)) }.ok()?;
         let (_, hwnd) = search.best?;
         unsafe { automation.ElementFromHandle(hwnd) }.ok()
+    }
+
+    pub fn foreground_title() -> Option<String> {
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let title = window_title(hwnd);
+        if title.trim().is_empty() { None } else { Some(title) }
+    }
+
+    pub fn idle_seconds() -> Option<u64> {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+            let tick = unsafe { GetTickCount() };
+            Some(u64::from(tick.wrapping_sub(info.dwTime)) / 1000)
+        } else {
+            None
+        }
     }
 
     fn window_title(hwnd: HWND) -> String {
@@ -426,6 +479,18 @@ mod imp {
     }
 
     pub fn confirmation_visible() -> Option<bool> {
+        None
+    }
+
+    pub fn dump_window(_needle: &str) -> Vec<Node> {
+        vec![]
+    }
+
+    pub fn foreground_title() -> Option<String> {
+        None
+    }
+
+    pub fn idle_seconds() -> Option<u64> {
         None
     }
 }
