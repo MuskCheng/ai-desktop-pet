@@ -547,9 +547,6 @@ fn body_doubao(g: &mut Grid) {
     // 领带：中调，压在 V 领里——灰阶下这是唯一能读出「绿」的地方。
     g.rect(14, 23, 15, 25, CLOTH);
 
-    // 插手口袋：一道横线，暗示双手在外套口袋里。合并成一条而不是左右两条，
-    // 每条横线都会把一行黑外套切成三段，全分辨率下两只宠物就多出 4 个元素。
-    g.rect(11, 28, 16, 28, DEEP);
 
     // 百褶裙：A 字下摆比外套宽，用亮线勾出褶。褶线只画三道——
     // 四道时同屏两只就顶到 200 元素上限了。
@@ -700,12 +697,19 @@ fn sparkle(g: &mut Grid, sx: i32, sy: i32) {
 /// 两条举起的胳膊更像「同一只猫」，也不会挡住耳机。
 fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     // 完成时把道具举高（胜利姿势），等待时垂下，其余保持工作姿势。
-    let lift = match state {
+    let base = match state {
         Status::Done => -4,
         Status::Waiting => 3,
         _ => 0,
     };
-    let _ = phase;
+    // 工作时手臂/道具小幅上下摆——像在专心操作工具。
+    // 6 个相位组成「抬起→放下→歇一下」的小节奏，不再是钉死的姿势。
+    let anim = if state == Status::Working {
+        [0, -2, 1, 0, -1, 2][phase % 6]
+    } else {
+        0
+    };
+    let lift = base + anim;
     match skin {
         Skin::Pixel => arms_pixel(g, state, lift),
         Skin::Abacus => arms_abacus(g, lift),
@@ -722,7 +726,9 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
 /// 这一点刻意跟其他六套不同——参考形象就是插兜站姿，硬塞一本册子进手
 /// 反而会在 30 像素宽的画面上把外套轮廓切碎。状态靠表情和头顶符号表达。
 fn arms_doubao(g: &mut Grid, lift: i32) {
-    let _ = (g, lift);
+    // 双手插兜：一道横线随身体微微起伏。从 body 里挪到这里，
+    // 才能跟着 lift 动——画在 body 里是钉死的。
+    g.rect(11, 28 + lift, 16, 28 + lift, DEEP);
 }
 
 /// 像素喵：光剑 + 圆盾。剑一直握着，抬起就是胜利。
@@ -1000,6 +1006,11 @@ pub fn draw_compact(
     let state = state.unwrap_or(Status::Unknown);
     let mut g = Grid::new();
     paint(&mut g, skin, state, phase);
+    let bob = if state == Status::Working {
+        [0, -1, 0, -1, 0, -1][phase % 6]
+    } else {
+        0
+    };
     // 每 2×2 取出现次数最多的颜色；并列时取更深者，保证轮廓不丢。
     //
     // 小格图必须用自己的 sw×sh 索引，不能复用 Grid——Grid 固定按 30×40
@@ -1053,7 +1064,7 @@ pub fn draw_compact(
             e.push(json!({
                 "type":"rect",
                 "x": ox + x * p * 2,
-                "y": oy + y * p * 2,
+                "y": oy + y * p * 2 + bob * p * 2,
                 "w": ww * p * 2,
                 "h": hh * p * 2,
                 "fill": c

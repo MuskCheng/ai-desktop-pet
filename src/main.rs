@@ -1690,6 +1690,7 @@ async fn push_if_changed(
     fmt: ImageFormat,
     frame: usize,
     last_sig: &mut Option<String>,
+    last_push_at: &mut Option<i64>,
 ) -> bool {
     // 换肤 / Web 后台改配置都直接写 state.json：每帧读回一次，守护不用重启。
     // 放进签名渲染之前，配置一变这一帧就会因为 sig 不同而刷到设备上。
@@ -1709,7 +1710,15 @@ async fn push_if_changed(
     // 算进签名，下一拍必然「和上一帧不同」，于是 2 秒一推、永远停不下来——
     // 屏幕上看着就是两秒闪一次。动画只在真的要换页时顺带变一格。
     let mut sig = layout::draw(model, now(), 0).to_string();
-    if last_sig.as_ref() == Some(&sig) {
+    let content_changed = last_sig.as_ref() != Some(&sig);
+    // 内容没变但长程任务在跑：宠物不能一直钉着不动。距上次推送 8 秒以上
+    // 就强推一帧动画（签名仍用 phase=0，内容变了才走完整流程）。
+    let anim_due = model.settings.animation
+        && last_push_at.is_some_and(|t| now() - t >= 8)
+        && model.current(now()).is_some_and(|t| {
+            t.status() == Status::Working || t.status() == Status::Waiting
+        });
+    if !content_changed && !anim_due {
         return false;
     }
     // 真的要刷新页面了，顺带把界面当刻的花絮取回来，和这一帧同步上屏。
@@ -1749,6 +1758,7 @@ async fn push_if_changed(
     }
     // 失败也记录签名：宁可停在旧画面，也不对同一帧反复重刷。
     *last_sig = Some(sig);
+    *last_push_at = Some(now());
     true
 }
 
@@ -2710,6 +2720,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
         .unwrap_or_else(|| store.idle_grace());
     let mut frame = 0usize;
     let mut last_sig: Option<String> = None;
+    let mut last_push_at: Option<i64> = None;
     // 语音投递：录音只能由设备发起、且必须持有连接，所以它天然只在「设备已被
     // 占用」时可用——不常驻设备、不额外抢连接，任务结束就随连接一起消失。
     // 转写进程本身在第一次推送成功后预热（见 warm_asr），把 7 秒的模型加载
@@ -2726,7 +2737,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
 
     // 先扫一次再推：否则会把「还没读到会话」的空画面先刷上屏。
     scan_and_report(&mut model, &mut watcher, &mut store, &dev, false).await;
-    if push_if_changed(&dev, &mut model, &mut store, &fonts, fmt, frame, &mut last_sig).await {
+    if push_if_changed(&dev, &mut model, &mut store, &fonts, fmt, frame, &mut last_sig, &mut last_push_at).await {
         frame = (frame + 1) % 6;
         // 设备刚亮起来，用户很可能接着长按说话：这时候把转写进程拉起来预热，
         // 模型加载的 7 秒就用他自己的操作时间付掉了。
@@ -2792,7 +2803,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 }
                 if (changed || stale_summary)
                     && draft.is_none()
-                    && push_if_changed(&dev, &mut model, &mut store, &fonts, fmt, frame, &mut last_sig)
+                    && push_if_changed(&dev, &mut model, &mut store, &fonts, fmt, frame, &mut last_sig, &mut last_push_at)
                         .await
                 {
                     frame = (frame + 1) % 6;
@@ -2886,6 +2897,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                         fmt,
                                         frame,
                                         &mut last_sig,
+                                        &mut last_push_at,
                                     )
                                     .await
                                     {
@@ -2937,6 +2949,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                         fmt,
                                         frame,
                                         &mut last_sig,
+                                        &mut last_push_at,
                                     )
                                     .await
                                     {
@@ -2966,6 +2979,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                         fmt,
                                         frame,
                                         &mut last_sig,
+                                        &mut last_push_at,
                                     )
                                     .await
                                     {
@@ -3016,6 +3030,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                 fmt,
                                 frame,
                                 &mut last_sig,
+                                &mut last_push_at,
                             )
                             .await
                         {

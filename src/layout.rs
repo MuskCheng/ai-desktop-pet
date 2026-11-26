@@ -150,7 +150,6 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
     top_bar(&mut e, model);
 
     text(&mut e, "AI 工作搭子", 16, 59, 28, 340);
-    rect(&mut e, 16, 82, 368, 0, None);
 
     let line = lines.first();
     let task = line.and_then(|l| l.tasks.first());
