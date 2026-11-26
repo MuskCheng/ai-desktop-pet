@@ -72,7 +72,9 @@ v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠�
 .\workbuddy-pet.exe doubao push --session "当前会话" --status interrupted --title "整理资料"
 ```
 
-也可用 Web 后台的「豆包状态推送」表单，或 `POST http://127.0.0.1:18765/api/doubao`。
+守护会自动跟随豆包：边栏会话里文字节点持续增长就判「正在工作」，稳住就判完成，
+不用手动推状态。后台不提供手动改状态的入口——这个工具是拿来展示的，不该让人操心。
+脚本集成仍可用 `POST http://127.0.0.1:18765/api/doubao`。
 窗口标题 `xxx - 豆包工作` 只用于兜底校验会话是否还在，**不用来猜完成**——窗口最小化不会被误判成结束。
 
 `.\workbuddy-pet.exe doubao status` 看队列与窗口标题识别结果。

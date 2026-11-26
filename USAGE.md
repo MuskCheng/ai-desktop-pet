@@ -136,7 +136,7 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 | `GET` | `/api/agents` | 看两个 Agent 的当前展示配置与字段开关 |
 | `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent） |
 | `GET` | `/screen.png` | 按 `state.json` 现画设备当前画面，用于后台预览 |
-| `POST` | `/api/doubao` | 推一条豆包状态 |
+| `POST` | `/api/doubao` | 推一条豆包状态（脚本集成用；后台不提供手动入口） |
 | `GET` | `/api/health` | 健康检查 |
 
 配置写进 `state.json`，守护每帧读回（见 `main.rs::disk_settings`），**无需重启**。

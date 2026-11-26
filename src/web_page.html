@@ -2,33 +2,48 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>墨水屏宠物 · 管理后台</title>
+<script>/* 渲染前就定主题，避免闪一下白；?theme=dark/light 可临时覆盖 */
+try{
+  var q=new URLSearchParams(location.search).get('theme');
+  document.documentElement.dataset.theme=(q==='dark'||q==='light')?q:(localStorage.getItem('pet-theme')||'light');
+}catch(e){}</script>
 <style>
-:root{--ink:#1c1b1a;--mid:#6b6862;--line:#e4e0d9;--bg:#f5f3ef;--card:#fff;--ok:#2c6e49}
+:root{--ink:#1c1b1a;--mid:#6b6862;--line:#e4e0d9;--soft:#f0ede7;--bg:#f5f3ef;--card:#fff;
+  --ok:#2c6e49;--hover:#b9b3a8;--kbd:#fbfaf8;--shadow:rgba(28,27,26,.035);
+  --shadow2:rgba(28,27,26,.09);--imgline:#d9d4cb}
+html[data-theme="dark"]{--ink:#e6e3de;--mid:#a19c93;--line:#3b3834;--soft:#302d29;--bg:#161513;
+  --card:#23211e;--ok:#74c79b;--hover:#5c574f;--kbd:#2e2b27;--shadow:rgba(0,0,0,.18);
+  --shadow2:rgba(0,0,0,.32);--imgline:#3b3834}
 *{box-sizing:border-box}
+html,body{height:100%;overflow:hidden}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:13.5px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1180px;margin:0 auto;padding:16px 18px 22px}
+.wrap{height:100%;max-width:1180px;margin:0 auto;padding:14px 18px 16px;display:flex;flex-direction:column}
 
-header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex:0 0 auto}
 h1{font-size:17px;margin:0;letter-spacing:.4px;white-space:nowrap}
 .sub{margin:0;color:var(--mid);font-size:12px}
 .actions{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mid);font-size:12px}
-button{border:0;border-radius:8px;background:var(--ink);color:#fff;
+button{border:0;border-radius:8px;background:var(--ink);color:var(--card);
   padding:7px 13px;font:inherit;font-size:12.5px;cursor:pointer}
 button:hover{opacity:.86}
-button.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
 
-main{display:grid;grid-template-columns:360px minmax(0,1fr);gap:14px;align-items:start}
-.col{display:grid;gap:14px;min-width:0}
+/* 左右两栏各自滚动：左栏（预览 + 按键卡）保持不动，只有右栏内容超出时滚动 */
+main{flex:1;min-height:0;display:grid;grid-template-columns:360px minmax(0,1fr);gap:14px}
+.col{display:grid;gap:14px;min-width:0;min-height:0;align-content:start;
+  overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.col .col{overflow:visible}
+.col::-webkit-scrollbar{width:8px}
+.col::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px}
 
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:12px 14px 14px;box-shadow:0 1px 2px rgba(28,27,26,.035)}
+  padding:12px 14px 14px;box-shadow:0 1px 2px var(--shadow)}
 h2{font-size:11.5px;letter-spacing:1.5px;color:var(--mid);font-weight:700;
   margin:0 0 9px}
 h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;margin-left:6px}
 
 /* 预览 */
-.side{position:sticky;top:14px}
 .pv-head{display:flex;align-items:center;gap:8px;margin-bottom:9px}
 .pv-head b{font-size:12px;letter-spacing:1.2px;color:var(--mid)}
 .live{margin-left:auto;display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ok)}
@@ -39,7 +54,7 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
   /* 400×300 的原图必须按 4:3 顶住：width:100% 而不给 height:auto 时，
      <img width height> 属性里的 300px 会把画面压扁。 */
   aspect-ratio:4/3;
-  box-shadow:0 0 0 1px #d9d4cb,0 6px 18px rgba(28,27,26,.07)}
+  box-shadow:0 0 0 1px var(--imgline),0 6px 18px var(--shadow)}
 .pv-foot{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--mid);font-size:11.5px}
 .pv-foot span:last-child{margin-left:auto}
 .pv-hint{margin:8px 0 0;color:var(--mid);font-size:11.5px;line-height:1.5}
@@ -50,7 +65,7 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .agent:last-of-type{border-bottom:0;padding-bottom:0}
 .agent-head{display:flex;align-items:center;gap:9px;margin-bottom:9px}
 .agent-head input[type=text]{font-size:13.5px;font-weight:600;width:170px;
-  border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-family:inherit;color:inherit}
+  border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-family:inherit;color:inherit;background:var(--card)}
 .src{color:var(--mid);font-size:11px;letter-spacing:.4px;font-family:ui-monospace,Consolas,monospace}
 .switch{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--mid);font-size:12px;
   cursor:pointer;user-select:none}
@@ -58,13 +73,13 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 
 .skins{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
 .skins.single{grid-template-columns:88px minmax(0,1fr);align-items:center}
-.skin{border:2px solid var(--line);border-radius:10px;background:#fff;padding:4px 4px 3px;
+.skin{border:2px solid var(--line);border-radius:10px;background:var(--card);padding:4px 4px 3px;
   cursor:pointer;text-align:center;transition:border-color .12s,box-shadow .12s,transform .12s}
 .skin img{display:block;width:100%;height:70px;object-fit:contain;image-rendering:pixelated}
 .skin span{display:block;font-size:11.5px;color:var(--mid);margin-top:2px;line-height:1.25;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.skin:hover{border-color:#b9b3a8;transform:translateY(-1px)}
-.skin.on{border-color:var(--ink);box-shadow:0 0 0 3px rgba(28,27,26,.09)}
+.skin:hover{border-color:var(--hover);transform:translateY(-1px)}
+.skin.on{border-color:var(--ink);box-shadow:0 0 0 3px var(--shadow2)}
 .skin.on span{color:var(--ink);font-weight:600}
 .solo-note{color:var(--mid);font-size:11.5px;line-height:1.55;padding-right:4px}
 
@@ -72,47 +87,43 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .rows{display:grid;gap:1px}
 .rows.c2{grid-template-columns:1fr 1fr;column-gap:14px}
 .row{display:flex;align-items:center;gap:10px;min-height:28px;
-  border-bottom:1px solid #f0ede7;padding:3px 0}
+  border-bottom:1px solid var(--soft);padding:3px 0}
 .rows>.row:nth-last-child(-n+2),.rows>.row:last-child{border-bottom:0}
 .row>label{color:var(--mid);font-size:12.5px;flex:0 0 auto;min-width:78px}
 .row.c2>label{min-width:62px}
 .row input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;
-  padding:4px 8px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
+  padding:4px 8px;font:inherit;font-size:12.5px;color:inherit;background:var(--card)}
 .row .unit{color:var(--mid);font-size:12px}
 .row input[type=number]{width:62px;border:1px solid var(--line);border-radius:7px;
-  padding:4px 7px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
-.row input[type=checkbox]{width:15px;height:15px;margin:0 0 0 auto;accent-color:#1c1b1a}
+  padding:4px 7px;font:inherit;font-size:12.5px;color:inherit;background:var(--card)}
+.row input[type=checkbox]{width:15px;height:15px;margin:0 0 0 auto;accent-color:var(--ink)}
 .row>label{min-width:86px}
 
-/* 推送 */
-.push{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.push select,.push input{width:100%;border:1px solid var(--line);border-radius:7px;
-  padding:5px 8px;font:inherit;font-size:12.5px;color:inherit;background:#fff}
-.push input#d-title{grid-column:1/-1}
-.push button{grid-column:1/-1;justify-self:start;margin-top:1px}
 .hint{color:var(--mid);font-size:11.5px;margin:8px 0 0;line-height:1.5}
 
 .keys{display:grid;gap:7px;margin-top:2px}
 .keys>div{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mid)}
 .keys>div>span{margin-left:5px;color:var(--ink)}
 kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;
-  background:#fbfaf8;color:var(--ink);padding:1px 6px;font:600 11px/1.5 ui-monospace,Consolas,monospace}
-#toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:#fff;
+  background:var(--kbd);color:var(--ink);padding:1px 6px;font:600 11px/1.5 ui-monospace,Consolas,monospace}
+#toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--card);
   padding:8px 14px;border-radius:9px;font-size:12.5px;opacity:0;transform:translateY(6px);
   transition:.18s;pointer-events:none;z-index:9}
 #toast.on{opacity:1;transform:none}
-#toast.err{background:#a3271d}
+#toast.err{background:#a3271d;color:#fff}
 
 @media (max-width:980px){
+  html,body{height:auto;overflow:auto}
+  .wrap{height:auto}
   main{grid-template-columns:1fr}
-  .side{position:static}
+  .col{overflow:visible}
 }
 </style></head><body>
 <div class="wrap">
 <header>
   <h1>墨水屏宠物</h1>
   <p class="sub">只监听 127.0.0.1 · 改动即时生效，不用重启</p>
-  <div class="actions"><span id="stamp">—</span></div>
+  <div class="actions"><span id="stamp">—</span><button class="ghost" id="theme-btn">夜间模式</button></div>
 </header>
 
 <main>
@@ -147,29 +158,10 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
       <section class="card"><h2>其他</h2><div id="other" class="rows"></div></section>
     </div>
 
-    <div class="col" style="grid-template-columns:1fr 1fr">
-      <section class="card">
-        <h2>状态文案</h2>
-        <div id="labels" class="rows c2"></div>
-      </section>
-      <section class="card">
-        <h2>豆包状态推送</h2>
-        <div class="push">
-          <input type="text" id="d-session" value="当前会话" placeholder="会话">
-          <select id="d-status">
-            <option value="working">正在工作</option>
-            <option value="waiting">等你处理</option>
-            <option value="done">任务完成</option>
-            <option value="interrupted">已打断</option>
-            <option value="error">遇到问题</option>
-            <option value="stopped">已停止</option>
-          </select>
-          <input type="text" id="d-title" placeholder="设备上显示的任务名">
-          <button onclick="pushDoubao()">推送到设备</button>
-        </div>
-        <p class="hint">在前台用豆包时屏幕会自动跟随；这个表单用来手动改状态（比如脚本里推）。</p>
-      </section>
-    </div>
+    <section class="card">
+      <h2>状态文案</h2>
+      <div id="labels" class="rows c2"></div>
+    </section>
   </div>
 </main>
 </div>
@@ -184,6 +176,13 @@ const FLAG_LABELS = {follow_enabled:'跟随 WorkBuddy', animation:'宠物动画'
   summary_enabled:'允许看总结', sound_enabled:'提示音'};
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* 夜间模式：只切 CSS 变量，偏好存本地；设备画面本身是黑白图，不受影响。 */
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  document.getElementById('theme-btn').textContent = t === 'dark' ? '日间模式' : '夜间模式';
+  try { localStorage.setItem('pet-theme', t); } catch (e) {}
+}
 
 function toast(msg, bad) {
   const t = document.getElementById('toast');
@@ -319,26 +318,10 @@ async function save() {
   }
 }
 
-async function pushDoubao() {
-  const body = {
-    session: document.getElementById('d-session').value,
-    status: document.getElementById('d-status').value,
-    title: document.getElementById('d-title').value
-  };
-  try {
-    const r = await fetch('/api/doubao', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-    });
-    const j = await r.json();
-    if (!r.ok) { toast('失败：' + j.error, true); return; }
-    toast('豆包状态已推送 seq=' + j.seq);
-    setTimeout(() => refresh(true), 600);
-  } catch (e) {
-    toast('推送失败：' + e, true);
-  }
-}
-
 async function boot() {
+  setTheme(document.documentElement.dataset.theme || 'light');
+  document.getElementById('theme-btn').onclick = () =>
+    setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   const [c, s] = await Promise.all([
     fetch('/api/config').then(r => r.json()),
     fetch('/api/skins').then(r => r.json())

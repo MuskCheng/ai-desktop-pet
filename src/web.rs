@@ -417,13 +417,21 @@ mod tests {
 
     #[test]
     fn page_has_all_customization_sections() {
-        for needle in ["Agent 外观", "显示字段", "状态文案", "豆包状态推送", "/skin/"] {
+        for needle in ["Agent 外观", "显示字段", "状态文案", "/skin/"] {
             assert!(PAGE.contains(needle), "后台页面缺少 {needle}");
         }
         // 设置页要能看见屏幕：预览图、刷新入口、按键说明。
         for needle in ["/screen.png", "id=\"shot\"", "屏幕预览", "设备上怎么操作"] {
             assert!(PAGE.contains(needle), "后台页面缺少 {needle}");
         }
+        // 全自动：不该再给手动改豆包状态的入口。
+        assert!(!PAGE.contains("豆包状态推送"), "手动状态表单已下线");
+        assert!(!PAGE.contains("pushDoubao"), "手动推送脚本已下线");
+        // 夜间模式与左右分栏。
+        for needle in ["theme-btn", "夜间模式", "data-theme", "localStorage"] {
+            assert!(PAGE.contains(needle), "后台页面缺少夜间模式：{needle}");
+        }
+        assert!(PAGE.contains("overflow-y:auto"), "右栏需要独立滚动");
     }
 
     #[test]
