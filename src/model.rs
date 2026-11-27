@@ -401,6 +401,13 @@ pub const TASKS_PER_PAGE: usize = 4;
 /// 时间差一直很小；只有对方确实领先一大截（自己长时间没动）才值得换屏。
 const FOCUS_HYSTERESIS: i64 = 120;
 
+/// 后台未确认标注：豆包界面上读不到这个会话了，但状态还写着「在跑」。
+/// 屏幕照旧显示「正在工作」就是撒谎，加这个尾巴说明清楚。
+pub const UNCONFIRMED_SUFFIX: &str = " · 未确认";
+
+/// 后台读数最多保留这么久。超过就当这条记录已经没法核实，交给闲置退场规则。
+pub const UNCONFIRMED_SECS: i64 = 30 * 60;
+
 /// 同屏展示的一行 Agent：聚合该来源下所有未终结的任务，
 /// 并记住最近一次终态用于角标常驻（方案 B：直到该 Agent 开新任务才清）。
 #[derive(Clone, Debug)]
@@ -424,9 +431,19 @@ pub struct AgentLine {
 
 impl AgentLine {
     /// 角标文案：空闲时明确写「空闲」；其余后台自定义优先，否则内置状态名。
+    /// 只剩「后台未确认」这一类读数时，改写成「后台运行」——画面必须承认
+    /// 这个会话现在不在界面上，不能替它继续声称「正在工作」。
     pub fn label_text(&self, settings: &Settings) -> String {
         if self.idle {
             "空闲".into()
+        } else if self.status == Status::Working
+            && !self.tasks.is_empty()
+            && self
+                .tasks
+                .iter()
+                .all(|t| t.event.detail.ends_with(UNCONFIRMED_SUFFIX))
+        {
+            "后台运行".into()
         } else {
             settings.label(self.status)
         }
@@ -775,14 +792,22 @@ impl Model {
                 }
             });
             mine.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
-            // 豆包只有一个前台窗口，不存在并行会话：活跃只留最新一条，完成记录另取一条兜底，
-            // 不能先把列表砍成一条，否则较新的完成记录会把还在跑的旧轮次挤掉。
-            let active_limit = if source == "doubao" { 1 } else { 3 };
+            // 豆包共用一个窗口：界面上只读得到当前标签那一个会话，所以正常活跃行
+            // 只留一条；另一条留给「后台未确认」——它曾经读到在跑、切走后读不到了，
+            // 标着未确认继续占一行，让屏幕别假装那是当前会话。
+            let active_limit = if source == "doubao" { 2 } else { 3 };
             let mut active: Vec<Task> = mine
                 .iter()
-                // 陈旧下来的工作态不再上屏（等待确认例外：球还在用户这边）。
+                // 陈旧下来的工作态不再上屏（等待确认例外：球还在用户这边）；
+                // 后台未确认的记录按自己的 30 分钟窗口算，不受普通 stale 一刀切。
                 .filter(|t| {
-                    t.status().active() && !(t.stale && t.status() != Status::Waiting)
+                    if !t.status().active() {
+                        return false;
+                    }
+                    if t.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
+                        return now.saturating_sub(t.updated_at) <= UNCONFIRMED_SECS;
+                    }
+                    !(t.stale && t.status() != Status::Waiting)
                 })
                 .take(active_limit)
                 .cloned()
@@ -995,6 +1020,36 @@ mod tests {
         m.apply(old, "workbuddy", now - 20 * 60).unwrap();
         let lines = m.agent_lines(now);
         assert!(lines.is_empty(), "陈旧下来的工作态不该占行：{lines:?}");
+    }
+
+    #[test]
+    fn background_unconfirmed_doubao_reads_as_background() {
+        let mut m = Model::default();
+        m.settings.follow_enabled = true;
+        let now = 1_700_000_000;
+        let mut e = ev(1, Status::Working);
+        e.title = "整理本周待办".into();
+        e.thread_id = Some("整理本周待办".into());
+        e.detail = format!("已处理12分{UNCONFIRMED_SUFFIX}");
+        m.apply(e, "doubao", now - 60).unwrap();
+        let lines = m.agent_lines(now);
+        assert_eq!(lines.len(), 1);
+        // 界面上读不到的会话不能继续自称「正在工作」。
+        assert_eq!(lines[0].label_text(&m.settings), "后台运行");
+    }
+
+    #[test]
+    fn unconfirmed_row_leaves_after_its_window() {
+        let mut m = Model::default();
+        m.settings.follow_enabled = true;
+        let now = 1_700_000_000;
+        let mut e = ev(1, Status::Working);
+        e.title = "整理本周待办".into();
+        e.thread_id = Some("整理本周待办".into());
+        e.detail = format!("已处理12分{UNCONFIRMED_SUFFIX}");
+        // 超过 30 分钟仍然读不到：这条记录已经无法核实，不该继续占屏。
+        m.apply(e, "doubao", now - 40 * 60).unwrap();
+        assert!(m.agent_lines(now).is_empty());
     }
     #[test]
     fn auto_focus_keeps_the_card_still_until_it_ends() {

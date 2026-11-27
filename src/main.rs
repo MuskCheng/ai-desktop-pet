@@ -1621,36 +1621,29 @@ fn compact_elapsed(label: &str) -> String {
 /// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，对话内容
 /// 虽然在 UIA 树里能读到，但没有稳定的「任务开始/结束」事件。
 ///
-/// 能拿到的可靠信号是 **UIA 节点数是否持续增长**：豆包生成回答时文字会一块
-/// 块流入对话区，节点数每拍涨十几个；生成完就稳住不动。这比「你正在用它」
-/// （前台 + 键鼠活动）准得多——你开着豆包打字没发、翻历史、放着不管，
-/// 节点数都不涨，不该被当成「正在工作」。
+/// 更要紧的一条限制：豆包工作只有一个主窗口，多个会话共用一棵 UIA 树。
+/// 树里只有**当前标签那一个会话**的计时与阶段文案；切走的会话只剩侧边栏一行
+/// 名字，没有任何状态文本。所以后台会话「还在不在跑」是读不到的，不能继续
+/// 声称它「正在工作」——由 `reconcile_doubao` 降级标注为「未确认」。
 ///
-/// 判定：
-/// - 节点数比上一拍涨 5 以上，或界面写着活跃阶段词 / `已处理…` → 正在干活 → 记 working
-/// - 上面两条都没了、上一轮还在生成 → 生成结束 → 记 done
-/// - 其它情况 → 不动，让闲置隐藏规则自然收拾
+/// 判定优先级：界面自己写的话 > 节点数涨落。
+/// - 快照写着 `已处理…` / 活跃阶段词 → 正在干活
+/// - 快照写着 `共用时…` / `任务已完成` → 结束（切标签、滚动也会让节点数上涨，
+///   不能让节点数盖过界面自己给的结论）
+/// - 快照读不到（最小化等）→ 退回节点数：比上一拍涨 5 以上算在生成
 ///
 /// 进度文案（`已处理4分` / `共用时1分`）是同一棵树里读出来的：挑每轮回答头部的
 /// 计时按钮，压到分钟级。见 `detail_from` / `compact_elapsed`。
 fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoTrack>) -> bool {
     let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
-        // 窗口不在了，状态清零，下次打开重新计。
+        // 窗口不在了：这一拍读不到任何会话，按「全部未确认」处理，别谎报在跑。
         *track = None;
-        return false;
+        return reconcile_doubao(model, store, None, now());
     };
 
     let at = now();
-    // 节点数在长，或者界面自己写着「继续处理任务中 / 已处理…」，都算活跃。
-    // 只看节点数这一条老路子时，长思考 / 跑工具阶段节点不动，会被误判成结束。
     let snap = uia::snapshot("豆包工作");
     let signal = snap.as_ref().map(classify_snapshot).unwrap_or(DoubaoSignal::Unknown);
-    let prev_count = track.as_ref().and_then(|t| t.last_count);
-    // 涨 5 个节点以上才算「正在生成」：翻页/加载历史偶尔也会让节点数变一两个，
-    // 但生成回答时每拍稳定涨十几个，5 这个阈值把噪音和真信号分得开。
-    let grew = prev_count.is_some_and(|prev| count > prev + 5);
-    let generating = grew || matches!(signal, DoubaoSignal::Active | DoubaoSignal::Waiting);
-    let was_generating = track.as_ref().is_some_and(|t| t.generating);
 
     // 会话名优先取前台标题（此时用户正看着），退而求其次读窗口自己的标题；
     // 两个都拿不到就沿用上次的名字。
@@ -1672,6 +1665,24 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
                 .map(|t| t.session.clone())
                 .unwrap_or_else(|| "当前会话".to_string())
         });
+
+    // 切了标签，节点数是另一棵树的了，跨会话比大小必然误判成「涨了」。
+    let switched = track.as_ref().is_some_and(|t| t.session != session);
+    let prev_count = track.as_ref().and_then(|t| t.last_count);
+    // 涨 5 个节点以上才算「正在生成」：翻页/加载历史偶尔也会让节点数变一两个，
+    // 但生成回答时每拍稳定涨十几个，5 这个阈值把噪音和真信号分得开。
+    let grew = !switched && prev_count.is_some_and(|prev| count > prev + 5);
+    let generating = match signal {
+        DoubaoSignal::Active | DoubaoSignal::Waiting => true,
+        DoubaoSignal::Terminal => false,
+        DoubaoSignal::Unknown => grew,
+    };
+    let was_generating = track.as_ref().is_some_and(|t| t.generating);
+    let known_active = model.tasks.iter().any(|t| {
+        t.source == "doubao"
+            && t.event.thread_id.as_deref() == Some(session.as_str())
+            && t.status().active()
+    });
 
     if generating {
         // 界面计时 15 秒采一次；还没拿到文案时每拍都试，别让第一帧空着。
@@ -1697,20 +1708,7 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             } else {
                 Status::Working
             };
-            let ev = TaskEvent {
-                task_id: workbuddy_pet::doubao::task_id(&session),
-                thread_id: Some(session.clone()),
-                // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住。
-                seq: at.max(1) as u64 * 1000,
-                status,
-                title: session.clone(),
-                detail: detail.clone(),
-                progress: None,
-                progress_source: workbuddy_pet::model::ProgressSource::Agent,
-                progress_steps: None,
-                agent: "豆包工作".into(),
-                summary: String::new(),
-            };
+            let ev = doubao_event(&session, status, &detail, at);
             let _ = model.apply(ev, "doubao", at);
             store.model = model.clone();
             if let Err(e) = save_store(store) {
@@ -1724,34 +1722,23 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             println!("[豆包] 正在生成：{session}{tail}");
         }
         *track = Some(DoubaoTrack {
-            session,
+            session: session.clone(),
             last_push: if push { at } else { track.as_ref().map(|t| t.last_push).unwrap_or(at) },
             last_count: Some(count),
             generating: true,
-            detail,
+            detail: detail.clone(),
             next_sample: at + 15,
         });
-        return push;
+        return reconcile_doubao(model, store, Some(&session), at) || push;
     }
 
-    // 刚才还在生成、现在稳住了 → 生成结束，补一条 done。
+    // 界面说结束了（或刚才还在生成、现在稳住了）→ 补一条 done。
     // 这一下不走限流：用户正等着看结果，让他马上知道「跑完了」。
-    if was_generating {
+    if was_generating || (signal == DoubaoSignal::Terminal && known_active) {
         // 完成这一刻界面头部会换成「共用时 X 分 Y 秒」，正好当本次用时的交代。
+        // 快照读不到（最小化）就留空，绝不编造。
         let detail = detail_from(snap.as_ref());
-        let ev = TaskEvent {
-            task_id: workbuddy_pet::doubao::task_id(&session),
-            thread_id: Some(session.clone()),
-            seq: at.max(1) as u64 * 1000,
-            status: Status::Done,
-            title: session.clone(),
-            detail: detail.clone(),
-            progress: None,
-            progress_source: workbuddy_pet::model::ProgressSource::Agent,
-            progress_steps: None,
-            agent: "豆包工作".into(),
-            summary: String::new(),
-        };
+        let ev = doubao_event(&session, Status::Done, &detail, at);
         let _ = model.apply(ev, "doubao", at);
         store.model = model.clone();
         if let Err(e) = save_store(store) {
@@ -1764,29 +1751,109 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
         };
         println!("[豆包] 生成结束：{session}{tail}");
         // last_push 清零：紧接着再生成时 working 要立刻上屏，
-        // 不能被5 分钟限流误挡住（限流只为避免重复写盘，不该吞掉状态翻转）。
+        // 不能被 5 分钟限流误挡住（限流只为避免重复写盘，不该吞掉状态翻转）。
         *track = Some(DoubaoTrack {
-            session,
+            session: session.clone(),
             last_push: 0,
             last_count: Some(count),
             generating: false,
             detail,
             next_sample: 0,
         });
+        reconcile_doubao(model, store, Some(&session), at);
         return true;
     }
 
     // 没在生成、刚才也没在生成：只更新计数，不动任务。
     *track = Some(DoubaoTrack {
-        session,
+        session: session.clone(),
         last_push: track.as_ref().map(|t| t.last_push).unwrap_or(0),
         last_count: Some(count),
         generating: false,
         detail: track.as_ref().map(|t| t.detail.clone()).unwrap_or_default(),
         next_sample: 0,
     });
-    false
+    reconcile_doubao(model, store, Some(&session), at)
 }
+
+/// 后台未确认标注（与 model 层同一份文案，屏幕渲染也按它判定）。
+const UNCONFIRMED: &str = workbuddy_pet::model::UNCONFIRMED_SUFFIX;
+/// 后台读数最多保留这么久，超过就当这条记录已经没法核实，交给闲置退场规则。
+const UNCONFIRMED_SECS: i64 = workbuddy_pet::model::UNCONFIRMED_SECS;
+
+fn doubao_event(session: &str, status: Status, detail: &str, at: i64) -> TaskEvent {
+    TaskEvent {
+        task_id: workbuddy_pet::doubao::task_id(session),
+        thread_id: Some(session.to_string()),
+        // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住。
+        seq: at.max(1) as u64 * 1000,
+        status,
+        title: session.to_string(),
+        detail: detail.to_string(),
+        progress: None,
+        progress_source: workbuddy_pet::model::ProgressSource::Agent,
+        progress_steps: None,
+        agent: "豆包工作".into(),
+        summary: String::new(),
+    }
+}
+
+/// 收尾那些「界面已经看不到，但 state 里还写着在跑」的豆包会话。
+///
+/// 豆包所有会话共用一棵树，切走之后只剩侧边栏一行名字：读不到状态不等于
+/// 它还在跑，也不等于它停了。所以这里只做两件确定的事——读数里已经带上
+/// 「共用时…」的（读到那一刻就结束了）补完成；其余降级成「未确认」，别让
+/// 屏幕替一个看不见的会话继续声称「正在工作」。
+fn reconcile_doubao(
+    model: &mut Model,
+    store: &mut Store,
+    current: Option<&str>,
+    at: i64,
+) -> bool {
+    let pending: Vec<workbuddy_pet::model::Task> = model
+        .tasks
+        .iter()
+        .filter(|t| {
+            t.source == "doubao"
+                && t.status().active()
+                && current != t.event.thread_id.as_deref()
+        })
+        .cloned()
+        .collect();
+    let mut changed = false;
+    for (i, t) in pending.into_iter().enumerate() {
+        let detail = t.event.detail.trim().to_string();
+        // 同一秒里可能补多条：seq 按毫秒递增，否则后一条会被前一条挡在门外。
+        let at_i = at + i as i64;
+        // 界面明说过「共用时」：结束是确定的，补一条完成。
+        if detail.starts_with("共用时") {
+            let ev = doubao_event(&t.event.title, Status::Done, &detail, at_i);
+            let _ = model.apply(ev, "doubao", at);
+            println!("[豆包] 后台记录已完成：{}", t.event.title);
+            changed = true;
+            continue;
+        }
+        // 等待确认的球在用户这边，不需要标注；保留原样。
+        if t.status() == Status::Waiting || detail.ends_with(UNCONFIRMED) {
+            continue;
+        }
+        if at.saturating_sub(t.updated_at) > UNCONFIRMED_SECS {
+            continue;
+        }
+        let marked = format!("{detail}{UNCONFIRMED}");
+        let ev = doubao_event(&t.event.title, t.status(), &marked, at_i);
+        let _ = model.apply(ev, "doubao", at);
+        changed = true;
+    }
+    if changed {
+        store.model = model.clone();
+        if let Err(e) = save_store(store) {
+            eprintln!("配置保存失败: {e}");
+        }
+    }
+    changed
+}
+
 
 /// 只在画面签名变化时推送。签名涵盖状态、标题、进度与当前选中项，
 /// 没有真实变化就一个字节都不发——电子墨水屏刷新很贵，也不该无谓闪烁。

@@ -1,4 +1,6 @@
-use crate::model::{AgentLine, Model, ProgressSource, Status, Task};
+use crate::model::{
+    AgentLine, Model, ProgressSource, Status, Task, UNCONFIRMED_SUFFIX,
+};
 use crate::sprite;
 use serde_json::{json, Value};
 
@@ -510,11 +512,17 @@ fn agent_row(
             }
         } else {
             // 多任务：一行一条，字号降一档但仍然比旧版大。
+            // 后台未确认的那条要明说：否则读不着的会话看起来和眼前这条一样「在跑」。
             let rows = (((h - 62) / 21).clamp(1, 3)) as usize;
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
                 let units = (text_w * 2 / 15).max(6) as usize;
                 let t = title_lines(&task.event.title, units, 1).join("");
-                text(e, &format!("· {t}"), 16, top + 56 + i as i32 * 21, 15, text_w);
+                let mark = if task.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
+                    "（后台）"
+                } else {
+                    ""
+                };
+                text(e, &format!("· {t}{mark}"), 16, top + 56 + i as i32 * 21, 15, text_w);
             }
         }
     }
