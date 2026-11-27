@@ -364,15 +364,12 @@ pub fn classify(
     if session.id.is_empty() {
         return None;
     }
-    let updated = ms_to_secs(session.updated_at);
-    if updated > 0 && at - updated > grace {
-        return None;
-    }
-    // 权限请求挂在 project 上，一个项目里的会话都可能受影响。
-    if let Some(p) = permissions
-        .iter()
-        .find(|p| !session.project_id.is_empty() && p.project_id == session.project_id)
-    {
+    // 权限请求优先于陈旧判定：权限挂着就是等人出手，哪怕会话本身几分钟没写库。
+    // 之前先按 grace 丢掉旧会话，再查权限，结果权限没弹提示——用户以为程序没反应。
+    // 权限挂在 project 上；空 project_id 的请求视为对所有会话生效。
+    if let Some(p) = permissions.iter().find(|p| {
+        p.project_id.is_empty() || session.project_id.is_empty() || p.project_id == session.project_id
+    }) {
         let what = if p.resource.is_empty() {
             p.action.clone()
         } else {
@@ -380,6 +377,10 @@ pub fn classify(
         };
         let detail = format!("等待权限：{}", what.trim());
         return Some((Status::Waiting, detail));
+    }
+    let updated = ms_to_secs(session.updated_at);
+    if updated > 0 && at - updated > grace {
+        return None;
     }
     let busy = ms_to_secs(session.busy_at);
     let idle = ms_to_secs(session.idle_at);
@@ -552,6 +553,20 @@ mod tests {
         assert_eq!(last_assistant_text(&c, "s1").as_deref(), Some("这是最后的总结。"));
     }
 
+
+    #[test]
+    fn pending_permission_survives_stale_session() {
+        let mut s = session(1000, 1180, 1000);
+        s.updated_at = (T0) * 1000; // 很久没写库，但权限还挂着
+        let p = vec![OcPermission {
+            project_id: "prj_1".into(),
+            action: "bash".into(),
+            resource: "rm -rf build".into(),
+        }];
+        let (status, detail) = classify(&s, &p, T0 + 7200, 3600).unwrap();
+        assert_eq!(status, Status::Waiting);
+        assert!(detail.contains("rm -rf build"), "{detail}");
+    }
 
     #[test]
     fn old_sessions_fall_out_of_the_window() {

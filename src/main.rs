@@ -3880,17 +3880,17 @@ async fn wait_for_task(
                 .running(now())
                 .iter()
                 .any(|t| t.status() == Status::Working);
-            // 豆包弹确认卡时写的是 waiting，不是 working——这同样是在等人出手，
+            // 弹确认卡时写的是 waiting，不是 working——这同样是在等人出手，
             // 待命期间出现就该把设备抢回来。WorkBuddy 的 waiting 仍只走 fresh，
             // 否则「释放→立刻又被等待记录抢回」那个循环会重演。
-            let doubao_asking = store.model.tasks.iter().any(|t| {
-                t.source == "doubao"
+            let asking = store.model.tasks.iter().any(|t| {
+                matches!(t.source.as_str(), "doubao" | "opencode")
                     && t.status() == Status::Waiting
                     && store.released_at.is_none_or(|r| t.updated_at >= r)
             });
-            // 豆包刚推过来时 updated_at 变化可能落在同一秒，光看 fresh 会漏；
+            // 刚推过来时 updated_at 变化可能落在同一秒，光看 fresh 会漏；
             // 它确实在跑（working）就直接抢。
-            if ready && (working || doubao_asking || fresh) {
+            if ready && (working || asking || fresh) {
                 return Ok(true);
             }
         }
