@@ -8,6 +8,7 @@
 //!
 //! 桌面端和 CLI 写的是同一个库、同一张表，所以这一条通道同时覆盖两端；
 //! 以后桌面端换了别的存储，只要改 `db_path()` 与这两条 SQL 即可。
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -29,8 +30,13 @@ pub struct OcSession {
     /// 这一行最后更新时间（毫秒）。
     pub updated_at: i64,
     /// 该会话累计消耗的 token（input + output + reasoning + cache read/write）。
-    /// 库里没有上下文窗口大小，所以只报用量，不编造「使用率」百分比。
+    /// 只用于统计，不进设备左下角——那个位置要的是「当前上下文」。
     pub tokens: u32,
+    /// opencode 界面右侧 Context 显示的数：当前会话已用的输入 token。
+    /// 不含 cache read，所以比 `tokens` 小得多，才是「还能聊多久」的口径。
+    pub ctx_used: u32,
+    /// 模型目录里的 `limit.context`（如 1048576），用来算百分比。
+    pub ctx_size: Option<u32>,
 }
 
 /// 一条待确认的权限请求。
@@ -69,6 +75,59 @@ pub fn open_db() -> Option<rusqlite::Connection> {
     rusqlite::Connection::open(&tmp).ok()
 }
 
+/// 模型目录缓存在 `kv` 里：`models-dev:v3:catalog` 的 body 是每个 provider 的
+/// models 表，模型带 `limit.context`（如 1048576）。键同时存 `id` 与
+/// `providerID/id`，查的时候按会话的 `model` 字段取。
+fn context_limits(conn: &rusqlite::Connection) -> HashMap<String, u32> {
+    let mut out = HashMap::new();
+    let Ok(value) = conn.query_row::<String, _, _>(
+        "select value from kv where key='models-dev:v3:catalog'",
+        [],
+        |r| r.get(0),
+    ) else {
+        return out;
+    };
+    let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&value) else {
+        return out;
+    };
+    let Some(body_str) = envelope.get("body").and_then(|v| v.as_str()) else {
+        return out;
+    };
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(body_str) else {
+        return out;
+    };
+    for (provider, data) in body.as_object().into_iter().flatten() {
+        let Some(models) = data.get("models").and_then(|v| v.as_object()) else {
+            continue;
+        };
+        for (id, m) in models {
+            let Some(ctx) = m
+                .get("limit")
+                .and_then(|l| l.get("context"))
+                .and_then(|v| v.as_u64())
+                .and_then(|n| u32::try_from(n).ok())
+            else {
+                continue;
+            };
+            let pid = m
+                .get("providerID")
+                .and_then(|v| v.as_str())
+                .unwrap_or(provider.as_str());
+            out.insert(format!("{pid}/{id}"), ctx);
+            out.insert(id.clone(), ctx);
+        }
+    }
+    out
+}
+
+/// 会话 `model` 字段（JSON）→ 查目录用的键。
+fn model_key(model_json: &str) -> Option<String> {
+    let m: serde_json::Value = serde_json::from_str(model_json).ok()?;
+    let id = m.get("id")?.as_str()?;
+    let pid = m.get("providerID").and_then(|v| v.as_str()).unwrap_or("");
+    Some(if pid.is_empty() { id.into() } else { format!("{pid}/{id}") })
+}
+
 /// 最近 `window_secs` 秒内还在更新的顶层会话，最新的排在前面。
 /// 子会话（`parent_id` 非空）是主会话派出去的小工，不单独占屏。
 pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -> Vec<OcSession> {
@@ -78,14 +137,18 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
                       coalesce(idle_outcome,''), coalesce(time_updated,0),
                       coalesce(tokens_input,0), coalesce(tokens_output,0),
                       coalesce(tokens_reasoning,0), coalesce(tokens_cache_read,0),
-                      coalesce(tokens_cache_write,0)
+                      coalesce(tokens_cache_write,0), coalesce(model,'')
                from session_v2
                where parent_id is null and coalesce(time_updated,0) >= ?1
                order by time_updated desc limit 12";
     let Ok(mut stmt) = conn.prepare(sql) else {
         return Vec::new();
     };
+    let limits = context_limits(conn);
     let rows = stmt.query_map([since_ms], |r| {
+        let model: String = r.get(13)?;
+        let ctx_used = r.get::<_, i64>(8)?.max(0) as u32;
+        let ctx_size = model_key(&model).and_then(|k| limits.get(&k).copied());
         Ok(OcSession {
             id: r.get(0)?,
             project_id: r.get(1)?,
@@ -98,6 +161,8 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
             tokens: sum_tokens(&[
                 r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?,
             ]),
+            ctx_used,
+            ctx_size,
         })
     });
     rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
@@ -268,6 +333,8 @@ mod tests {
             outcome: "succeeded".into(),
             updated_at: (T0 + updated) * 1000,
             tokens: 0,
+            ctx_used: 0,
+            ctx_size: None,
         }
     }
 
@@ -311,6 +378,7 @@ mod tests {
     fn token_sum_ignores_negative_parts() {
         assert_eq!(sum_tokens(&[100, 20, 0, 3000, -5]), 3120);
     }
+
 
     #[test]
     fn old_sessions_fall_out_of_the_window() {

@@ -315,6 +315,12 @@ pub struct Model {
     /// 都会重写 ctx_used，混用会被清掉；这里只由 opencode 采样更新。
     #[serde(default)]
     pub opencode_tokens: Option<u32>,
+    /// opencode 界面右侧 Context 的口径：当前会话已用的输入 token / 窗口大小。
+    /// 和 `opencode_tokens`（五项累计）分开：左下角要的是这个百分比，不是总量。
+    #[serde(default)]
+    pub opencode_ctx_used: Option<u32>,
+    #[serde(default)]
+    pub opencode_ctx_size: Option<u32>,
     /// 底部花絮短语。优先用推送时刻从 WorkBuddy 界面读到的真花絮
     /// （见 `set_live_quip`）；读不到时退回内置短语池轮换。
     #[serde(default)]

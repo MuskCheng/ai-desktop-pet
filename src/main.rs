@@ -2057,14 +2057,6 @@ fn track_opencode(
     };
     let sessions = ai_desktop_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
     let permissions = ai_desktop_pet::opencode::pending_permissions(&conn);
-    // 左下角 opencode 的 token 用量：取最近更新的顶层会话累计值。库里没有
-    // 上下文窗口大小，只报用量；没采样到会话时保留上次的值，别让 WorkBuddy
-    // 每拍清 ctx_used 把它一起抹掉。
-    if let Some(s) = sessions.first() {
-        if s.tokens > 0 {
-            model.opencode_tokens = Some(s.tokens);
-        }
-    }
     // 24 小时只用来圈候选；这一轮还算不算「刚结束」，跟豆包同一个宽限期：
     // 完成态超过 idle-grace 就不再上屏，免得旧任务一直挂在三行里。
     let grace = store.idle_grace().max(60);
@@ -2075,6 +2067,26 @@ fn track_opencode(
         .map(|t| t.keys.clone())
         .unwrap_or_default();
     let mut out = DoubaoOutcome::default();
+
+    // opencode 用量取最近更新的顶层会话：左下角要的是它界面里那个
+    // Context / %used（当前会话输入 token ÷ 模型窗口），不是五项累计总量。
+    // 预览读的是 state.json，所以用量一变就得落盘，不能等任务变化。
+    // 没采样到会话时保留上次的值，别让 WorkBuddy 每拍清 ctx_used 把它抹掉。
+    if let Some(s) = sessions.first() {
+        if s.tokens > 0 {
+            model.opencode_tokens = Some(s.tokens);
+        }
+        if s.ctx_used > 0 && model.opencode_ctx_used != Some(s.ctx_used) {
+            model.opencode_ctx_used = Some(s.ctx_used);
+            out.changed = true;
+        }
+        if let Some(size) = s.ctx_size {
+            if model.opencode_ctx_size != Some(size) {
+                model.opencode_ctx_size = Some(size);
+                out.changed = true;
+            }
+        }
+    }
 
     for (i, session) in sessions.iter().enumerate() {
         let Some((status, detail)) =

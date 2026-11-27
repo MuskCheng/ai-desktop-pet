@@ -574,17 +574,18 @@ fn agent_row(
 ///
 /// 「前台」取的是排序后的第一行——也就是屏幕最上面那只，和画面一致。
 fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
-    let tasks: usize = lines.iter().map(|l| l.tasks.len()).sum();
     // 「多任务」按屏幕上有几张非空闲行来算：一只在跑、另一只刚做完挂着
     // 完成角标，也是两件事同时在屏上，这时用户更想知道哪只在最上面。
     // 只看屏上有几个 Agent，不看任务数：同一个 Agent 开两个会话仍是单 Agent，
-    // 左下角该显示 token 而不是「前台 · xxx」。只有两只 Agent 同屏才报前台。
+    // 左下角该显示用量而不是「前台 · xxx」。只有两只 Agent 同屏才报前台。
     let showing = lines.iter().take(3).filter(|l| !l.idle).count();
+    let front = lines.iter().find(|l| !l.idle).or_else(|| lines.first());
+    let opencode_front = front.is_some_and(|l| l.source == "opencode");
     if showing >= 2 {
-        // 前台是 opencode 时，左下角换成它的 token 用量——用户正看着这只，
-        // 比「前台是谁」更有用。取 opencode 专用字段，不跟 WorkBuddy 的抢。
-        if lines.first().is_some_and(|l| l.source == "opencode") {
-            if let Some(label) = model.opencode_tokens.map(format_tokens) {
+        // 前台是 opencode 时，左下角换成它界面里那个 Context / %used——
+        // 用户正看着这只，比「前台是谁」更有用，也和 opencode 自己显示的一致。
+        if opencode_front {
+            if let Some(label) = opencode_ctx_label(model) {
                 text(e, &label, 16, 292, 11, 170);
                 return;
             }
@@ -593,9 +594,13 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
         text(e, &format!("前台 · {name}"), 16, 292, 11, 160);
         return;
     }
-    let _ = tasks;
     if model.settings.fields.context {
-        if let Some(label) = token_label(model) {
+        let label = if opencode_front {
+            opencode_ctx_label(model)
+        } else {
+            token_label(model)
+        };
+        if let Some(label) = label {
             text(e, &label, 16, 292, 11, 170);
             return;
         }
@@ -626,6 +631,25 @@ fn format_tokens(used: u32) -> String {
         format!("{used}")
     };
     format!("已用 {short} tokens")
+}
+
+/// opencode 左下角：和它界面右侧一致的「92.2K (9%)」口径。
+/// 分子是当前会话输入 token，分母是模型窗口大小，都不含 cache read。
+fn opencode_ctx_label(model: &Model) -> Option<String> {
+    let used = model.opencode_ctx_used?;
+    let size = model.opencode_ctx_size?;
+    if size == 0 {
+        return None;
+    }
+    let short = if used >= 1_000_000 {
+        format!("{:.1}M", used as f64 / 1_000_000.0)
+    } else if used >= 1000 {
+        format!("{:.1}K", used as f64 / 1000.0)
+    } else {
+        format!("{used}")
+    };
+    let pct = (used as f64 * 100.0 / size as f64).round() as u32;
+    Some(format!("已用 {short} ({pct}%)"))
 }
 
 /// 总结一页放几行、每行几个汉字。
@@ -1122,6 +1146,29 @@ mod tests {
         assert_eq!(token_label(&m), None, "没有窗口大小就不编造数字");
         m.opencode_tokens = Some(3_012_400);
         assert_eq!(token_label(&m).as_deref(), Some("已用 3.0M tokens"));
+    }
+
+    /// opencode 左下角用的是它界面那个 Context / %used，不是五项累计总量。
+    #[test]
+    fn opencode_ctx_label_matches_tui_number() {
+        let m = Model {
+            opencode_ctx_used: Some(92_222),
+            opencode_ctx_size: Some(1_048_576),
+            opencode_tokens: Some(2_900_000),
+            ..Model::default()
+        };
+        assert_eq!(opencode_ctx_label(&m).as_deref(), Some("已用 92.2K (9%)"));
+        let m = Model {
+            opencode_ctx_used: Some(1_200),
+            opencode_ctx_size: Some(8_000),
+            ..Model::default()
+        };
+        assert_eq!(opencode_ctx_label(&m).as_deref(), Some("已用 1.2K (15%)"));
+        let m = Model {
+            opencode_ctx_used: Some(100),
+            ..Model::default()
+        };
+        assert_eq!(opencode_ctx_label(&m), None, "没有窗口大小就不编造百分比");
     }
 
     /// 多任务时左下角显示前台 Agent，单任务时换成 token。
