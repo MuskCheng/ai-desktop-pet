@@ -83,6 +83,12 @@ fn workbuddy_running() -> bool {
     }
 }
 
+/// 豆包工作窗口还在不在。只看窗口标题，不建可访问性树（几毫秒）。
+/// 用户可能只开豆包、不开 WorkBuddy：待命和占用都不能只认 WorkBuddy 进程。
+fn doubao_running() -> bool {
+    workbuddy_pet::uia::window_title_matching("豆包工作").is_some()
+}
+
 fn startup_dir() -> Option<PathBuf> {
     std::env::var("APPDATA").ok().map(|a| {
         PathBuf::from(a)
@@ -2939,8 +2945,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let outcome = loop {
         tokio::select! {
             _ = scan_tick.tick() => {
-                if watch && !workbuddy_running() {
-                    println!("WorkBuddy 已退出：正常断开设备，回到待命。");
+                if watch && !workbuddy_running() && !doubao_running() {
+                    println!("WorkBuddy 与豆包工作都已退出：正常断开设备，回到待命。");
                     break Ok(());
                 }
                 // 录音期间设备在采集，任何推送都会 Busy：这一拍什么都不做。
@@ -3333,20 +3339,32 @@ async fn cmd_run(args: &Args) -> Result<()> {
 /// 待命：只读会话文件，不连设备，等到出现活跃任务（正在工作/等你处理）为止。
 /// 返回 `true` = 该去占用设备了；`false` = WorkBuddy 已退出，回外层重新等。
 /// 这里刻意不响铃、不推屏：设备还没连上，也还不该被占用。
-async fn wait_for_task(store: &mut Store, watcher: &mut Watcher) -> Result<bool> {
+///
+/// 注意豆包也要在这里跟：豆包的任务不是从会话库来的，只跟 WorkBuddy 会话的话，
+/// 设备交还之后从豆包起任务永远等不到「该占用」的信号，屏幕就一直停在待命。
+async fn wait_for_task(
+    store: &mut Store,
+    watcher: &mut Watcher,
+    doubao_track: &mut Option<DoubaoTrack>,
+) -> Result<bool> {
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if !workbuddy_running() {
+        if !workbuddy_running() && !doubao_running() {
             println!("WorkBuddy 已退出：结束待命。");
             return Ok(false);
         }
         if !store.model.settings.follow_enabled {
             continue;
         }
-        let (events, changed) = scan_into(&mut store.model, watcher);
-        if changed {
+        // 借用规则：先克隆出来扫，扫完（含豆包）再写回 store。
+        let mut model = store.model.clone();
+        let (events, changed) = scan_into(&mut model, watcher);
+        // 豆包：设备没连也要跟，否则永远等不到它的活跃信号。
+        let doubao_changed = track_doubao(&mut model, store, doubao_track);
+        store.model = model;
+        if changed || doubao_changed {
             if let Err(e) = save_store(store) {
                 eprintln!("配置保存失败: {e}");
             }
@@ -3380,6 +3398,8 @@ async fn wait_for_task(store: &mut Store, watcher: &mut Watcher) -> Result<bool>
                 .running(now())
                 .iter()
                 .any(|t| t.status() == Status::Working);
+            // 豆包刚推过来时 updated_at 变化可能落在同一秒，光看 fresh 会漏；
+            // 它确实在跑（working）就直接抢。
             if ready && (working || fresh) {
                 return Ok(true);
             }
@@ -3532,13 +3552,17 @@ async fn cmd_watch(args: &Args) -> Result<()> {
         }
     });
     let mut watcher = Watcher::new(workbuddy_root());
+    // 豆包跟随状态跨待命/占用两段复用：会话名与节点基线不能每次重来，
+    // 否则刚交还设备再重连时，第一拍会把整棵树的节点数当成「正在生成」。
+    let mut doubao_track: Option<DoubaoTrack> = None;
     loop {
-        if !workbuddy_running() {
+        // 只开豆包、没开 WorkBuddy 时也要跟：它是同一块屏上的另一只宠物。
+        if !workbuddy_running() && !doubao_running() {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
         println!("检测到 WorkBuddy，进入待命（只读会话，不占用设备）。");
-        if !wait_for_task(&mut store, &mut watcher).await? {
+        if !wait_for_task(&mut store, &mut watcher, &mut doubao_track).await? {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
