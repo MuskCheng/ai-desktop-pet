@@ -2173,6 +2173,26 @@ fn track_opencode(
 /// opencode 最近还在动（库里 90 秒内有过写入）：CLI 或桌面端任意一端在用。
 /// 进程名在 CLI / 桌面端 / node 启动三种形态下都不一样，读库文件时间最稳。
 fn opencode_running() -> bool {
+    // 优先认进程：CLI、serve、桌面端、pty 的进程名都以 opencode 开头。
+    // 之前只看库文件 mtime（90 秒内动过），长时间思考或跑一条慢命令时
+    // 库不写就被误判成「已退出」，待命直接结束，等下一次写入才重新跟上——
+    // 表现就是任务早开始了、墨水屏迟迟不占用。
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if text.lines().any(|l| l.trim_start().starts_with("\"opencode")) {
+                return true;
+            }
+        }
+    }
+    // 桌面端若换了进程名，仍用库文件时间兜底。
     ai_desktop_pet::opencode::recently_active(90)
 }
 

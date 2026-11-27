@@ -146,11 +146,12 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
     };
     let limits = context_limits(conn);
     let rows = stmt.query_map([since_ms], |r| {
+        let session_id: String = r.get(0)?;
         let model: String = r.get(13)?;
-        let ctx_used = r.get::<_, i64>(8)?.max(0) as u32;
+        let ctx_used = context_used(conn, &session_id);
         let ctx_size = model_key(&model).and_then(|k| limits.get(&k).copied());
         Ok(OcSession {
-            id: r.get(0)?,
+            id: session_id,
             project_id: r.get(1)?,
             title: r.get(2)?,
             directory: r.get(3)?,
@@ -171,6 +172,38 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
 /// 五项 token 相加，负数（脏数据）按 0 计，避免 u32 转换翻车。
 fn sum_tokens(parts: &[i64]) -> u32 {
     parts.iter().map(|&n| n.max(0) as u32).sum()
+}
+
+/// opencode 界面右侧 Context 的口径：最近一条有 token 统计的助手消息，
+/// 把 input + output + reasoning + cache.read + cache.write 全算上。
+/// 不能用会话累计的 `tokens_input`——那是整场会话之和，会远高于屏幕上那个数。
+fn context_used(conn: &rusqlite::Connection, session: &str) -> u32 {
+    let Ok(mut stmt) = conn.prepare(
+        "select data from session_message where session_id = ?1 and type = 'assistant'
+         order by time_updated desc limit 12",
+    ) else {
+        return 0;
+    };
+    let Ok(rows) = stmt.query_map([session], |r| r.get::<_, String>(0)) else {
+        return 0;
+    };
+    for data in rows.flatten() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
+            continue;
+        };
+        let Some(t) = v.get("tokens") else {
+            continue; // 还在流式输出、没落统计的消息
+        };
+        let num = |k: &str| t.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
+        let cache = t.get("cache");
+        let read = cache.and_then(|c| c.get("read")).and_then(|x| x.as_u64()).unwrap_or(0);
+        let write = cache.and_then(|c| c.get("write")).and_then(|x| x.as_u64()).unwrap_or(0);
+        let used = num("input") + num("output") + num("reasoning") + read + write;
+        if used > 0 {
+            return used.min(u32::MAX as u64) as u32;
+        }
+    }
+    0
 }
 
 /// 所有还没被处理掉的权限请求。opencode 处理完就会把行删掉。
@@ -478,6 +511,23 @@ mod tests {
         assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在写文件 main.rs"));
         put_tool(&c, r#"{"name":"shell","state":{"status":"running","input":{"command":"cargo build --release"}}}"#, 200);
         assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在执行命令 cargo build --release"));
+    }
+
+    #[test]
+    fn context_used_matches_tui_footprint() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "create table session_message (session_id text, type text, time_updated int, data text);",
+        )
+        .unwrap();
+        // 还在流式输出、没落 token 统计的消息要跳过，取最近一条有数的。
+        c.execute("insert into session_message values ('s1','assistant',200,'{\"time\":{}}')", []).unwrap();
+        c.execute(
+            "insert into session_message values ('s1','assistant',100,?1)",
+            [r#"{"tokens":{"input":4347,"output":266,"reasoning":902,"cache":{"read":264192,"write":0}}}"#],
+        ).unwrap();
+        // input + output + reasoning + cache.read + cache.write
+        assert_eq!(context_used(&c, "s1"), 4347 + 266 + 902 + 264192);
     }
 
     #[test]
