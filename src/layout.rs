@@ -177,8 +177,13 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             let title = task
                 .map(|t| t.event.title.clone())
                 .unwrap_or_else(|| line.title.clone());
+            let bold_title = task.is_some_and(|t| t.source == "opencode");
             for (i, row) in title_lines(&title, 24, 3).iter().enumerate() {
-                text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
+                if bold_title {
+                    text_bold(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
+                } else {
+                    text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
+                }
             }
 
             // AskUserQuestion 的题干：说清确认什么，设备上不列选项（按不动）。
@@ -1108,6 +1113,23 @@ mod tests {
         }, "workbuddy", now).unwrap();
         let s = draw(&m, now + 1, 0).to_string();
         assert!(s.contains("↓ 看总结"), "完成态且带总结应显示入口：{s}");
+    }
+
+    /// opencode 完成页的总结入口和 WorkBuddy 同一套逻辑。
+    #[test]
+    fn opencode_done_task_shows_summary_hint() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(crate::model::Event {
+            task_id: "oc-done".into(), thread_id: Some("ses_done".into()), seq: 1,
+            status: Status::Done, title: "GitHub 迁移建议".into(), detail: "共用时2分".into(),
+            progress: None, progress_source: crate::model::ProgressSource::Agent,
+            progress_steps: None, agent: "opencode".into(),
+            summary: "结论：仓库已改名，旧目录已清理。".into(),
+        }, "opencode", now).unwrap();
+        let s = draw(&m, now + 1, 0).to_string();
+        assert!(s.contains("↓ 看总结"), "opencode 完成态也应给总结入口：{s}");
+        assert!(s.contains("GitHub 迁移建议"), "标题仍要在：{s}");
     }
 
     /// 同 Agent 两个活跃任务，solo 版式也要两条都显示。

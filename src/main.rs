@@ -2094,7 +2094,27 @@ fn track_opencode(
         else {
             continue;
         };
-        let key = format!("{:?}|{detail}", status);
+        // 工作态把「手里在干什么」顶到实施状态那行；只写日期式的「已处理1分」
+        // 太空。活动从库里的 tool part 读，拿不到就退回原来的用时文案。
+        let activity = if status == Status::Working {
+            ai_desktop_pet::opencode::last_activity(&conn, &session.id)
+        } else {
+            None
+        };
+        let detail = match activity {
+            Some(a) if !a.is_empty() => format!("{a} · {detail}"),
+            _ => detail,
+        };
+        // 完成态取助手最后一句回复当总结，和 WorkBuddy 走同一套清理/翻页逻辑。
+        // 总结正文不落盘，重启后第一拍才补得进来，所以也进变化指纹。
+        let summary = if status == Status::Done {
+            ai_desktop_pet::opencode::last_assistant_text(&conn, &session.id)
+                .map(|s| ai_desktop_pet::workbuddy::plain_text(&s))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let key = format!("{:?}|{}|{}", status, detail, !summary.is_empty());
         keys.insert(session.id.clone(), key.clone());
         let prev = track
             .as_ref()
@@ -2123,7 +2143,7 @@ fn track_opencode(
             progress_source: ai_desktop_pet::model::ProgressSource::Agent,
             progress_steps: None,
             agent: "opencode".into(),
-            summary: String::new(),
+            summary,
         };
         if model.apply(ev, "opencode", at).unwrap_or(false) {
             let tail = if detail.is_empty() {

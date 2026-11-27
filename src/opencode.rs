@@ -186,34 +186,106 @@ pub fn pending_permissions(conn: &rusqlite::Connection) -> Vec<OcPermission> {
     rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
 }
 
-/// 这个会话最近在跑什么工具（`shell` / `edit` / `skill`…），用来当进度文案。
-/// 只取最后几条 part，够判断「此刻手里是什么活」。
-pub fn last_tool(conn: &rusqlite::Connection, session: &str) -> Option<String> {
+/// 这个会话此刻在干什么：取最近还在跑的 tool part，翻成一句中文短句。
+/// 只取最后几条 part，够判断「手里是什么活」，不必扫整库。
+pub fn last_activity(conn: &rusqlite::Connection, session: &str) -> Option<String> {
     let sql = "select coalesce(data,'') from session_part
-               where session_id = ?1 order by ordinal desc limit 6";
+               where session_id = ?1 and type = 'tool'
+               order by time_updated desc limit 8";
+    let mut stmt = conn.prepare(sql).ok()?;
+    let rows = stmt.query_map([session], |r| r.get::<_, String>(0)).ok()?;
+    let mut fallback: Option<String> = None;
+    for data in rows.flatten() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
+            continue;
+        };
+        let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let state = v.get("state");
+        let status = state
+            .and_then(|s| s.get("status"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("");
+        let target = tool_target(name, state.and_then(|s| s.get("input")));
+        let verb = match name {
+            "shell" | "bash" => "执行命令",
+            "read" => "读取文件",
+            "write" => "写文件",
+            "edit" | "patch" => "修改文件",
+            "grep" | "glob" | "find" => "搜索代码",
+            "webfetch" | "websearch" => "查资料",
+            _ => "调用工具",
+        };
+        let label = if target.is_empty() {
+            format!("正在{verb}")
+        } else {
+            format!("正在{verb} {target}")
+        };
+        // 没有正在跑的工具时退回最近一次调用：AI 在两次工具之间思考时
+        // 也是这个空档，不该让实施状态退回干巴巴的「已处理X分」。
+        if status == "completed" || status == "error" {
+            if fallback.is_none() {
+                fallback = Some(label);
+            }
+            continue;
+        }
+        return Some(label);
+    }
+    fallback
+}
+
+/// 从工具入参里抠一个短目标：命令取首行，文件取文件名。
+fn tool_target(name: &str, input: Option<&serde_json::Value>) -> String {
+    let Some(i) = input else {
+        return String::new();
+    };
+    let raw = match name {
+        "shell" | "bash" => i.get("command").and_then(|v| v.as_str()).unwrap_or(""),
+        _ => i
+            .get("filePath")
+            .and_then(|v| v.as_str())
+            .or_else(|| i.get("path").and_then(|v| v.as_str()))
+            .or_else(|| i.get("pattern").and_then(|v| v.as_str()))
+            .unwrap_or(""),
+    };
+    let line = raw
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    if line.is_empty() {
+        return String::new();
+    }
+    if name == "shell" || name == "bash" {
+        line.chars().take(26).collect()
+    } else {
+        line.rsplit(|c| c == '/' || c == '\\')
+            .next()
+            .unwrap_or(line)
+            .chars()
+            .take(18)
+            .collect()
+    }
+}
+
+/// 会话最后一次助手正文：完成页的总结，口径跟 WorkBuddy 一样取最后一句回复。
+pub fn last_assistant_text(conn: &rusqlite::Connection, session: &str) -> Option<String> {
+    let sql = "select p.data from session_part p
+               join session_message m on m.id = p.message_id
+               where p.session_id = ?1 and p.type = 'text' and m.type = 'assistant'
+               order by p.time_updated desc limit 12";
     let mut stmt = conn.prepare(sql).ok()?;
     let rows = stmt.query_map([session], |r| r.get::<_, String>(0)).ok()?;
     for data in rows.flatten() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
             continue;
         };
-        if v.get("type").and_then(|t| t.as_str()) != Some("tool") {
-            continue;
+        let text = v.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+        if !text.is_empty() {
+            return Some(text.to_string());
         }
-        let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
-        let status = v
-            .get("state")
-            .and_then(|s| s.get("status"))
-            .and_then(|s| s.as_str())
-            .unwrap_or("");
-        if name.is_empty() {
-            continue;
-        }
-        // 只有还在跑的才算「此刻在干什么」；已完成的不往回写，免得停在旧工具名上。
-        if status == "completed" || status == "error" {
-            continue;
-        }
-        return Some(name.to_string());
     }
     None
 }
@@ -377,6 +449,48 @@ mod tests {
     #[test]
     fn token_sum_ignores_negative_parts() {
         assert_eq!(sum_tokens(&[100, 20, 0, 3000, -5]), 3120);
+    }
+
+    fn activity_db() -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "create table session_part (session_id text, message_id text, type text, \
+             ordinal int, time_updated int, data text);
+             create table session_message (id text, type text);",
+        )
+        .unwrap();
+        c
+    }
+
+    fn put_tool(c: &rusqlite::Connection, data: &str, updated: i64) {
+        c.execute(
+            "insert into session_part (session_id, message_id, type, ordinal, time_updated, data)
+             values ('s1','m1','tool',0,?1,?2)",
+            rusqlite::params![updated, data],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn last_activity_prefers_running_tool_and_falls_back_to_recent() {
+        let c = activity_db();
+        put_tool(&c, r#"{"name":"write","state":{"status":"completed","input":{"filePath":"D:/a/main.rs"}}}"#, 100);
+        assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在写文件 main.rs"));
+        put_tool(&c, r#"{"name":"shell","state":{"status":"running","input":{"command":"cargo build --release"}}}"#, 200);
+        assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在执行命令 cargo build --release"));
+    }
+
+    #[test]
+    fn last_assistant_text_skips_user_message() {
+        let c = activity_db();
+        c.execute("insert into session_message (id,type) values ('m1','user'),('m2','assistant')", []).unwrap();
+        c.execute(
+            "insert into session_part (session_id,message_id,type,ordinal,time_updated,data)
+             values ('s1','m1','text',0,100,?1),('s1','m2','text',0,200,?2)",
+            rusqlite::params![r#"{"text":"我的问题"}"#, r#"{"text":"这是最后的总结。"}"#],
+        )
+        .unwrap();
+        assert_eq!(last_assistant_text(&c, "s1").as_deref(), Some("这是最后的总结。"));
     }
 
 

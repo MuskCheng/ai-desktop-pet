@@ -751,7 +751,7 @@ const SUMMARY_MAX_CHARS: usize = 1200;
 ///
 /// 目标不是「渲染」，而是「能一眼扫完」：标题符号、加粗、行内代码、链接地址、
 /// 代码块、表格分隔线全部去掉，代码块整段丢掉——总结里最没用的就是一段 shell。
-fn plain_text(raw: &str) -> String {
+pub fn plain_text(raw: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_code = false;
     for line in raw.lines() {
