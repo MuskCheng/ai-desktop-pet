@@ -6,7 +6,7 @@ Windows 本机小工具，只读本机会话文件、豆包界面读数与 openc
 豆包状态优先按界面读数自动跟随（计时按钮、阶段文案、确认卡），也可以由脚本/Web 后台显式推送；
 opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；全程不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.6.20` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.7.0` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
   <img src="docs/three-agents.png" width="460" alt="三只 Agent 同屏">
@@ -161,7 +161,7 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
 **下载并改名**：从 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest)
-下载 `ai-desktop-pet-0.6.20-windows-x64.exe`，**重命名为 `ai-desktop-pet.exe`**——下文所有命令都用这个名字。
+下载 `ai-desktop-pet-0.7.0-windows-x64.exe`，**重命名为 `ai-desktop-pet.exe`**——下文所有命令都用这个名字。
 如果 Releases 页还没有这个文件名，说明该版本尚未打包，按[方式 B / C](#完整部署)自行构建。
 首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
 
@@ -448,7 +448,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 ### 方式 A：直接下载（最快，推荐给只用不开发的人）
 
 到 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载
-`ai-desktop-pet-0.6.20-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
+`ai-desktop-pet-0.7.0-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
 Visual Studio，也不需要克隆 SDK**。Releases 页还没有这个文件名时，说明该版本尚未打包，
 改走方式 B / C。
 
@@ -457,7 +457,7 @@ Visual Studio，也不需要克隆 SDK**。Releases 页还没有这个文件名�
 3. 想核对完整性（可选）：
 
 ```powershell
-(Get-FileHash .\ai-desktop-pet-0.6.20-windows-x64.exe -Algorithm SHA256).Hash
+(Get-FileHash .\ai-desktop-pet-0.7.0-windows-x64.exe -Algorithm SHA256).Hash
 ```
 
 与同页 `SHA256SUMS.txt` 里的值对比（只在文件还没改名时能用这个字面名）。然后回到[快速开始](#快速开始)。
