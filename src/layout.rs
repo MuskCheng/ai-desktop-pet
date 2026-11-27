@@ -234,19 +234,16 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             }
 
             // 工作态把「此刻在干什么」顶上来；等待态让位给指引。
+            // 最多两行，宽度收在宠物形象左侧，免得长命令被盖住。
             if !needs_action && working {
                 let activity = task
                     .map(|t| t.event.detail.as_str())
                     .filter(|d| !d.is_empty())
                     .unwrap_or("处理中，暂无活动明细");
-                text(
-                    &mut e,
-                    &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
-                    16,
-                    236,
-                    14,
-                    300,
-                );
+                let lines = title_lines(&format!("当前实施状态：{activity}"), 32, 2);
+                for (i, line) in lines.iter().enumerate() {
+                    text(&mut e, line, 16, 234 + i as i32 * 18, 13, 224);
+                }
             }
         } else {
             // ── 同 Agent 多任务：逐行列出，每条带状态点与摘要 ──

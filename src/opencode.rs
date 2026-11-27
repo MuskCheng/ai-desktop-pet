@@ -292,7 +292,16 @@ fn tool_target(name: &str, input: Option<&serde_json::Value>) -> String {
         return String::new();
     }
     if name == "shell" || name == "bash" {
-        line.chars().take(26).collect()
+        // `cd D:\长路径; cargo ...` 只留首段；cd 再缩到目录名，
+        // 免得路径在屏幕上从中间折断。
+        let first = line.split(';').next().unwrap_or(line).trim();
+        let short = if let Some(rest) = first.strip_prefix("cd ") {
+            let dir = rest.trim().trim_matches('"');
+            format!("cd {}", dir.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(dir))
+        } else {
+            first.to_string()
+        };
+        short.chars().take(24).collect()
     } else {
         line.rsplit(|c| c == '/' || c == '\\')
             .next()
