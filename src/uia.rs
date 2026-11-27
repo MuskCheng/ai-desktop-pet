@@ -190,20 +190,28 @@ pub fn pick_snapshot(items: &[(Kind, String)]) -> Snapshot {
         if *kind == Kind::Text && PHASES.iter().any(|p| text.starts_with(p)) {
             out.phase = Some(text.to_string());
         }
-        // 抓样：确认卡出现过的原文要到日志里留一份。
+        // 抓样：确认卡出现过的原文要到日志里留一份。只认按钮与短题干——
+        // 长段落是对话正文，正文里出现「允许」「拒绝」太常见，抄进日志只会误导。
         if out.suspect.len() < 4 {
-            let looks_confirming = text.contains("允许")
-                || text.contains("拒绝")
-                || text.contains("批准")
-                || text.contains("授权")
-                || text.starts_with("需要你的确认")
-                || text.starts_with("请确认")
-                || text.starts_with("是否允许");
+            let short = text.chars().count() <= 24;
+            let button_like = *kind == Kind::Button
+                && (text.contains("允许")
+                    || text.contains("拒绝")
+                    || text.contains("批准")
+                    || text.contains("授权"));
+            let asking_text = *kind == Kind::Text
+                && short
+                && (text.starts_with("需要你的确认")
+                    || text.starts_with("请确认")
+                    || text.starts_with("是否允许"));
             let is_noise = text.starts_with("已处理")
                 || text.starts_with("共用时")
                 || text == "按需确认"
                 || text.starts_with("继续处理任务中");
-            if looks_confirming && !is_noise && !out.suspect.iter().any(|s| s == text) {
+            if (button_like || asking_text)
+                && !is_noise
+                && !out.suspect.iter().any(|s| s == text)
+            {
                 out.suspect.push(text.to_string());
             }
         }

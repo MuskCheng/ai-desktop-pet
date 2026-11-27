@@ -1460,7 +1460,9 @@ fn should_hold(model: &Model, at: i64, grace: i64) -> bool {
     if active.iter().any(|t| t.status() == Status::Waiting) {
         return true;
     }
-    match model.tasks.iter().map(|t| t.updated_at).max() {
+    // 宽限期只看「真实发生过」的活动：比现在还晚的时间戳（重启时系统时间跳错留下的）
+    // 不能当最后一次活动，否则 at - last 是负数，设备永远等不到释放。
+    match model.tasks.iter().map(|t| t.updated_at).filter(|&u| u <= at + 60).max() {
         Some(last) => at.saturating_sub(last) < grace.max(0),
         // 一个任务都没有（比如手动 run --standby）：没有可等的，不必占用。
         None => false,
@@ -1572,7 +1574,15 @@ struct DoubaoTrack {
     suspect: String,
     /// 上一拍是否判定成「等你确认」。确认卡首次出现要立刻推，不能等文案变化。
     waiting: bool,
+    /// 上一次读到的计时原文（`已处理 23 秒`）。数字一直不动说明计时器早停了。
+    elapsed_raw: String,
+    /// 这串原文第一次出现的时刻（秒）。超过 `FROZEN_SECS` 还不变就按已结束处理。
+    elapsed_since: i64,
 }
+
+/// 计时原文原地不动多久算「界面卡住了」。真实在跑时，秒级文案每拍都在变；
+/// 只有轮次早就结束、界面把上一次的字留在那儿时，才会一动不动。
+const FROZEN_SECS: i64 = 180;
 
 /// 豆包这一拍的产物：有没有状态变化，以及需要用户知道、值得响一声的任务
 /// （等你确认 / 刚跑完）。
@@ -1689,7 +1699,25 @@ fn track_doubao(
 
     let at = now();
     let snap = uia::snapshot("豆包工作");
-    let signal = snap.as_ref().map(classify_snapshot).unwrap_or(DoubaoSignal::Unknown);
+    let mut signal = snap.as_ref().map(classify_snapshot).unwrap_or(DoubaoSignal::Unknown);
+    // 计时器僵死：原文（含秒）连着 3 分钟一个字都没变，说明这轮早就停了，
+    // 界面只是把上一次的「已处理 N 秒」留在那儿。真在跑时秒数每拍都在跳。
+    let raw = snap
+        .as_ref()
+        .and_then(|s| s.elapsed.clone())
+        .unwrap_or_default();
+    let prev_raw = track.as_ref().map(|t| t.elapsed_raw.clone()).unwrap_or_default();
+    let prev_since = track.as_ref().map(|t| t.elapsed_since).unwrap_or(0);
+    let elapsed_since = if raw.is_empty() || raw != prev_raw {
+        at
+    } else if prev_since > 0 {
+        prev_since
+    } else {
+        at
+    };
+    if !raw.is_empty() && raw.starts_with("已处理") && at - elapsed_since >= FROZEN_SECS {
+        signal = DoubaoSignal::Terminal;
+    }
     // 抓样：把「允许/拒绝/请确认」这类原文抄进日志。确认卡真正的按钮文案见一次就够，
     // 下次改版或换措辞能凭日志直接补白名单，不用再猜。只在内容变化时写，不刷屏。
     let suspect = snap
@@ -1797,6 +1825,8 @@ fn track_doubao(
             next_sample: at + 15,
             suspect: suspect.clone(),
             waiting: signal == DoubaoSignal::Waiting,
+            elapsed_raw: raw.clone(),
+            elapsed_since,
         });
         let mut notify = reconcile_doubao(model, store, Some(&session), at);
         // 等你确认：球在用户这边，屏幕上要显示，也该响一声。指纹去重保证
@@ -1838,6 +1868,8 @@ fn track_doubao(
             next_sample: 0,
             suspect,
             waiting: false,
+            elapsed_raw: String::new(),
+            elapsed_since: 0,
         });
         let mut notify: Vec<Task> = latest_task(model, &session, Status::Done).into_iter().collect();
         // 顺手把后台那些「读到共用时就结束了」的会话也收尾，它们同样值得响一声。
@@ -1854,6 +1886,8 @@ fn track_doubao(
             next_sample: 0,
             suspect,
             waiting: false,
+            elapsed_raw: raw,
+            elapsed_since,
         });
         let notify = reconcile_doubao(model, store, Some(&session), at);
         DoubaoOutcome { changed: !notify.is_empty(), notify }
@@ -3933,6 +3967,24 @@ async fn main() {
 mod tests {
     use super::*;
     use workbuddy_pet::model::ProgressSource;
+
+    #[test]
+    fn a_future_timestamp_does_not_pin_the_device() {
+        // 机器重启时系统时间可能短暂跳错，那几拍写下的 updated_at 会落在未来。
+        // 它既不该算「在跑」，也不该被当成「最后一次活动」——否则设备永远不交还。
+        let at = now();
+        let mut model = Model::default();
+        let mut e = event(1, Status::Working);
+        e.thread_id = Some("future".into());
+        model.tasks.push(Task {
+            event: e,
+            source: "workbuddy".into(),
+            updated_at: at + 8 * 3600,
+            stale: false,
+        });
+        assert!(model.running(at).is_empty(), "未来时间的记录不能算在跑");
+        assert!(!should_hold(&model, at, 300), "未来时间不能当最后一次活动");
+    }
 
     #[test]
     fn confirmation_card_is_pushed_even_when_the_timer_stands_still() {
