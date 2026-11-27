@@ -1721,6 +1721,13 @@ fn track_doubao(
                 .unwrap_or_else(|| "当前会话".to_string())
         });
 
+    // 窗口标题读不到、也没有上一拍留下的名字时，只能兜一个「当前会话」。
+    // 这个名字没有身份，登记上去就是屏上一条永远等不到完成的假任务
+    // （守护重启后的第一拍最容易撞上）。等真读到会话名那一拍再登记。
+    if session == "当前会话" && track.is_none() {
+        return DoubaoOutcome::default();
+    }
+
     // 切了标签，节点数是另一棵树的了，跨会话比大小必然误判成「涨了」。
     let switched = track.as_ref().is_some_and(|t| t.session != session);
     let prev_count = track.as_ref().and_then(|t| t.last_count);
@@ -1929,7 +1936,9 @@ fn reconcile_doubao(
             continue;
         }
         // 等待确认的球在用户这边，不需要标注；保留原样。
-        if t.status() == Status::Waiting || detail.ends_with(UNCONFIRMED) {
+        // `detail` 刚被 trim 过，尾巴上的空格和标点会和常量对不上，比较前两边都收一下，
+        // 否则「已确认过的记录」每拍都会被再追加一遍，屏上出现「· 未确认 · 未确认」。
+        if t.status() == Status::Waiting || detail.ends_with(UNCONFIRMED.trim()) {
             continue;
         }
         if at.saturating_sub(t.updated_at) > UNCONFIRMED_SECS {
