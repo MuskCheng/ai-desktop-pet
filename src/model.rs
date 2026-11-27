@@ -62,20 +62,7 @@ impl Status {
     }
 }
 
-/// 百分比的来源。两者语义不同，界面上必须分开表述：
-/// - `Agent`：Agent 自己上报的进度，可直接称为「上报进度」。
-/// - `Todo`：从本机会话的任务清单（todo_write）推算的完成项占比，
-///   只能称为「清单完成度」，不得冒充 Agent 上报。
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ProgressSource {
-    #[default]
-    Agent,
-    Todo,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Event {
     pub task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,13 +72,6 @@ pub struct Event {
     pub title: String,
     #[serde(default)]
     pub detail: String,
-    #[serde(default)]
-    pub progress: Option<u8>,
-    #[serde(default)]
-    pub progress_source: ProgressSource,
-    /// 清单来源时的 `(已完成, 总数)`，用于显示 `3/7` 这类可核对的分母。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub progress_steps: Option<(u32, u32)>,
     #[serde(default)]
     pub agent: String,
     /// 本轮最后一条助手回复的纯文本，只用于完成页的「翻页看总结」。
@@ -162,8 +142,6 @@ impl Default for AgentProfile {
 pub struct FieldFlags {
     pub quip: bool,
     pub context: bool,
-    /// 进度条与百分比。默认关：用户要求"不再更新正在干什么"。
-    pub progress: bool,
     pub summary_hint: bool,
 }
 
@@ -172,7 +150,6 @@ impl Default for FieldFlags {
         Self {
             quip: true,
             context: true,
-            progress: false,
             summary_hint: true,
         }
     }
@@ -496,9 +473,6 @@ impl Model {
         {
             bail!("任务标题不能为空，标题/详情/Agent 名称最多 120/240/40 个字符")
         }
-        if event.progress.is_some_and(|p| p > 100) {
-            bail!("进度必须为 0–100，未知时省略")
-        }
         event.title = clean(event.title.trim(), 120);
         event.detail = clean(&event.detail, 240);
         event.agent = clean(&event.agent, 40);
@@ -722,13 +696,6 @@ impl Model {
                 status,
                 title: "整理今天的待办".into(),
                 detail: "状态演示，不代表真实任务".into(),
-                progress: if status == Status::Working {
-                    Some(60)
-                } else {
-                    None
-                },
-                progress_source: ProgressSource::Agent,
-                progress_steps: None,
                 agent: "演示".into(),
                 summary: "这是一段演示用的任务总结：打开新会话，把今天的待办按优先级排好，先做影响面最大的两件，剩下的放进明天的清单。".into(),
             },
@@ -949,9 +916,6 @@ mod tests {
             status,
             title: "真实任务".into(),
             detail: String::new(),
-            progress: None,
-            progress_source: ProgressSource::Agent,
-            progress_steps: None,
             agent: "Agent".into(),
             summary: String::new(),
         }
@@ -1157,12 +1121,11 @@ mod tests {
         assert_eq!(m.current(16).unwrap().status(), Status::Done);
     }
     #[test]
-    fn stale_never_becomes_success_and_unknown_progress_stays_unknown() {
+    fn stale_never_becomes_success() {
         let mut m = Model::default();
         m.apply(ev(1, Status::Working), "agent", 10).unwrap();
         let t = m.current(1000).unwrap();
         assert_eq!(t.status(), Status::Unknown);
-        assert_eq!(t.event.progress, None);
         m.apply(ev(2, Status::Done), "agent", 1001).unwrap();
         assert_eq!(m.current(3000).unwrap().status(), Status::Done);
     }

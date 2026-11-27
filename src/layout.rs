@@ -1,6 +1,4 @@
-use crate::model::{
-    AgentLine, Model, ProgressSource, Status, Task, UNCONFIRMED_SUFFIX,
-};
+use crate::model::{AgentLine, Model, Status, Task, UNCONFIRMED_SUFFIX};
 use crate::sprite;
 use serde_json::{json, Value};
 
@@ -84,7 +82,7 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
 /// 宠物先用全分辨率画一遍；整帧元素超过上限时再整体重画成降采样版本。
 fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
     let lines = model.agent_lines(now);
-    // 只剩一只时回到最初的「AI 工作搭子」版式：大标题、状态、任务标题、进度条，
+    // 只剩一只时回到最初的「AI 工作搭子」版式：大标题、状态、任务标题、实施状态，
     // 一次只讲一件事。错开布局是给两只以上用的——一只的时候它只会平白空掉一片。
     if lines.len() <= 1 {
         return render_solo(model, now, frame, &lines);
@@ -152,7 +150,7 @@ fn bottom_bar(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine], _now: i64)
 /// 单 Agent 的版式：回到最初「AI 工作搭子」那一屏。
 ///
 /// 顶部与底栏仍用最新样式，中间这块照原样还原——大标题、状态、任务标题、
-/// 一行进展、进度条，右侧一只 4 倍点阵宠物。只剩一只 Agent 时，多 Agent 的
+/// 一行进展、实施状态，右侧一只 4 倍点阵宠物。只剩一只 Agent 时，多 Agent 的
 /// 错开布局只会把版面空掉一大片：一次只讲一件事才是这块屏该干的。
 fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Value {
     let _ = now;
@@ -172,7 +170,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
 
         let tasks = &line.tasks;
         if tasks.len() <= 1 {
-            // ── 单任务详情：标题 + 进展 + 进度条，中间区当主角 ──
+            // ── 单任务详情：标题 + 进展 + 实施状态，中间区当主角 ──
             let task = tasks.first().or(line.last_terminal.as_ref());
             let title = task
                 .map(|t| t.event.title.clone())
@@ -235,40 +233,20 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                 text_white(&mut e, "请回到电脑确认", 28, 255, 14, 106);
             }
 
-            // 进度区：有百分比就画进度条，没有就把当前动作顶上；等待时让位给指引。
-            if !needs_action {
-                match task.map(|t| (t.event.progress, t.event.progress_source, t.event.progress_steps))
-                {
-                    Some((Some(p), source, steps)) => {
-                        rect(&mut e, 16, 228, 212, 13, None);
-                        if p > 0 {
-                            rect(&mut e, 19, 231, (206u32 * p as u32 / 100) as i32, 7, Some(0));
-                        }
-                        let label = match (source, steps) {
-                            (ProgressSource::Todo, Some((done, total))) => {
-                                format!("任务清单 {done}/{total} · {p}%")
-                            }
-                            (ProgressSource::Todo, None) => format!("任务清单完成度 {p}%"),
-                            (ProgressSource::Agent, _) => format!("Agent 上报进度 {p}%"),
-                        };
-                        text(&mut e, &label, 16, 258, 12, 218);
-                    }
-                    _ if working => {
-                        let activity = task
-                            .map(|t| t.event.detail.as_str())
-                            .filter(|d| !d.is_empty())
-                            .unwrap_or("处理中，暂无活动明细");
-                        text(
-                            &mut e,
-                            &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
-                            16,
-                            236,
-                            14,
-                            300,
-                        );
-                    }
-                    _ => {}
-                }
+            // 工作态把「此刻在干什么」顶上来；等待态让位给指引。
+            if !needs_action && working {
+                let activity = task
+                    .map(|t| t.event.detail.as_str())
+                    .filter(|d| !d.is_empty())
+                    .unwrap_or("处理中，暂无活动明细");
+                text(
+                    &mut e,
+                    &title_lines(&format!("当前实施状态：{activity}"), 34, 1).join(""),
+                    16,
+                    236,
+                    14,
+                    300,
+                );
             }
         } else {
             // ── 同 Agent 多任务：逐行列出，每条带状态点与摘要 ──
@@ -943,9 +921,6 @@ mod tests {
                 status: Status::Done,
                 title: "把项目文档补齐并发布".into(),
                 detail: String::new(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None,
                 agent: "WorkBuddy".into(),
                 summary: "结论：三处文档已更新。\n".to_string() + &"细节。".repeat(200),
             },
@@ -976,9 +951,6 @@ mod tests {
                         status: Status::Working,
                         title: format!("任务名称{i}"),
                         detail: "正在执行命令".into(),
-                        progress: None,
-                        progress_source: crate::model::ProgressSource::Todo,
-                        progress_steps: None,
                         agent: "WorkBuddy".into(),
                         summary: String::new(),
                     },
@@ -1008,7 +980,7 @@ mod tests {
         }
     }
     #[test]
-    fn detail_and_progress_never_shown() {
+    fn detail_changes_do_not_force_a_redraw() {
         let mut m = Model::default();
         m.apply(
             crate::model::Event {
@@ -1018,9 +990,6 @@ mod tests {
                 status: Status::Working,
                 title: "接入宠物".into(),
                 detail: "正在执行命令".into(),
-                progress: Some(60),
-                progress_source: crate::model::ProgressSource::Todo,
-                progress_steps: Some((3, 5)),
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -1029,7 +998,7 @@ mod tests {
         )
         .unwrap();
         let s = draw(&m, 2, 0).to_string();
-        // 单 Agent 走详情版式：标题要在。进度条与清单分母由详情版式自己决定。
+        // 单 Agent 走详情版式：标题要在。实施状态由详情版式自己决定。
         assert!(s.contains("接入宠物"), "任务标题仍要看得见");
     }
     #[test]
@@ -1043,9 +1012,6 @@ mod tests {
                 status: Status::Working,
                 title: "接入宠物".into(),
                 detail: String::new(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Todo,
-                progress_steps: None,
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -1082,16 +1048,13 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "done-1".into(), thread_id: Some("chat-done".into()), seq: 1,
             status: Status::Done, title: "微信阅读".into(), detail: String::new(),
-            progress: None, progress_source: crate::model::ProgressSource::Agent,
-            progress_steps: None, agent: "WorkBuddy".into(),
-            summary: "这次读完了三章，记了五条笔记".into(),
+            agent: "WorkBuddy".into(), summary: "这次读完了三章，记了五条笔记".into(),
         }, "workbuddy", now).unwrap();
         // 最新任务还在跑：这一轮没结束，历史总结不能当「这一轮能看」。
         m.apply(crate::model::Event {
             task_id: "work-1".into(), thread_id: Some("chat-work".into()), seq: 2,
             status: Status::Working, title: "整理会议纪要".into(), detail: "正在读取".into(),
-            progress: None, progress_source: crate::model::ProgressSource::Agent,
-            progress_steps: None, agent: "WorkBuddy".into(), summary: String::new(),
+            agent: "WorkBuddy".into(), summary: String::new(),
         }, "workbuddy", now + 1).unwrap();
         m.quip = "正在整理花絮".into();
         let s = draw(&m, now + 1, 0).to_string();
@@ -1107,9 +1070,7 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "done-1".into(), thread_id: Some("chat-done".into()), seq: 1,
             status: Status::Done, title: "微信阅读".into(), detail: String::new(),
-            progress: None, progress_source: crate::model::ProgressSource::Agent,
-            progress_steps: None, agent: "WorkBuddy".into(),
-            summary: "这次读完了三章，记了五条笔记".into(),
+            agent: "WorkBuddy".into(), summary: "这次读完了三章，记了五条笔记".into(),
         }, "workbuddy", now).unwrap();
         let s = draw(&m, now + 1, 0).to_string();
         assert!(s.contains("↓ 看总结"), "完成态且带总结应显示入口：{s}");
@@ -1123,9 +1084,7 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "oc-done".into(), thread_id: Some("ses_done".into()), seq: 1,
             status: Status::Done, title: "GitHub 迁移建议".into(), detail: "共用时2分".into(),
-            progress: None, progress_source: crate::model::ProgressSource::Agent,
-            progress_steps: None, agent: "opencode".into(),
-            summary: "结论：仓库已改名，旧目录已清理。".into(),
+            agent: "opencode".into(), summary: "结论：仓库已改名，旧目录已清理。".into(),
         }, "opencode", now).unwrap();
         let s = draw(&m, now + 1, 0).to_string();
         assert!(s.contains("↓ 看总结"), "opencode 完成态也应给总结入口：{s}");
@@ -1141,8 +1100,7 @@ mod tests {
             m.apply(crate::model::Event {
                 task_id: id.into(), thread_id: Some(format!("{id}-chat")), seq: 1,
                 status: Status::Working, title: title.into(), detail: "正在读取文件".into(),
-                progress: None, progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None, agent: "WorkBuddy".into(), summary: String::new(),
+                agent: "WorkBuddy".into(), summary: String::new(),
             }, "workbuddy", now).unwrap();
         }
         m.ctx_used = Some(42000);
@@ -1202,9 +1160,7 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "t1".into(), thread_id: Some("c1".into()), seq: 1,
             status: Status::Working, title: "只有一个任务".into(),
-            detail: String::new(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "WorkBuddy".into(), summary: String::new(),
+            detail: String::new(), agent: "WorkBuddy".into(), summary: String::new(),
         }, "workbuddy", 1).unwrap();
         let one = draw(&m, 2, 0).to_string();
         assert!(one.contains("已用 42K tokens"), "单任务应显示 token：{one}");
@@ -1213,9 +1169,7 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "t2".into(), thread_id: Some("c2".into()), seq: 1,
             status: Status::Working, title: "第二个任务".into(),
-            detail: String::new(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "豆包工作".into(), summary: String::new(),
+            detail: String::new(), agent: "豆包工作".into(), summary: String::new(),
         }, "doubao", 2).unwrap();
         let many = draw(&m, 3, 0).to_string();
         assert!(many.contains("前台 · 豆包工作"), "多任务应显示排最上面的 Agent：{many}");
@@ -1236,9 +1190,6 @@ mod tests {
                 status: Status::Done,
                 title: "整理本周待办".into(),
                 detail: "共用时1分".into(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None,
                 agent: "豆包工作".into(),
                 summary: String::new(),
             },
@@ -1262,9 +1213,6 @@ mod tests {
                 status: Status::Waiting,
                 title: "接入宠物".into(),
                 detail: "采用哪种推送策略？".into(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Todo,
-                progress_steps: None,
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -1278,7 +1226,7 @@ mod tests {
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
     }
     /// 只剩一只 Agent 时要回到「AI 工作搭子」那一屏：大标题、状态、任务标题、
-    /// 进度条，而不是多 Agent 的错开布局——一只的时候它只会空掉一大片。
+    /// 实施状态，而不是多 Agent 的错开布局——一只的时候它只会空掉一大片。
     #[test]
     fn solo_agent_returns_to_original_layout() {
         let mut m = Model::default();
@@ -1291,9 +1239,6 @@ mod tests {
                 status: Status::Working,
                 title: "整理这周的会议纪要".into(),
                 detail: "正在读取 12 个文件".into(),
-                progress: Some(60),
-                progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None,
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -1310,7 +1255,7 @@ mod tests {
         assert!(s.contains("AI 工作搭子"), "单 Agent 应还原大标题版式：{s}");
         assert!(s.contains("整理这周的会议纪要"), "任务标题要上屏");
         assert!(s.contains("持续跟踪任务执行"), "进展一行要上屏");
-        assert!(s.contains("Agent 上报进度 60%"), "进度条要回来：{s}");
+        assert!(s.contains("当前实施状态：正在读取 12 个文件"), "实施状态要上屏：{s}");
         assert!(s.contains("ZECTRIX / AI DESKTOP PET"), "顶栏保持最新样式");
         assert!(!s.contains("前台 ·"), "单任务左下角给 token，不是前台 Agent");
         assert!(s.contains("已用"), "单任务左下角要给 token 消耗：{s}");
@@ -1329,9 +1274,6 @@ mod tests {
                 status: Status::Waiting,
                 title: "接口该返回哪些字段".into(),
                 detail: "你希望用哪个方案".into(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None,
                 agent: "WorkBuddy".into(),
                 summary: String::new(),
             },
@@ -1350,16 +1292,12 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "wb-1".into(), thread_id: Some("wb-chat".into()), seq: 1,
             status: Status::Working, title: "整理知识库索引".into(),
-            detail: String::new(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "WorkBuddy".into(), summary: String::new(),
+            detail: String::new(), agent: "WorkBuddy".into(), summary: String::new(),
         }, "workbuddy", 1).unwrap();
         m.apply(crate::model::Event {
             task_id: "db-1".into(), thread_id: Some("db-chat".into()), seq: 1,
             status: Status::Working, title: "整理阅读笔记".into(),
-            detail: String::new(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "豆包工作".into(), summary: String::new(),
+            detail: String::new(), agent: "豆包工作".into(), summary: String::new(),
         }, "doubao", 1).unwrap();
         for frame in 0..6 {
             let v = draw(&m, 2, frame);
@@ -1384,16 +1322,12 @@ mod tests {
         m.apply(crate::model::Event {
             task_id: "wb-1".into(), thread_id: Some("wb-chat".into()), seq: 1,
             status: Status::Working, title: "整理知识库索引".into(),
-            detail: String::new(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "WorkBuddy".into(), summary: String::new(),
+            detail: String::new(), agent: "WorkBuddy".into(), summary: String::new(),
         }, "workbuddy", 1).unwrap();
         m.apply(crate::model::Event {
             task_id: "db-1".into(), thread_id: Some("db-chat".into()), seq: 1,
             status: Status::Done, title: "整理本周待办".into(),
-            detail: "共用时1分".into(), progress: None,
-            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
-            agent: "豆包工作".into(), summary: String::new(),
+            detail: "共用时1分".into(), agent: "豆包工作".into(), summary: String::new(),
         }, "doubao", 1).unwrap();
         let lines = m.agent_lines(2);
         assert_eq!(lines.len(), 1, "另一只结束后不该再占行：{lines:?}");

@@ -13,10 +13,10 @@
 //!
 //! 普通文本提问、失败的工具调用、未知工具都不会被猜成等待或失败。
 
-use crate::model::{clean, Event, ProgressSource, Status};
+use crate::model::{clean, Event, Status};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -55,11 +55,6 @@ fn needs_permission(name: &str) -> bool {
         name,
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "NotebookEditCell"
     ) || name.starts_with("mcp__")
-}
-
-/// 任务清单写入工具：`todo_write`（本机实际用法）与 `TodoWrite`（兼容写法）。
-fn is_todo_write(name: &str) -> bool {
-    name.to_ascii_lowercase().replace('_', "") == "todowrite"
 }
 
 /// AskUserQuestion 的参数：只取第一问的题干。用户明确要求把这些内容
@@ -150,15 +145,13 @@ struct Cursor {
     title: String,
     /// 本轮用户真正问了什么，逐轮更新。仅在会话没有标题时作兜底。
     turn_title: Option<String>,
-    /// 上一次真正上屏的 (状态, 标题, 进度, 详情, 总结)。总结也进键：它不落盘，
+    /// 上一次真正上屏的 (状态, 标题, 详情, 总结)。总结也进键：它不落盘，
     /// 重启后第一次读到时要允许重新 emit 一次，否则完成页永远只有「任务已结束」。
-    emitted: Option<(Status, String, Option<u8>, String, String)>,
+    emitted: Option<(Status, String, String, String)>,
     last: Last,
     /// callId -> (工具名, 发起记录的时间戳秒)，记录等待型调用；拿到结果即移除。
     waiting: HashMap<String, (String, i64)>,
-    /// 本轮任务清单：id -> 是否已完成。只用于算完成项占比，正文一概不保存。
-    todos: BTreeMap<String, bool>,
-    /// 最近一次工具活动的中文描述（只来自工具名），无清单百分比时上屏用。
+    /// 最近一次工具活动的中文描述（只来自工具名），工作态上屏用。
     activity: String,
     /// AskUserQuestion 的问题与选项（用户已同意上屏）；等待解除后不再使用。
     asking: String,
@@ -470,8 +463,6 @@ impl Cursor {
                             });
                             self.last = Last::User;
                             self.waiting.clear();
-                            // 清单按轮次计：上一轮的完成项不能算进这一轮。
-                            self.todos.clear();
                             self.activity.clear();
                             self.asking.clear();
                             self.reply.clear();
@@ -509,9 +500,6 @@ impl Cursor {
                 }
                 if name == "AskUserQuestion" && !id.is_empty() {
                     self.asking = ask_text(v["arguments"].as_str().unwrap_or(""));
-                }
-                if is_todo_write(name) {
-                    self.feed_todos(v["arguments"].as_str().unwrap_or(""));
                 }
                 if (WAIT_TOOLS.contains(&name) || needs_permission(name)) && !id.is_empty() {
                     self.waiting.insert(id.to_string(), (name.to_string(), ts));
@@ -579,61 +567,6 @@ impl Cursor {
         self.pending_kind.is_some() || self.needs_user(now)
     }
 
-    /// `todo_write` 是这一轮唯一可核对的进度来源：清单由 Agent 自己写出，
-    /// 参数形如 `{"merge":true,"todos":"[{\"id\":\"1\",\"status\":\"completed\"}]"}`，
-    /// 注意 `todos` 本身是二次编码的 JSON 字符串。这里只取 id 与 status，
-    /// 条目的正文一律不保存、不上屏。
-    fn feed_todos(&mut self, args: &str) {
-        let Ok(v) = serde_json::from_str::<Value>(args) else {
-            return;
-        };
-        let raw = match v.get("todos") {
-            Some(Value::String(s)) => s.clone(),
-            Some(other) => other.to_string(),
-            None => return,
-        };
-        let Ok(list) = serde_json::from_str::<Value>(&raw) else {
-            return;
-        };
-        let Some(items) = list.as_array() else {
-            return;
-        };
-        let merge = v.get("merge").and_then(Value::as_bool).unwrap_or(false);
-        if !merge {
-            self.todos.clear();
-        }
-        for (i, item) in items.iter().enumerate() {
-            let id = item["id"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("#{i}"));
-            match item["status"].as_str().unwrap_or("") {
-                // 取消项不占分母，否则清单永远到不了 100%。
-                "cancelled" | "canceled" | "deleted" | "removed" => {
-                    self.todos.remove(&id);
-                }
-                "completed" | "done" => {
-                    self.todos.insert(id, true);
-                }
-                // pending / in_progress / 未知一律算未完成，不猜。
-                _ => {
-                    self.todos.insert(id, false);
-                }
-            }
-        }
-    }
-
-    /// 清单完成度：返回 `(百分比, 已完成, 总数)`；Agent 没写过清单就没有值。
-    fn progress(&self) -> Option<(u8, u32, u32)> {
-        let total = self.todos.len() as u32;
-        if total == 0 {
-            return None;
-        }
-        let done = self.todos.values().filter(|d| **d).count() as u32;
-        let pct = ((done * 100 + total / 2) / total).min(100) as u8;
-        Some((pct, done, total))
-    }
-
     /// 是否可以把当前状态推上去。「完成」要等记录静默：流式落盘时 assistant 的
     /// completed 后面常紧跟下一次工具调用，太早认完成会让墨水屏来回闪。
     /// 静默用记录时间与当前时间之差衡量——重启后导入的旧记录天然已经静默，
@@ -662,9 +595,7 @@ impl Cursor {
                 _ => fallback.to_string(),
             },
         };
-        let progress = self.progress();
-        // 没有清单百分比时，进度条区域改上最近工具活动的文字描述，
-        // 让屏幕始终能回答「现在到底在干什么」。
+        // 工作态给一句最近工具活动的文字描述，让屏幕回答「现在到底在干什么」。
         let detail = match status {
             // 权限确认卡在等：点明要回电脑点允许（提问题干优先级让位给它，
             // 否则上一问的残留文案会盖住权限提醒）。
@@ -681,23 +612,12 @@ impl Cursor {
             Status::Working => self.activity.clone(),
             _ => String::new(),
         };
-        if let Some((s, t, p, d, m)) = &self.emitted {
-            if *s == status
-                && *t == title
-                && *p == progress.map(|x| x.0)
-                && *d == detail
-                && *m == self.reply
-            {
+        if let Some((s, t, d, m)) = &self.emitted {
+            if *s == status && *t == title && *d == detail && *m == self.reply {
                 return None;
             }
         }
-        self.emitted = Some((
-            status,
-            title.clone(),
-            progress.map(|x| x.0),
-            detail.clone(),
-            self.reply.clone(),
-        ));
+        self.emitted = Some((status, title.clone(), detail.clone(), self.reply.clone()));
         Some((
             Event {
                 task_id: task,
@@ -706,9 +626,6 @@ impl Cursor {
                 status,
                 title,
                 detail,
-                progress: progress.map(|x| x.0),
-                progress_source: ProgressSource::Todo,
-                progress_steps: progress.map(|x| (x.1, x.2)),
                 agent: "WorkBuddy".into(),
                 // 给「翻页看总结」用；关闭总结时渲染端不看它，但仍会随事件走一程。
                 // 它不进 Event 的序列化（serde(skip)），state.json 里没有正文。
@@ -1214,13 +1131,7 @@ impl Watcher {
                 if stale_import {
                     // 陈旧会话只建立游标，不上屏：避免把几天前的任务当成当前状态。
                     c.emitted = c.status(now).map(|s| {
-                        (
-                            s,
-                            fallback.clone(),
-                            c.progress().map(|p| p.0),
-                            c.activity.clone(),
-                            c.reply.clone(),
-                        )
+                        (s, fallback.clone(), c.activity.clone(), c.reply.clone())
                     });
                 } else if c.settled(true) {
                     if let Some(ev) =
@@ -1458,96 +1369,6 @@ mod tests {
         c.last = Last::Activity;
         c.seen_at = now;
         assert!(c.settled(false), "工作中必须立即上报");
-    }
-
-    /// 真实记录里 `arguments` 是字符串，而其中的 `todos` 又是二次编码的 JSON 字符串。
-    fn todo_call(items: &[(&str, &str)], merge: bool, ts: i64) -> Value {
-        let list: Vec<Value> = items
-            .iter()
-            .enumerate()
-            .map(|(i, (status, id))| json!({"id":id,"status":status,"content":format!("事项{i}")}))
-            .collect();
-        let args = json!({"merge": merge, "todos": serde_json::to_string(&list).unwrap()});
-        json!({"type":"function_call","name":"todo_write","callId":format!("todo-{ts}"),
-               "timestamp":ts,"arguments":serde_json::to_string(&args).unwrap()})
-    }
-
-    #[test]
-    fn todo_list_drives_progress_without_claiming_agent_report() {
-        let root = temp_root("todos");
-        let mut w = Watcher::new(root.clone());
-        append(&root, &[user("带清单的任务", 1_700_000_000_000)]);
-        let first = w.scan().unwrap();
-        assert_eq!(first[0].0.progress, None, "没有清单时不得编造百分比");
-
-        append(
-            &root,
-            &[todo_call(
-                &[
-                    ("completed", "1"),
-                    ("in_progress", "2"),
-                    ("pending", "3"),
-                    ("pending", "4"),
-                ],
-                true,
-                1_700_000_001_000,
-            )],
-        );
-        let evs = w.scan().unwrap();
-        let ev = &evs.last().unwrap().0;
-        assert_eq!(ev.progress, Some(25));
-        assert_eq!(ev.progress_steps, Some((1, 4)), "分母必须可核对");
-        assert_eq!(
-            ev.progress_source,
-            ProgressSource::Todo,
-            "清单推算不得标成 Agent 上报"
-        );
-
-        // 进度变化本身就是可见变化：状态、标题都没变也必须产出事件，否则不刷新。
-        append(
-            &root,
-            &[todo_call(
-                &[
-                    ("completed", "1"),
-                    ("completed", "2"),
-                    ("completed", "3"),
-                    ("in_progress", "4"),
-                ],
-                true,
-                1_700_000_002_000,
-            )],
-        );
-        let evs = w.scan().unwrap();
-        let ev = &evs.last().unwrap().0;
-        assert_eq!(ev.status, Status::Working);
-        assert_eq!(ev.progress, Some(75));
-    }
-
-    #[test]
-    fn cancelled_items_leave_denominator_and_new_turn_resets_list() {
-        let root = temp_root("todo-reset");
-        let mut w = Watcher::new(root.clone());
-        append(&root, &[user("第一轮", 1_700_000_000_000)]);
-        w.scan().unwrap();
-
-        append(
-            &root,
-            &[todo_call(
-                &[("completed", "1"), ("completed", "2"), ("cancelled", "3")],
-                true,
-                1_700_000_001_000,
-            )],
-        );
-        let evs = w.scan().unwrap();
-        let ev = &evs.last().unwrap().0;
-        assert_eq!(ev.progress_steps, Some((2, 2)), "取消项不占分母");
-        assert_eq!(ev.progress, Some(100));
-
-        append(&root, &[user("第二轮", 1_700_000_010_000)]);
-        let evs = w.scan().unwrap();
-        let ev = &evs.last().unwrap().0;
-        assert_eq!(ev.task_id, "sess-0001-u1700000010");
-        assert_eq!(ev.progress, None, "新轮次不得继承上一轮的完成项");
     }
 
     #[test]

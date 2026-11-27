@@ -185,7 +185,7 @@ const SOLE_NOTE = {
   doubao: '小豆是豆包专属造型，设备按键不会切换；在这里改。',
   opencode: '小码是 opencode 专属造型，设备按键不会切换；在这里改。'
 };
-const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', progress:'进度条与百分比', summary_hint:'看总结提示'};
+const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', summary_hint:'看总结提示'};
 const STATUS_KEYS = {working:'正在工作', waiting:'等你处理', done:'任务完成',
   error:'遇到问题', stopped:'已停止', interrupted:'已打断', unknown:'状态待确认'};
 const FLAG_LABELS = {follow_enabled:'跟随 Agent', animation:'宠物动画',
@@ -277,7 +277,7 @@ function renderAgents() {
 function renderFields() {
   document.getElementById('fields').innerHTML = Object.entries(FIELD_LABELS)
     .map(([k, label]) => {
-      const on = (cfg.fields && cfg.fields[k] !== undefined) ? cfg.fields[k] : (k !== 'progress');
+      const on = (cfg.fields && cfg.fields[k] !== undefined) ? cfg.fields[k] : true;
       return '<div class="row"><label for="f-' + k + '">' + label + '</label>' +
         '<input type="checkbox" id="f-' + k + '" ' + (on ? 'checked' : '') + '></div>';
     }).join('');

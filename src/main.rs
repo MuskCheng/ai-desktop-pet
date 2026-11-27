@@ -1659,13 +1659,10 @@ async fn scan_and_report(
             .find(|(id, _)| *id == ev.task_id)
             .and_then(|(_, s)| *s);
         println!(
-            "[状态] {} · {} → {}{}",
+            "[状态] {} · {} → {}",
             ev.title,
             ev.task_id,
-            ev.status.label(),
-            ev.progress
-                .map(|p| format!("（清单 {p}%）"))
-                .unwrap_or_default()
+            ev.status.label()
         );
         // 同一批记录里可能先出现「完成」又立刻回到「工作」（上一轮完成记录
         // 延迟补写的场景），提示音只认每个任务的最终状态，中间态不响铃。
@@ -2139,9 +2136,6 @@ fn track_opencode(
             status,
             title: title.clone(),
             detail: detail.clone(),
-            progress: None,
-            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
-            progress_steps: None,
             agent: "opencode".into(),
             summary,
         };
@@ -2239,9 +2233,6 @@ fn doubao_event(session: &str, status: Status, detail: &str, at: i64) -> TaskEve
         status,
         title: session.to_string(),
         detail: detail.to_string(),
-        progress: None,
-        progress_source: ai_desktop_pet::model::ProgressSource::Agent,
-        progress_steps: None,
         agent: "豆包工作".into(),
         summary: String::new(),
     }
@@ -2622,12 +2613,6 @@ fn describe(model: &Model) -> String {
         Some(t) => {
             out.push_str(&format!("当前：{} · {}\n", t.label(), t.event.title));
             out.push_str(&format!("来源：{}", t.source));
-            if let Some(p) = t.event.progress {
-                match t.event.progress_steps {
-                    Some((done, total)) => out.push_str(&format!(" · 清单 {done}/{total}（{p}%）")),
-                    None => out.push_str(&format!(" · 上报进度 {p}%")),
-                }
-            }
             let age = at.saturating_sub(t.updated_at);
             out.push_str(&format!(" · {} 秒前更新\n", age.max(0)));
             if !t.event.detail.is_empty() {
@@ -2724,9 +2709,6 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             status: Status::Working,
             title: "整理知识库索引".into(),
             detail: "正在读取索引文件".into(),
-            progress: None,
-            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
-            progress_steps: None,
             agent: "WorkBuddy".into(),
             summary: String::new(),
         },
@@ -2741,9 +2723,6 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             status: Status::Done,
             title: "整理阅读笔记".into(),
             detail: "已整理 3 条阅读线索".into(),
-            progress: None,
-            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
-            progress_steps: None,
             agent: "豆包工作".into(),
             summary: String::new(),
         },
@@ -3000,13 +2979,8 @@ async fn cmd_sessions(_args: &Args) -> Result<()> {
         println!("没有可跟随的会话（最近 12 小时无活动或目录为空）");
     }
     for (e, at) in events {
-        let progress = match (e.progress, e.progress_steps) {
-            (Some(p), Some((done, total))) => format!("清单 {done}/{total} · {p}%"),
-            (Some(p), None) => format!("上报 {p}%"),
-            (None, _) => "-".to_string(),
-        };
         println!(
-            "{:<26} {:<10} {:<18} {}  [{}]",
+            "{:<26} {:<10} {}  [{}]",
             e.task_id,
             match e.status {
                 Status::Working => "工作",
@@ -3017,7 +2991,6 @@ async fn cmd_sessions(_args: &Args) -> Result<()> {
                 Status::Interrupted => "已打断",
                 Status::Unknown => "待确认",
             },
-            progress,
             e.title,
             at
         );
@@ -3845,13 +3818,10 @@ async fn wait_for_task(
         }
         for ev in events {
             println!(
-                "[状态] {} · {} → {}{}",
+                "[状态] {} · {} → {}",
                 ev.title,
                 ev.task_id,
-                ev.status.label(),
-                ev.progress
-                    .map(|p| format!("（清单 {p}%）"))
-                    .unwrap_or_default()
+                ev.status.label()
             );
         }
         // 与释放判定同源：任务在跑、或上一轮刚结束还在宽限期内才占用设备。
@@ -4306,7 +4276,6 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai_desktop_pet::model::ProgressSource;
 
     #[test]
     fn a_future_timestamp_does_not_pin_the_device() {
@@ -4344,9 +4313,6 @@ mod tests {
             status,
             title: "真实任务".into(),
             detail: String::new(),
-            progress: None,
-            progress_source: ProgressSource::Agent,
-            progress_steps: None,
             agent: "WorkBuddy".into(),
             summary: String::new(),
         }
@@ -4395,9 +4361,6 @@ mod tests {
             status,
             title: thread.into(),
             detail: String::new(),
-            progress: None,
-            progress_source: ProgressSource::Agent,
-            progress_steps: None,
             agent: "WorkBuddy".into(),
             summary: String::new(),
         };

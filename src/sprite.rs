@@ -1290,7 +1290,7 @@ mod tests {
 
     #[test]
     fn every_skin_and_state_stays_within_element_budget() {
-        // 整个场景上限 200，界面文字与进度条约占 25，宠物留 150 的额度。
+        // 整个场景上限 200，界面文字约占 25，宠物留 150 的额度。
         for skin in Skin::ALL {
             for s in all_states() {
                 for phase in 0..6 {

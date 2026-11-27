@@ -10,7 +10,7 @@
 //! 标题消失时不猜"完成"，只把活动标记为陈旧，由 stale 规则处理。
 //! 这样绝不会把"窗口最小化"误判成"任务结束"。
 
-use crate::model::{Event, ProgressSource, Status};
+use crate::model::{Event, Status};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -141,9 +141,6 @@ pub fn to_event(push: &Push, _at: i64) -> Result<Event> {
         title,
         // 只推状态，不推"正在干什么"：这正是减少闪烁的关键。
         detail: String::new(),
-        progress: None,
-        progress_source: ProgressSource::Agent,
-        progress_steps: None,
         agent: "豆包工作".into(),
         summary: String::new(),
     })
@@ -196,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn event_never_carries_detail_or_progress() {
+    fn event_never_carries_detail() {
         let p = Push {
             session: "s1".into(),
             status: "working".into(),
@@ -206,7 +203,6 @@ mod tests {
         let e = to_event(&p, 100).unwrap();
         assert_eq!(e.status, Status::Working);
         assert!(e.detail.is_empty());
-        assert!(e.progress.is_none());
         assert_eq!(e.seq, 7);
     }
 
