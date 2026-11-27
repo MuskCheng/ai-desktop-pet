@@ -6,7 +6,7 @@ Windows 本机小工具，只读本机会话文件与豆包界面读数，局域
 豆包状态优先按界面读数自动跟随（计时按钮、阶段文案、确认卡），也可以由脚本/Web 后台显式推送；
 全程不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.6.15` · `MIT` · 单文件 6.5 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.6.16` · `MIT` · 单文件 6.5 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
   <img src="docs/skin-pixel.png" width="420" alt="设备上的一帧：正在工作">
@@ -18,7 +18,7 @@ Windows 本机小工具，只读本机会话文件与豆包界面读数，局域
 - **Web 管理后台**——浏览器里对着缩略图给每只宠物挑皮肤，还能改名字、状态文案和显示字段，不用敲命令。
 - **闲置自动退场**：某个 Agent 十分钟没动静就从同屏撤掉，把版面还给还在干活的那只。
 - **七套造型，六种表情**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵）
-  加豆包专属的豆包芽；造型有归属，后台按宠物只列它能用的那几套。
+  加豆包专属的小豆；造型有归属，后台按宠物只列它能用的那几套。
 - **按住确认键说话，再按一次发送**——两次确认：先粘进输入框，再回车发出，全程不碰键盘。音频不出本机。
 - **完成后翻页看总结**——AI 最后那段结论推到设备，↑↓ 翻页读完，不用切回电脑。
 - **状态自己会跟**——正在工作、等你确认、任务完成、空闲待命，不用切窗口，也不用刷手机。
@@ -102,7 +102,7 @@ v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠�
 
 - **屏幕预览**：左边实时画出设备当前那一帧，改设置立刻跟着变——所见即所得，不用来回推设备。
 - **Agent 外观**：每只宠物独立选皮肤（直接看缩略图挑）、改显示名称、单独开关。六只猫属于 WorkBuddy，
-  豆包只有「豆包芽」一套专属造型，两边的可选项互不串门。
+  豆包只有「小豆」一套专属造型，两边的可选项互不串门。
 - **显示字段**：花絮短语、上下文与 token、进度条与百分比、看总结提示，各自开关。
 - **状态文案**：正在工作 / 等你处理 / 完成 / 打断等状态改成你自己的说法。
 - **其他**：跟随开关、动画、提示音、音量、总结开关。
@@ -128,7 +128,7 @@ v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠�
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
 **下载并改名**：从 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest)
-下载 `workbuddy-pet-0.6.15-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
+下载 `workbuddy-pet-0.6.16-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
 首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
 
 ### 推荐：一条命令走完
@@ -291,14 +291,14 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
     <td align="center"><img src="docs/skin-latte.png" width="270" alt="拿铁喵"><br><b>拿铁喵</b> <code>latte</code><br>针织帽 · 围巾马甲 · 一杯手冲</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/skin-doubao.png" width="270" alt="豆包芽"><br><b>豆包芽</b> <code>doubao</code><br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
+    <td align="center"><img src="docs/skin-doubao.png" width="270" alt="小豆"><br><b>小豆</b> <code>doubao</code><br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
     <td></td>
     <td></td>
   </tr>
 </table>
 
 *前六套是同一只机器猫的不同打扮（共用骨架与六种状态表情，只换帽子、服装与道具），
-都属于 WorkBuddy；`doubao`「豆包芽」是照豆包官方形象画的拟人助手，单独一套脸
+都属于 WorkBuddy；`doubao`「小豆」是照豆包官方形象画的拟人助手，单独一套脸
 （浅色皮肤上的深色眼睛），表情另写，只给豆包用。
 
 图中为 `preview --demo working` 的演示数据，原尺寸 400×300。设备上长按上/下键在**六只猫之间**
@@ -343,7 +343,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `where` / `forget` | 显示数据路径 / 清空本机状态缓存 |
 
 **造型 id**：`pixel` 像素喵（默认）｜`abacus` 金算喵｜`fortune` 暴富喵｜`astro` 星际喵｜
-`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 豆包芽（豆包默认）。
+`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 小豆（豆包默认）。
 `skin set` 写进 `state.json`，不用重启；`--skin` 只是临时试看，不落盘。
 
 完整参数与行为细节见 [USAGE.md](USAGE.md)。

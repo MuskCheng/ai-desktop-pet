@@ -62,7 +62,7 @@ impl Skin {
             Skin::Astro => "星际喵",
             Skin::Lens => "镜头喵",
             Skin::Latte => "拿铁喵",
-            Skin::Doubao => "豆包芽",
+            Skin::Doubao => "小豆",
         }
     }
 
@@ -74,7 +74,7 @@ impl Skin {
             Skin::Astro => "白色宇航服 · 头盔与背包 · 猫爪旗",
             Skin::Lens => "黄色毛线帽 · 条纹衫与背带裤 · 旁轴相机",
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
-            Skin::Doubao => "齐肩棕发 · 小芽发夹 · 黑外套与绿领带",
+            Skin::Doubao => "",
         }
     }
 

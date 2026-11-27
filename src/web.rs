@@ -389,11 +389,11 @@ mod tests {
             agents: Some(json!({"doubao": {"skin": "pixel"}})),
             ..Default::default()
         }).unwrap_err();
-        assert!(err.to_string().contains("豆包芽"), "错误里要说清能用哪些：{err}");
+        assert!(err.to_string().contains("小豆"), "错误里要说清能用哪些：{err}");
         assert!(apply_patch(&mut s, ConfigPatch {
             agents: Some(json!({"workbuddy": {"skin": "doubao"}})),
             ..Default::default()
-        }).is_err(), "豆包芽不能给 WorkBuddy");
+        }).is_err(), "小豆不能给 WorkBuddy");
         // 合法的组合照旧放行。
         assert!(apply_patch(&mut s, ConfigPatch {
             agents: Some(json!({"doubao": {"skin": "doubao"}})),

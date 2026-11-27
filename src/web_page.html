@@ -237,9 +237,9 @@ function renderAgents() {
       '<div class="skin' + (k.id === pick ? ' on' : '') + '" data-src="' + src + '" data-id="' + k.id + '">' +
         '<img src="/skin/' + k.id + '.png" alt="' + esc(k.name) + '" loading="lazy">' +
         '<span>' + esc(k.name) + '</span></div>').join('');
-    // 只有一套造型时把说明摆在旁边，别让一格缩略图孤零零占一行。
-    const note = list.length === 1
-      ? '<div class="solo-note"><b>' + esc(list[0].desc) + '</b><br>豆包只有这一套专属造型。</div>' : '';
+    // 说明文字只在有内容时出现：豆包这套用户只要名字，右侧那两行全去掉。
+    const sole = list.length === 1 ? (list[0].desc || '') : '';
+    const note = sole ? '<div class="solo-note"><b>' + esc(sole) + '</b></div>' : '';
     const el = document.createElement('div');
     el.className = 'agent';
     el.innerHTML =
@@ -249,7 +249,7 @@ function renderAgents() {
         '<label class="switch"><input type="checkbox" id="a-' + src + '-enabled" ' +
           (a.enabled !== false ? 'checked' : '') + '> 显示</label>' +
       '</div>' +
-      '<div class="skins' + (list.length === 1 ? ' single' : '') + '">' + cards + note + '</div>';
+      '<div class="skins' + (note ? ' single' : '') + '">' + cards + note + '</div>';
     box.appendChild(el);
   }
   box.querySelectorAll('.skin').forEach(node => {

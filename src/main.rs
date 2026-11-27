@@ -1280,6 +1280,9 @@ fn cmd_doubao(args: &Args) -> Result<()> {
                         "界面快照：计时={:?}｜阶段={:?}｜确认卡={}",
                         snap.elapsed, snap.phase, snap.confirm
                     );
+                    if !snap.suspect.is_empty() {
+                        println!("疑似确认原文：{}", snap.suspect.join("｜"));
+                    }
                     println!("判定：{:?}（节奏：界面读数优先，读不到才看节点数）", classify_snapshot(&snap));
                 }
                 None => println!("界面快照：读不到（窗口最小化或未启动）"),
@@ -1565,6 +1568,10 @@ struct DoubaoTrack {
     detail: String,
     /// 下一次允许采样界面计时的时刻（秒）。整棵树几百个节点，不用每拍都扫。
     next_sample: i64,
+    /// 上一次抓到的「疑似确认」原文。只用于日志去重，不参与判定。
+    suspect: String,
+    /// 上一拍是否判定成「等你确认」。确认卡首次出现要立刻推，不能等文案变化。
+    waiting: bool,
 }
 
 /// 豆包这一拍的产物：有没有状态变化，以及需要用户知道、值得响一声的任务
@@ -1646,6 +1653,12 @@ fn compact_elapsed(label: &str) -> String {
     out
 }
 
+/// 这一拍要不要写盘上屏。确认卡第一次出现必须无条件推：那时计时文案往往
+/// 还写着「已处理N分」，只按文案变化限流会把「轮到你出手」整个吞掉。
+fn should_push_detail(stale_push: bool, detail_changed: bool, asking_now: bool) -> bool {
+    stale_push || detail_changed || asking_now
+}
+
 /// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，对话内容
 /// 虽然在 UIA 树里能读到，但没有稳定的「任务开始/结束」事件。
 ///
@@ -1677,6 +1690,15 @@ fn track_doubao(
     let at = now();
     let snap = uia::snapshot("豆包工作");
     let signal = snap.as_ref().map(classify_snapshot).unwrap_or(DoubaoSignal::Unknown);
+    // 抓样：把「允许/拒绝/请确认」这类原文抄进日志。确认卡真正的按钮文案见一次就够，
+    // 下次改版或换措辞能凭日志直接补白名单，不用再猜。只在内容变化时写，不刷屏。
+    let suspect = snap
+        .as_ref()
+        .map(|s| s.suspect.join("｜"))
+        .unwrap_or_default();
+    if !suspect.is_empty() && track.as_ref().is_none_or(|t| t.suspect != suspect) {
+        println!("[豆包] 疑似确认原文：{suspect}");
+    }
 
     // 会话名优先取前台标题（此时用户正看着），退而求其次读窗口自己的标题；
     // 两个都拿不到就沿用上次的名字。
@@ -1711,6 +1733,10 @@ fn track_doubao(
         DoubaoSignal::Unknown => grew,
     };
     let was_generating = track.as_ref().is_some_and(|t| t.generating);
+    let was_waiting = track.as_ref().is_some_and(|t| t.waiting);
+    // 确认卡第一次出现必须当场推：计时文案这时往往没变（还写着「已处理N分」），
+    // 只按文案变化限流会把「轮到你出手」整个吞掉——屏幕还停在「正在工作」。
+    let asking_now = signal == DoubaoSignal::Waiting && !was_waiting;
     let known_active = model.tasks.iter().any(|t| {
         t.source == "doubao"
             && t.event.thread_id.as_deref() == Some(session.as_str())
@@ -1734,7 +1760,7 @@ fn track_doubao(
         let stale_push = track
             .as_ref()
             .is_none_or(|t| t.session != session || at - t.last_push >= 300);
-        let push = stale_push || detail_changed;
+        let push = should_push_detail(stale_push, detail_changed, asking_now);
         if push {
             let status = if signal == DoubaoSignal::Waiting {
                 Status::Waiting
@@ -1752,7 +1778,8 @@ fn track_doubao(
             } else {
                 format!("（{detail}）")
             };
-            println!("[豆包] 正在生成：{session}{tail}");
+            let what = if status == Status::Waiting { "等你确认" } else { "正在生成" };
+            println!("[豆包] {what}：{session}{tail}");
         }
         *track = Some(DoubaoTrack {
             session: session.clone(),
@@ -1761,6 +1788,8 @@ fn track_doubao(
             generating: true,
             detail: detail.clone(),
             next_sample: at + 15,
+            suspect: suspect.clone(),
+            waiting: signal == DoubaoSignal::Waiting,
         });
         let mut notify = reconcile_doubao(model, store, Some(&session), at);
         // 等你确认：球在用户这边，屏幕上要显示，也该响一声。指纹去重保证
@@ -1800,6 +1829,8 @@ fn track_doubao(
             generating: false,
             detail,
             next_sample: 0,
+            suspect,
+            waiting: false,
         });
         let mut notify: Vec<Task> = latest_task(model, &session, Status::Done).into_iter().collect();
         // 顺手把后台那些「读到共用时就结束了」的会话也收尾，它们同样值得响一声。
@@ -1814,6 +1845,8 @@ fn track_doubao(
             generating: false,
             detail: track.as_ref().map(|t| t.detail.clone()).unwrap_or_default(),
             next_sample: 0,
+            suspect,
+            waiting: false,
         });
         let notify = reconcile_doubao(model, store, Some(&session), at);
         DoubaoOutcome { changed: !notify.is_empty(), notify }
@@ -3462,9 +3495,17 @@ async fn wait_for_task(
                 .running(now())
                 .iter()
                 .any(|t| t.status() == Status::Working);
+            // 豆包弹确认卡时写的是 waiting，不是 working——这同样是在等人出手，
+            // 待命期间出现就该把设备抢回来。WorkBuddy 的 waiting 仍只走 fresh，
+            // 否则「释放→立刻又被等待记录抢回」那个循环会重演。
+            let doubao_asking = store.model.tasks.iter().any(|t| {
+                t.source == "doubao"
+                    && t.status() == Status::Waiting
+                    && store.released_at.is_none_or(|r| t.updated_at >= r)
+            });
             // 豆包刚推过来时 updated_at 变化可能落在同一秒，光看 fresh 会漏；
             // 它确实在跑（working）就直接抢。
-            if ready && (working || fresh) {
+            if ready && (working || doubao_asking || fresh) {
                 return Ok(true);
             }
         }
@@ -3883,6 +3924,16 @@ async fn main() {
 mod tests {
     use super::*;
     use workbuddy_pet::model::ProgressSource;
+
+    #[test]
+    fn confirmation_card_is_pushed_even_when_the_timer_stands_still() {
+        // 实测场景：确认卡弹出时界面还写着「已处理 N 分」，文案没变、5 分钟也没到。
+        // 只按前两个条件判断就会把「轮到你出手」吞掉——屏幕继续显示正在工作。
+        assert!(should_push_detail(false, false, true));
+        assert!(!should_push_detail(false, false, false));
+        assert!(should_push_detail(true, false, false));
+        assert!(should_push_detail(false, true, false));
+    }
 
     fn event(seq: u64, status: Status) -> TaskEvent {
         TaskEvent {

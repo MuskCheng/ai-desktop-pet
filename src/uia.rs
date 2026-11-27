@@ -137,6 +137,9 @@ pub struct Snapshot {
     /// 界面上同时出现「允许」「拒绝」两个按钮：这是一张等你点头的确认卡。
     /// 比阶段词可靠——确认卡上的阶段词各家文案不一样，按钮是固定的。
     pub confirm: bool,
+    /// 只是诊断：树里出现的、和「要不要你点头」沾边的原文（最多几条）。
+    /// 判定不用它——确认卡的按钮文案会改版，抓下原文才能按真实文案修白名单。
+    pub suspect: Vec<String>,
 }
 
 pub fn snapshot(needle: &str) -> Option<Snapshot> {
@@ -170,15 +173,39 @@ pub fn pick_snapshot(items: &[(Kind, String)]) -> Snapshot {
                 out.elapsed = Some(text.to_string());
             }
             // 确认卡：允许 / 拒绝成对出现才算，单独一个「拒绝」可能只是按钮文案。
-            if text.contains("允许") || text.starts_with("批准") || text.starts_with("同意") {
+            if text.contains("允许") || text.starts_with("批准") || text.starts_with("同意")
+                || text.contains("授权")
+            {
                 allow = true;
             }
-            if text == "拒绝" || text.starts_with("拒绝") {
+            if text.starts_with("拒绝")
+                || text.contains("不批准")
+                || text.contains("不允许")
+                || text.starts_with("取消执行")
+                || text == "取消"
+            {
                 deny = true;
             }
         }
         if *kind == Kind::Text && PHASES.iter().any(|p| text.starts_with(p)) {
             out.phase = Some(text.to_string());
+        }
+        // 抓样：确认卡出现过的原文要到日志里留一份。
+        if out.suspect.len() < 4 {
+            let looks_confirming = text.contains("允许")
+                || text.contains("拒绝")
+                || text.contains("批准")
+                || text.contains("授权")
+                || text.starts_with("需要你的确认")
+                || text.starts_with("请确认")
+                || text.starts_with("是否允许");
+            let is_noise = text.starts_with("已处理")
+                || text.starts_with("共用时")
+                || text == "按需确认"
+                || text.starts_with("继续处理任务中");
+            if looks_confirming && !is_noise && !out.suspect.iter().any(|s| s == text) {
+                out.suspect.push(text.to_string());
+            }
         }
     }
     out.confirm = allow && deny;
@@ -505,6 +532,33 @@ mod imp {
         needle: &str,
     ) -> Option<Vec<(Kind, String)>> {
         let root = element_by_title(automation, needle)?;
+        items_of(automation, &root)
+    }
+
+    /// 快照专用：把**所有**标题沾边的可见 Chromium 窗口都摊平合并。
+    /// 豆包的确认卡有可能是独立顶层窗口（标题不含「豆包工作」），只看面积最大的
+    /// 那一扇就会漏掉「允许/拒绝」。合并顺序按面积从大到小，主窗在最前面。
+    fn text_and_button_items_all(
+        automation: &IUIAutomation,
+        needle: &str,
+    ) -> Option<Vec<(Kind, String)>> {
+        let roots = elements_matching(automation, needle);
+        if roots.is_empty() {
+            return None;
+        }
+        let mut items = Vec::new();
+        for root in roots {
+            if let Some(mut more) = items_of(automation, &root) {
+                items.append(&mut more);
+            }
+        }
+        Some(items)
+    }
+
+    fn items_of(
+        automation: &IUIAutomation,
+        root: &IUIAutomationElement,
+    ) -> Option<Vec<(Kind, String)>> {
         let text_condition = unsafe {
             automation.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
@@ -546,7 +600,45 @@ mod imp {
     }
 
     fn read_snapshot(automation: &IUIAutomation, needle: &str) -> Option<Snapshot> {
-        Some(pick_snapshot(&text_and_button_items(automation, needle)?))
+        Some(pick_snapshot(&text_and_button_items_all(automation, needle)?))
+    }
+
+    /// 所有标题沾边、可见、面积够大的 Chromium 窗口，按面积从大到小。
+    /// 豆包把弹窗（含确认卡）单开一扇窗时，靠这个把人一起收进来。
+    fn elements_matching(automation: &IUIAutomation, needle: &str) -> Vec<IUIAutomationElement> {
+        struct Search {
+            found: Vec<(i64, HWND)>,
+            needle: String,
+        }
+        unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            // SAFETY: lparam 由本函数下方传入，始终指向栈上的 Search。
+            let search = unsafe { &mut *(lparam.0 as *mut Search) };
+            if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                let title = window_title(hwnd);
+                if title.contains(&search.needle) && class_name(hwnd) == "Chrome_WidgetWin_1" {
+                    let mut rect = RECT::default();
+                    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+                        let area =
+                            i64::from(rect.right - rect.left) * i64::from(rect.bottom - rect.top);
+                        // 太小的多半是 tooltip / 阴影之类的辅助窗，收进来只有噪音。
+                        if area >= 40_000 {
+                            search.found.push((area, hwnd));
+                        }
+                    }
+                }
+            }
+            BOOL(1)
+        }
+        let mut search = Search { found: Vec::new(), needle: needle.to_string() };
+        // SAFETY: 回调只在本调用期间使用 search；EnumWindows 同步执行。
+        unsafe { EnumWindows(Some(callback), LPARAM(&mut search as *mut Search as isize)) }.ok();
+        search.found.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        search
+            .found
+            .into_iter()
+            .take(4)
+            .filter_map(|(_, hwnd)| unsafe { automation.ElementFromHandle(hwnd) }.ok())
+            .collect()
     }
 
     /// 按标题找面积最大的窗口。同时要求 Chromium 窗口类名——WorkBuddy 与豆包
@@ -783,5 +875,41 @@ mod tests {
     fn a_lone_deny_button_is_not_a_confirmation() {
         let items = vec![button("拒绝"), button("已处理 2 分 3 秒")];
         assert!(!super::pick_snapshot(&items).confirm);
+    }
+
+    #[test]
+    fn confirmation_card_survives_reworded_buttons() {
+        // 改版后的常见措辞：一边是「允许一次 / 始终授权」，另一边是「取消」。
+        let one = vec![button("允许一次"), button("取消")];
+        assert!(super::pick_snapshot(&one).confirm);
+        let two = vec![button("始终授权该工具"), button("不允许")];
+        assert!(super::pick_snapshot(&two).confirm);
+        // 「按需确认」是执行模式按钮，界面常年挂着，绝不能当成确认卡。
+        let mode = vec![button("按需确认"), button("已处理 20 秒")];
+        assert!(!super::pick_snapshot(&mode).confirm);
+    }
+
+    #[test]
+    fn ambiguity_around_confirmation_is_captured_for_the_log() {
+        // 抓样：连题干一起抄下来，日志里能看到「它到底在等什么」。
+        let items = vec![
+            text("需要你的确认后继续执行"),
+            button("允许"),
+            button("拒绝"),
+        ];
+        let snap = super::pick_snapshot(&items);
+        assert!(snap.suspect.iter().any(|s| s.contains("需要你的确认")));
+        assert!(snap.suspect.iter().any(|s| s == "允许"));
+    }
+
+    #[test]
+    fn ordinary_interface_leaves_no_suspect_trail() {
+        // 平时的侧边栏 / 模式按钮不该产生噪音日志。
+        let items = vec![
+            button("按需确认"),
+            button("已处理 12 分 7 秒"),
+            text("继续处理任务中"),
+        ];
+        assert!(super::pick_snapshot(&items).suspect.is_empty());
     }
 }
