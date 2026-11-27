@@ -1551,19 +1551,59 @@ struct DoubaoTrack {
     next_sample: i64,
 }
 
+/// 快照读出的任务处境：活跃 / 等用户确认 / 已结束 / 读不到。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DoubaoSignal {
+    Active,
+    Waiting,
+    Terminal,
+    Unknown,
+}
+
+/// 算「正在干活」的阶段词白名单。只认实测见过的几种，宁可漏也不误读。
+const PHASE_ACTIVE: [&str; 5] = [
+    "继续处理任务中",
+    "正在处理任务",
+    "正在生成",
+    "正在思考",
+    "正在执行",
+];
+
+/// 界面计时与阶段词给出的处境判定。`已处理…` 是本轮还在跑，`共用时…` 是上一轮已结束。
+fn classify_snapshot(snap: &uia::Snapshot) -> DoubaoSignal {
+    if let Some(elapsed) = snap.elapsed.as_deref() {
+        if elapsed.starts_with("已处理") {
+            return DoubaoSignal::Active;
+        }
+        if elapsed.starts_with("共用时") {
+            return DoubaoSignal::Terminal;
+        }
+    }
+    if let Some(phase) = snap.phase.as_deref() {
+        if phase.starts_with("等待你的确认") {
+            return DoubaoSignal::Waiting;
+        }
+        if PHASE_ACTIVE.iter().any(|p| phase.starts_with(*p)) {
+            return DoubaoSignal::Active;
+        }
+        if phase.starts_with("任务已完成") || phase.starts_with("已停止") {
+            return DoubaoSignal::Terminal;
+        }
+    }
+    DoubaoSignal::Unknown
+}
+
 /// 从界面上读一条进度文案：优先计时（`已处理 4 分 27 秒`），读不到再退阶段词。
 /// 读不到就返回空串——不编造。
-fn doubao_detail() -> String {
-    let Some(snap) = workbuddy_pet::uia::snapshot("豆包工作") else {
-        return String::new();
-    };
+fn detail_from(snap: Option<&uia::Snapshot>) -> String {
+    let Some(snap) = snap else { return String::new() };
     if let Some(elapsed) = snap.elapsed.as_deref() {
         let compact = compact_elapsed(elapsed);
         if !compact.is_empty() {
             return compact;
         }
     }
-    snap.phase.unwrap_or_default()
+    snap.phase.clone().unwrap_or_default()
 }
 
 /// `已处理 4 分 27 秒` → `已处理4分`。有分钟就把秒丢掉：
@@ -1587,12 +1627,12 @@ fn compact_elapsed(label: &str) -> String {
 /// 节点数都不涨，不该被当成「正在工作」。
 ///
 /// 判定：
-/// - 节点数比上一拍涨 5 以上 → 正在生成 → 记 working
-/// - 刚才还在生成、现在不涨了 → 生成结束 → 记 done
+/// - 节点数比上一拍涨 5 以上，或界面写着活跃阶段词 / `已处理…` → 正在干活 → 记 working
+/// - 上面两条都没了、上一轮还在生成 → 生成结束 → 记 done
 /// - 其它情况 → 不动，让闲置隐藏规则自然收拾
 ///
 /// 进度文案（`已处理4分` / `共用时1分`）是同一棵树里读出来的：挑每轮回答头部的
-/// 计时按钮，压到分钟级。见 `doubao_detail` / `compact_elapsed`。
+/// 计时按钮，压到分钟级。见 `detail_from` / `compact_elapsed`。
 fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoTrack>) -> bool {
     let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
         // 窗口不在了，状态清零，下次打开重新计。
@@ -1601,10 +1641,15 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
     };
 
     let at = now();
+    // 节点数在长，或者界面自己写着「继续处理任务中 / 已处理…」，都算活跃。
+    // 只看节点数这一条老路子时，长思考 / 跑工具阶段节点不动，会被误判成结束。
+    let snap = uia::snapshot("豆包工作");
+    let signal = snap.as_ref().map(classify_snapshot).unwrap_or(DoubaoSignal::Unknown);
     let prev_count = track.as_ref().and_then(|t| t.last_count);
     // 涨 5 个节点以上才算「正在生成」：翻页/加载历史偶尔也会让节点数变一两个，
     // 但生成回答时每拍稳定涨十几个，5 这个阈值把噪音和真信号分得开。
-    let generating = prev_count.is_some_and(|prev| count > prev + 5);
+    let grew = prev_count.is_some_and(|prev| count > prev + 5);
+    let generating = grew || matches!(signal, DoubaoSignal::Active | DoubaoSignal::Waiting);
     let was_generating = track.as_ref().is_some_and(|t| t.generating);
 
     // 会话名优先取前台标题（此时用户正看着），退而求其次读窗口自己的标题；
@@ -1634,7 +1679,7 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
         let prev_detail = track.as_ref().map(|t| t.detail.clone()).unwrap_or_default();
         let prev_next = track.as_ref().map(|t| t.next_sample).unwrap_or(0);
         let detail = if at >= prev_next || prev_detail.is_empty() {
-            let fresh = doubao_detail();
+            let fresh = detail_from(snap.as_ref());
             if fresh.is_empty() { prev_detail.clone() } else { fresh }
         } else {
             prev_detail.clone()
@@ -1647,12 +1692,17 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             .is_none_or(|t| t.session != session || at - t.last_push >= 300);
         let push = stale_push || detail_changed;
         if push {
+            let status = if signal == DoubaoSignal::Waiting {
+                Status::Waiting
+            } else {
+                Status::Working
+            };
             let ev = TaskEvent {
                 task_id: workbuddy_pet::doubao::task_id(&session),
                 thread_id: Some(session.clone()),
                 // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住。
                 seq: at.max(1) as u64 * 1000,
-                status: Status::Working,
+                status,
                 title: session.clone(),
                 detail: detail.clone(),
                 progress: None,
@@ -1688,7 +1738,7 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
     // 这一下不走限流：用户正等着看结果，让他马上知道「跑完了」。
     if was_generating {
         // 完成这一刻界面头部会换成「共用时 X 分 Y 秒」，正好当本次用时的交代。
-        let detail = doubao_detail();
+        let detail = detail_from(snap.as_ref());
         let ev = TaskEvent {
             task_id: workbuddy_pet::doubao::task_id(&session),
             thread_id: Some(session.clone()),

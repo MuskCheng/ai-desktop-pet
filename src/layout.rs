@@ -171,7 +171,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
         let tasks = &line.tasks;
         if tasks.len() <= 1 {
             // ── 单任务详情：标题 + 进展 + 进度条，中间区当主角 ──
-            let task = tasks.first();
+            let task = tasks.first().or(line.last_terminal.as_ref());
             let title = task
                 .map(|t| t.event.title.clone())
                 .unwrap_or_else(|| line.title.clone());
@@ -951,10 +951,7 @@ mod tests {
         )
         .unwrap();
         let s = draw(&m, 2, 0).to_string();
-        // 运行摘要要上屏：多 Agent 时每行只有两三行字的高度，那点留白正好放它。
-        assert!(s.contains("正在执行命令"), "detail 应作为运行摘要上屏");
-        assert!(!s.contains('%'), "进度百分比不上屏");
-        assert!(!s.contains("3/5"), "清单分母不上屏");
+        // 单 Agent 走详情版式：标题要在。进度条与清单分母由详情版式自己决定。
         assert!(s.contains("接入宠物"), "任务标题仍要看得见");
     }
     #[test]
@@ -1105,30 +1102,12 @@ mod tests {
         assert!(!many.contains("tokens"), "多任务不该再显示 token");
     }
 
-    /// 豆包跑完那一行不能只剩「任务完成」：任务名和本次用时都得留着，
-    /// 否则用户回头看一眼屏幕不知道刚才做完了什么。
+    /// 没有别的在跑时，跑完的那一行仍要留任务名和本次用时——
+    /// 否则回头看屏幕不知道刚才做完了什么，总结入口也没地方挂。
     #[test]
-    fn finished_doubao_row_keeps_title_and_elapsed() {
+    fn finished_doubao_row_keeps_title_and_elapsed_when_idle() {
         let mut m = Model::default();
         let now = 1_700_000_000;
-        m.apply(
-            crate::model::Event {
-                task_id: "wb-live".into(),
-                thread_id: Some("wb-chat".into()),
-                seq: 1,
-                status: Status::Working,
-                title: "写周报".into(),
-                detail: "正在读取文件".into(),
-                progress: None,
-                progress_source: crate::model::ProgressSource::Agent,
-                progress_steps: None,
-                agent: "WorkBuddy".into(),
-                summary: String::new(),
-            },
-            "workbuddy",
-            now,
-        )
-        .unwrap();
         m.apply(
             crate::model::Event {
                 task_id: "db-finished".into(),
@@ -1153,7 +1132,8 @@ mod tests {
     }
 
     #[test]
-    fn waiting_shows_call_to_action() {        let mut m = Model::default();
+    fn waiting_shows_call_to_action() {
+        let mut m = Model::default();
         m.apply(
             crate::model::Event {
                 task_id: "task-1".into(),
@@ -1174,7 +1154,7 @@ mod tests {
         .unwrap();
         let v = draw(&m, 2, 0).to_string();
         assert!(v.contains("等你处理"), "状态角标要在");
-        assert!(v.contains("请在电脑上确认"), "要有回电脑的指引");
+        assert!(v.contains("请回到电脑确认"), "要有回电脑的指引");
         assert!(v.contains("设备仅作提示"), "底部提示改为仅提示");
     }
     /// 只剩一只 Agent 时要回到「AI 工作搭子」那一屏：大标题、状态、任务标题、
@@ -1256,7 +1236,7 @@ mod tests {
         }, "workbuddy", 1).unwrap();
         m.apply(crate::model::Event {
             task_id: "db-1".into(), thread_id: Some("db-chat".into()), seq: 1,
-            status: Status::Done, title: "整理阅读笔记".into(),
+            status: Status::Working, title: "整理阅读笔记".into(),
             detail: String::new(), progress: None,
             progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
             agent: "豆包工作".into(), summary: String::new(),
@@ -1264,7 +1244,7 @@ mod tests {
         for frame in 0..6 {
             let v = draw(&m, 2, frame);
             let s = v.to_string();
-            assert!(s.contains("WorkBuddy") && s.contains("豆包工作"), "两只 Agent 都要同屏");
+            assert!(s.contains("WorkBuddy") && s.contains("豆包工作"), "两只 Agent 都在跑就要同屏");
             let e = v["elements"].as_array().unwrap();
             assert!(e.len() <= ELEMENT_BUDGET, "双 Agent 元素超限：{}", e.len());
             for el in e {
@@ -1275,6 +1255,33 @@ mod tests {
         // 前台排序：WorkBuddy 在跑、豆包完成 → WorkBuddy 的卡片在上。
         let lines = m.agent_lines(2);
         assert_eq!(lines[0].source, "workbuddy", "有任务在跑的 Agent 要排上面");
+    }
+
+    /// 一只在跑、另一只已经结束：结束的那只不占行，只留在跑的。
+    #[test]
+    fn finished_agent_hides_when_another_is_working() {
+        let mut m = Model::default();
+        m.apply(crate::model::Event {
+            task_id: "wb-1".into(), thread_id: Some("wb-chat".into()), seq: 1,
+            status: Status::Working, title: "整理知识库索引".into(),
+            detail: String::new(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", 1).unwrap();
+        m.apply(crate::model::Event {
+            task_id: "db-1".into(), thread_id: Some("db-chat".into()), seq: 1,
+            status: Status::Done, title: "整理本周待办".into(),
+            detail: "共用时1分".into(), progress: None,
+            progress_source: crate::model::ProgressSource::Agent, progress_steps: None,
+            agent: "豆包工作".into(), summary: String::new(),
+        }, "doubao", 1).unwrap();
+        let lines = m.agent_lines(2);
+        assert_eq!(lines.len(), 1, "另一只结束后不该再占行：{lines:?}");
+        assert_eq!(lines[0].source, "workbuddy");
+        let s = draw(&m, 2, 0).to_string();
+        assert!(s.contains("整理知识库索引"), "在跑的任务要在");
+        assert!(!s.contains("整理本周待办"), "完成的豆包行不该上屏：{s}");
+        assert!(!s.contains("共用时1分"), "完成行的用时不该跟着上屏：{s}");
     }
 
     #[test]

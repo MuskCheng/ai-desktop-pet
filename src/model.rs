@@ -211,10 +211,9 @@ pub struct Settings {
     /// 显示字段开关。
     #[serde(default)]
     pub fields: FieldFlags,
-    /// 某个 Agent 超过这么多分钟没有任何动作，就从同屏布局里撤掉。
-    ///
-    /// 屏幕不是档案柜：一只两小时前跑完、之后再没动过的 Agent 留在屏上，
-    /// 只会把真正在干活的那只挤小。0 表示不隐藏。
+    /// 完成记录超过这么多分钟还没有新任务，就从同屏布局里撤掉。
+    /// 有其它 Agent 在跑时，结束的那只立即让位；这条宽限只作用于闲置屏上的旧完成记录。
+    /// 0 表示不隐藏。
     #[serde(default = "default_hide_minutes")]
     pub agent_hide_minutes: u32,
 }
@@ -776,15 +775,16 @@ impl Model {
                 }
             });
             mine.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
-            // 豆包只有一个前台窗口，不存在并行会话：只留最新那条，
-            // 否则历史会话会把这一行挤成多任务列表。
-            if source == "doubao" {
-                mine.truncate(1);
-            }
+            // 豆包只有一个前台窗口，不存在并行会话：活跃只留最新一条，完成记录另取一条兜底，
+            // 不能先把列表砍成一条，否则较新的完成记录会把还在跑的旧轮次挤掉。
+            let active_limit = if source == "doubao" { 1 } else { 3 };
             let mut active: Vec<Task> = mine
                 .iter()
-                .filter(|t| t.status().active())
-                .take(3)
+                // 陈旧下来的工作态不再上屏（等待确认例外：球还在用户这边）。
+                .filter(|t| {
+                    t.status().active() && !(t.stale && t.status() != Status::Waiting)
+                })
+                .take(active_limit)
                 .cloned()
                 .collect();
             // 活跃任务内部固定按时间倒序，避免心跳把它们换来换去。
@@ -793,34 +793,49 @@ impl Model {
                 .iter()
                 .find(|t| t.status().terminal())
                 .cloned();
-            let (status, title) = if let Some(first) = active.first() {
-                (first.status(), first.event.title.clone())
-            } else if let Some(last) = &last_terminal {
-                (last.status(), last.event.title.clone())
-            } else {
-                (Status::Unknown, String::new())
-            };
-            // 久没动静就退场，回到单 Agent 的版面。
-            // 「等你处理」例外：球在用户这边，这条提醒必须留着，否则关掉窗口
-            // 干活回来就看不见该确认什么了。
-            let hide_after = i64::from(self.settings.agent_hide_minutes) * 60;
-            if hide_after > 0 && status != Status::Waiting {
-                let last_touch = mine.iter().map(|t| t.updated_at).max().unwrap_or(0);
-                if now - last_touch > hide_after {
+            let Some(first) = active.first() else {
+                // 没有在跑 / 等确认的任务：只留一条完成记录兜底（总结入口还要靠它），
+                // 彻底没有记录的 Agent 不占行。完成记录放太久也退场，别在闲置屏上挂着旧账。
+                let Some(last) = last_terminal.clone() else {
+                    continue;
+                };
+                let hide_after = i64::from(self.settings.agent_hide_minutes) * 60;
+                if hide_after > 0 && now - last.updated_at > hide_after {
                     continue;
                 }
-            }
+                let terminal_title = last.event.title.clone();
+                lines.push(AgentLine {
+                    source,
+                    name: profile.name,
+                    skin: profile.skin,
+                    active: false,
+                    idle: true,
+                    status: last.status(),
+                    tasks: Vec::new(),
+                    last_terminal: Some(last),
+                    title: terminal_title,
+                });
+                continue;
+            };
+            let status = first.status();
+            let title = first.event.title.clone();
             lines.push(AgentLine {
                 source,
                 name: profile.name,
                 skin: profile.skin,
-                active: !active.is_empty(),
-                idle: active.is_empty() && last_terminal.is_none(),
+                active: true,
+                idle: false,
                 status,
                 tasks: active,
                 last_terminal,
                 title,
             });
+        }
+        // 有至少一只 Agent 在干活时，其它已经结束的 Agent 不挂在屏上占地方——
+        // 一只在跑就只显示这一只。都没在跑时，完成记录留着给总结入口和完成角标。
+        let any_active = lines.iter().any(|l| l.active);
+        if any_active {
+            lines.retain(|l| l.active);
         }
         // 前台优先；同级按最后活动时间；都没任务时固定顺序。
         lines.sort_by(|a, b| {
@@ -951,6 +966,35 @@ mod tests {
         // 等待确认不会自己过期：20 分钟后仍留在列表里——屏幕必须一直显示它，
         // 直到有人处理或这一轮真正结束。
         assert!(m.running(2000).iter().all(|t| t.status() == Status::Waiting));
+    }
+
+    #[test]
+    fn older_active_doubao_survives_newer_terminal_record() {
+        let mut m = Model::default();
+        m.settings.follow_enabled = true;
+        let now = 1_700_000_000;
+        let mut done = ev(1, Status::Done);
+        done.title = "手机自动化".into();
+        m.apply(done, "doubao", now - 155).unwrap();
+        let mut work = ev(2, Status::Working);
+        work.title = "整理本周待办".into();
+        m.apply(work, "doubao", now - 353).unwrap();
+        let lines = m.agent_lines(now);
+        assert_eq!(lines.len(), 1, "豆包只有一行");
+        assert!(lines[0].active, "还在跑的旧轮次要成活跃行");
+        assert_eq!(lines[0].title, "整理本周待办");
+    }
+
+    #[test]
+    fn stale_working_does_not_occupy_a_row() {
+        let mut m = Model::default();
+        m.settings.follow_enabled = true;
+        let now = 1_700_000_000;
+        let mut old = ev(1, Status::Working);
+        old.title = "旧会话".into();
+        m.apply(old, "workbuddy", now - 20 * 60).unwrap();
+        let lines = m.agent_lines(now);
+        assert!(lines.is_empty(), "陈旧下来的工作态不该占行：{lines:?}");
     }
     #[test]
     fn auto_focus_keeps_the_card_still_until_it_ends() {
