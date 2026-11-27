@@ -313,7 +313,7 @@ const WORKER_SOURCE: &str = include_str!("../scripts/asr_worker.py");
 fn embedded_script() -> Option<PathBuf> {
     let base = std::env::var("LOCALAPPDATA").ok()?;
     let path = PathBuf::from(base)
-        .join("zectrix-workbuddy-pet")
+        .join("zectrix-ai-desktop-pet")
         .join("asr_worker.py");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok()?;

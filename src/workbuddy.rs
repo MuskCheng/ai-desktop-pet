@@ -315,7 +315,7 @@ pub fn open_readonly_db() -> Option<rusqlite::Connection> {
     {
         return Some(conn);
     }
-    let tmp = std::env::temp_dir().join("workbuddy-pet-ro.db");
+    let tmp = std::env::temp_dir().join("ai-desktop-pet-ro.db");
     let _ = std::fs::remove_file(&tmp);
     let _ = std::fs::remove_file(tmp.with_extension("db-wal"));
     std::fs::copy(&src, &tmp).ok()?;

@@ -1,5 +1,16 @@
 # 更新日志
 
+## 未发布
+
+### 更名为 ai-desktop-pet
+- 包名、二进制名、仓库地址、数据目录、计划任务、自启项与互斥体统一改为 `ai-desktop-pet` / `zectrix-ai-desktop-pet`；Web 后台左上角也跟着改。
+- 从旧 `zectrix-workbuddy-pet` 升级时自动迁移 `state.json` 与录音；`autostart on/off` 会清掉旧自启项、旧计划任务与旧进程，避免两份守护抢设备。
+
+### 修复
+- 豆包退出后不再留「后台运行 · 未确认」占屏：窗口消失就撤下全部活跃豆包记录。
+- opencode 左下角显示累计 token 用量（`session_v2` 的 input/output/reasoning/cache read/write 之和）；库里没有上下文窗口大小，不编造百分比。多 Agent 同屏时前台是 opencode 也显示用量。
+- Web 后台加宽到 1480px，单皮肤 Agent 补说明文字，修正按键说明里「左侧/右侧」的方向。
+
 ## v0.6.20（2026-11-27）
 
 ### 小码的线条加粗、表情补全

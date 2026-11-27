@@ -1,5 +1,5 @@
 <#
-  One-shot installer for workbuddy-pet (Windows 10/11 x64).
+  One-shot installer for ai-desktop-pet (Windows 10/11 x64).
 
   Usage:
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1
@@ -117,7 +117,7 @@ if ($SkipTests) {
 Pop-Location
 
 Step '[5/5] verify'
-$exe = Join-Path $script:repo 'target\release\workbuddy-pet.exe'
+$exe = Join-Path $script:repo 'target\release\ai-desktop-pet.exe'
 if (-not (Test-Path $exe)) { Fail 5 "exe not found: $exe" }
 Info ("exe        : {0} ({1:N1} MB)" -f $exe, ((Get-Item $exe).Length / 1MB))
 & $exe where

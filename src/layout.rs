@@ -581,6 +581,14 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
     // 左下角该显示 token 而不是「前台 · xxx」。只有两只 Agent 同屏才报前台。
     let showing = lines.iter().take(3).filter(|l| !l.idle).count();
     if showing >= 2 {
+        // 前台是 opencode 时，左下角换成它的 token 用量——用户正看着这只，
+        // 比「前台是谁」更有用。取 opencode 专用字段，不跟 WorkBuddy 的抢。
+        if lines.first().is_some_and(|l| l.source == "opencode") {
+            if let Some(label) = model.opencode_tokens.map(format_tokens) {
+                text(e, &label, 16, 292, 11, 170);
+                return;
+            }
+        }
         let name = lines.first().map(|l| l.name.as_str()).unwrap_or("—");
         text(e, &format!("前台 · {name}"), 16, 292, 11, 160);
         return;
@@ -601,17 +609,23 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
 /// 取的是当前会话已用的上下文 token——单任务时它约等于这一轮的实际消耗；
 /// 没有会话数据（比如豆包那条）就返回 None，由调用方退回 Agent 名。
 fn token_label(model: &Model) -> Option<String> {
-    let (used, size) = match (model.ctx_used, model.ctx_size) {
-        (Some(u), Some(s)) if s > 0 => (u, s),
-        _ => return None,
+    let used = match (model.ctx_used, model.ctx_size) {
+        (Some(u), Some(s)) if s > 0 => u,
+        _ => model.opencode_tokens?,
     };
-    let _ = size;
-    let used = if used >= 1000 {
+    Some(format_tokens(used))
+}
+
+/// `119222` → `119K`，`3_000_000` → `3.0M`。左下角只有 170px，别写长数字。
+fn format_tokens(used: u32) -> String {
+    let short = if used >= 1_000_000 {
+        format!("{:.1}M", used as f64 / 1_000_000.0)
+    } else if used >= 1000 {
         format!("{}K", (used as f64 / 1000.0).round() as u32)
     } else {
         format!("{used}")
     };
-    Some(format!("已用 {used} tokens"))
+    format!("已用 {short} tokens")
 }
 
 /// 总结一页放几行、每行几个汉字。
@@ -1106,6 +1120,8 @@ mod tests {
         assert_eq!(token_label(&m).as_deref(), Some("已用 880 tokens"));
         m.ctx_size = None;
         assert_eq!(token_label(&m), None, "没有窗口大小就不编造数字");
+        m.opencode_tokens = Some(3_012_400);
+        assert_eq!(token_label(&m).as_deref(), Some("已用 3.0M tokens"));
     }
 
     /// 多任务时左下角显示前台 Agent，单任务时换成 token。

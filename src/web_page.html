@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>墨水屏宠物 · 管理后台</title>
+<title>ai-desktop-pet · 管理后台</title>
 <script>/* 渲染前就定主题，避免闪一下白；?theme=dark/light 可临时覆盖 */
 try{
   var q=new URLSearchParams(location.search).get('theme');
@@ -18,7 +18,7 @@ html[data-theme="dark"]{--ink:#e6e3de;--mid:#a19c93;--line:#2c2a28;--soft:#201e1
 html,body{height:100%;overflow:hidden}
 body{margin:0;background:var(--bg);color:var(--ink);
   font:13.5px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
-.wrap{height:100%;max-width:1180px;margin:0 auto;padding:14px 18px 16px;display:flex;flex-direction:column}
+.wrap{height:100%;max-width:1480px;margin:0 auto;padding:14px 18px 16px;display:flex;flex-direction:column}
 
 header{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex:0 0 auto}
 h1{font-size:17px;margin:0;letter-spacing:.4px;white-space:nowrap}
@@ -34,7 +34,7 @@ button.icon svg{width:16px;height:16px;fill:currentColor}
 
 /* 左栏与顶栏固定，只让右栏滚动。用块级流 + margin，不用 grid 行——
    grid 在容器高度受限时会把行压扁，卡片会互相重叠。 */
-main{flex:1;min-height:0;display:grid;grid-template-columns:360px minmax(0,1fr);gap:14px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:400px minmax(0,1fr);gap:14px}
 .col{min-width:0;min-height:0}
 .side{overflow:hidden}
 .scroll{overflow-y:auto;overflow-x:hidden;padding-right:6px;
@@ -80,7 +80,7 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .switch input{margin:0}
 
 .skins{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px}
-.skins.single{grid-template-columns:88px minmax(0,1fr);align-items:center}
+.skins.single{grid-template-columns:104px minmax(0,1fr);align-items:center}
 .skin{border:2px solid var(--line);border-radius:10px;background:var(--card);padding:4px 4px 3px;
   cursor:pointer;text-align:center;transition:border-color .12s,box-shadow .12s,transform .12s}
 .skin img{display:block;width:100%;height:70px;object-fit:contain;image-rendering:pixelated}
@@ -109,10 +109,10 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 
 .hint{color:var(--mid);font-size:11.5px;margin:8px 0 0;line-height:1.5}
 
-.keys{display:grid;gap:7px;margin-top:2px}
-.keys>div{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--mid)}
-.keys>div>span{margin-left:5px;color:var(--ink)}
-kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;
+.keys{display:grid;gap:11px;margin-top:2px}
+.keys>div{display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--mid)}
+.keys>div>span{flex:1;line-height:1.55;color:var(--ink)}
+kbd{flex:0 0 auto;white-space:nowrap;text-align:center;display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;
   background:var(--kbd);color:var(--ink);padding:1px 6px;font:600 11px/1.5 ui-monospace,Consolas,monospace}
 #toast{position:fixed;right:18px;bottom:18px;background:var(--ink);color:var(--card);
   padding:8px 14px;border-radius:9px;font-size:12.5px;opacity:0;transform:translateY(6px);
@@ -129,7 +129,7 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
 </style></head><body>
 <div class="wrap">
 <header>
-  <h1>墨水屏宠物</h1>
+  <h1>ai-desktop-pet</h1>
   <p class="sub">只监听 127.0.0.1 · 改动即时生效，不用重启</p>
   <div class="actions"><span id="stamp">—</span><button class="ghost icon" id="theme-btn" title="切换夜间模式" aria-label="切换夜间模式"></button></div>
 </header>
@@ -146,12 +146,12 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
   <section class="card">
     <h2>设备上怎么操作</h2>
     <div class="keys">
-      <div><kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型（豆包、opencode 在左侧这页选）</span></div>
+      <div><kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型（豆包、opencode 在右侧 Agent 外观里选）</span></div>
       <div><kbd>长按确认</kbd><span>说话输入，再按一次发送</span></div>
       <div><kbd>↑ / ↓</kbd><span>完成页翻看总结</span></div>
       <div><kbd>确认</kbd><span>退出总结 / 回到首页</span></div>
     </div>
-    <p class="hint">豆包、opencode 的造型只在左边这页改，设备按键不会动它们。</p>
+    <p class="hint">豆包、opencode 的造型在右侧 Agent 外观里改，设备按键不会动它们。</p>
   </section>
   </div>
 
@@ -177,6 +177,11 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
 <script>
 let cfg = {}, skins = [], timer = null;
 const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作'], ['opencode', 'opencode']];
+// 单皮肤 Agent 右侧留白太扎眼，给一句说明把版面占住；desc 优先（后端若有）。
+const SOLE_NOTE = {
+  doubao: '小豆是豆包专属造型，设备按键不会切换；在这里改。',
+  opencode: '小码是 opencode 专属造型，设备按键不会切换；在这里改。'
+};
 const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', progress:'进度条与百分比', summary_hint:'看总结提示'};
 const STATUS_KEYS = {working:'正在工作', waiting:'等你处理', done:'任务完成',
   error:'遇到问题', stopped:'已停止', interrupted:'已打断', unknown:'状态待确认'};
@@ -241,7 +246,7 @@ function renderAgents() {
         '<img src="/skin/' + k.id + '.png" alt="' + esc(k.name) + '" loading="lazy">' +
         '<span>' + esc(k.name) + '</span></div>').join('');
     // 说明文字只在有内容时出现：豆包这套用户只要名字，右侧那两行全去掉。
-    const sole = list.length === 1 ? (list[0].desc || '') : '';
+    const sole = list.length === 1 ? (list[0].desc || SOLE_NOTE[src] || '') : '';
     const note = sole ? '<div class="solo-note"><b>' + esc(sole) + '</b></div>' : '';
     const el = document.createElement('div');
     el.className = 'agent';
@@ -252,7 +257,7 @@ function renderAgents() {
         '<label class="switch"><input type="checkbox" id="a-' + src + '-enabled" ' +
           (a.enabled !== false ? 'checked' : '') + '> 显示</label>' +
       '</div>' +
-      '<div class="skins' + (note ? ' single' : '') + '">' + cards + note + '</div>';
+      '<div class="skins' + (list.length === 1 ? ' single' : '') + '">' + cards + note + '</div>';
     box.appendChild(el);
   }
   box.querySelectorAll('.skin').forEach(node => {

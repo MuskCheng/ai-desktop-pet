@@ -1,4 +1,4 @@
-# workbuddy-pet — 使用说明
+# ai-desktop-pet — 使用说明
 
 [ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode 三只 Agent 同屏。
 
@@ -10,7 +10,7 @@
 复用 [zectrix-agent-pet](https://github.com/itopinion/zectrix-agent-pet) 0.3.4（MIT）的
 状态模型、400×300 布局与提示音逻辑，做了几处本机化替换：
 
-| 上游（Hub 版） | 本机版（workbuddy-pet） |
+| 上游（Hub 版） | 本机版（ai-desktop-pet） |
 |---|---|
 | ZECTRIX Hub 负责渲染/连接/音频 | 直接用 [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) 局域网直连 |
 | 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**；豆包工作按界面读数自动跟随，也可显式推送；**opencode** 只读本地库，CLI 与桌面端一起跟 |
@@ -90,16 +90,16 @@ opencode 只读本地会话库（`session_v2` / `permission`），判据见
 
 - **待命也跟**：守护交还设备后的待命循环同样采样豆包界面，否则从豆包起任务
   永远等不到「该占用」的信号。只开豆包、不开 WorkBuddy 也能占用设备。
-- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`，
+- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\doubao-inbox.json`，
   优先级与自动跟随相同——谁后写谁生效。适合脚本化场景。
 
 推送方式一（CLI）：
 
 ```bat
-workbuddy-pet doubao push --session chat-1 --status working --title "整理资料"
-workbuddy-pet doubao push --session chat-1 --status done --title "整理资料"
-workbuddy-pet doubao push --session chat-1 --status interrupted --title "整理资料"
-workbuddy-pet doubao status
+ai-desktop-pet doubao push --session chat-1 --status working --title "整理资料"
+ai-desktop-pet doubao push --session chat-1 --status done --title "整理资料"
+ai-desktop-pet doubao push --session chat-1 --status interrupted --title "整理资料"
+ai-desktop-pet doubao status
 ```
 
 推送方式二（HTTP）：
@@ -138,8 +138,8 @@ opencode 的会话库就在本机，CLI 与桌面端写同一份：
 ### 本地预览
 
 ```bat
-workbuddy-pet preview --demo-multi --out out/multi-preview.png
-workbuddy-pet preview --demo-multi --scene
+ai-desktop-pet preview --demo-multi --out out/multi-preview.png
+ai-desktop-pet preview --demo-multi --scene
 ```
 
 `--demo-multi` 只在内存里注入两条示例任务（WorkBuddy 在跑、豆包刚完成），
@@ -152,9 +152,9 @@ workbuddy-pet preview --demo-multi --scene
 和守护同生共死。端口被占用只警告，不影响跟随。
 
 ```bat
-workbuddy-pet web                     :: 单独启动（默认 18765）
-workbuddy-pet web --port 18766        :: 换端口
-workbuddy-pet watch --web-port 0      :: 守护里关闭后台
+ai-desktop-pet web                     :: 单独启动（默认 18765）
+ai-desktop-pet web --port 18766        :: 换端口
+ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 ```
 
 浏览器打开 `http://127.0.0.1:18765/`，可自定义：
@@ -188,7 +188,7 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 只在想改代码或自己出包时才需要；**只想用的话直接下 Release 的 exe，跳过本节**。
 
 ```powershell
-cd workbuddy-pet
+cd ai-desktop-pet
 $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
 cargo test  --locked --release      # 单元 + 集成；1 项需真机，ignored
 cargo build --locked --release
@@ -202,40 +202,40 @@ cargo build --locked --release
 ## 常用命令
 
 ```bat
-workbuddy-pet init                               首次引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
-workbuddy-pet sessions                           列出本机会话及推导状态与清单进度（诊断）
-workbuddy-pet skin list|set <id>|current         查看/切换 WorkBuddy 造型（守护下一帧生效）
+ai-desktop-pet init                               首次引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
+ai-desktop-pet sessions                           列出本机会话及推导状态与清单进度（诊断）
+ai-desktop-pet skin list|set <id>|current         查看/切换 WorkBuddy 造型（守护下一帧生效）
                                                  设备上长按上/下键也能换：短按诊断用翻任务、长按换造型
                                                  豆包、opencode 造型在 Web 后台单独选
-workbuddy-pet web [--port 18766]                 启动 Web 管理后台（守护默认自动启动，只绑 127.0.0.1:18765）
-workbuddy-pet doubao push --session <id>         推一条豆包状态：--status working|done|interrupted
+ai-desktop-pet web [--port 18766]                 启动 Web 管理后台（守护默认自动启动，只绑 127.0.0.1:18765）
+ai-desktop-pet doubao push --session <id>         推一条豆包状态：--status working|done|interrupted
                       --status <状态> [--title 标题]
-workbuddy-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
-workbuddy-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
-workbuddy-pet preview --demo-multi               本地渲染多 Agent 同屏预览（注入 WorkBuddy + 豆包两条）
-workbuddy-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
+ai-desktop-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
+ai-desktop-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
+ai-desktop-pet preview --demo-multi               本地渲染多 Agent 同屏预览（注入 WorkBuddy + 豆包两条）
+ai-desktop-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
-workbuddy-pet voice doctor [--wav 路径]          语音自检：解释器/脚本/模型就绪耗时，可试转一段
-workbuddy-pet voice say --wav 路径               只转写一段 WAV，看识别结果与耗时
-workbuddy-pet voice paste --text "..." [--send]  只测投递：粘到输入框（默认不回车）
-workbuddy-pet voice targets|windows|focus        诊断：候选投递会话 / 可见的 WorkBuddy 窗口 / 能否抢到前台
-workbuddy-pet voice preview [--two] [--out 路径] 本地渲染语音确认页，不连设备（调版式/出文档图）
-workbuddy-pet preview [--demo waiting] [--session <会话ID>] [--skin <id>] [--summary <页码>] [--out 路径]
+ai-desktop-pet voice doctor [--wav 路径]          语音自检：解释器/脚本/模型就绪耗时，可试转一段
+ai-desktop-pet voice say --wav 路径               只转写一段 WAV，看识别结果与耗时
+ai-desktop-pet voice paste --text "..." [--send]  只测投递：粘到输入框（默认不回车）
+ai-desktop-pet voice targets|windows|focus        诊断：候选投递会话 / 可见的 WorkBuddy 窗口 / 能否抢到前台
+ai-desktop-pet voice preview [--two] [--out 路径] 本地渲染语音确认页，不连设备（调版式/出文档图）
+ai-desktop-pet preview [--demo waiting] [--session <会话ID>] [--skin <id>] [--summary <页码>] [--out 路径]
                                                  渲染 400×300 预览 PNG，不连设备；
                                                  --session 只看指定会话（不落盘）
-workbuddy-pet scene [--demo 状态]                打印布局 JSON（调试版式）
-workbuddy-pet check  --target 192.168.1.100      核对设备（型号/电量/信号），不推画面
-workbuddy-pet sound  --status waiting|done       只播一次提示音（--volume 0-100）
-workbuddy-pet push   [--demo 状态] [--format gray16|gray4|mono]
+ai-desktop-pet scene [--demo 状态]                打印布局 JSON（调试版式）
+ai-desktop-pet check  --target 192.168.1.100      核对设备（型号/电量/信号），不推画面
+ai-desktop-pet sound  --status waiting|done       只播一次提示音（--volume 0-100）
+ai-desktop-pet push   [--demo 状态] [--format gray16|gray4|mono]
                                                  单次推送后立即断开
-workbuddy-pet run    [--standby] [--volume 0-100] [--no-sound] [--no-animation]
+ai-desktop-pet run    [--standby] [--volume 0-100] [--no-sound] [--no-animation]
                                                  常驻：跟随状态、按键翻页、提示音
-workbuddy-pet watch  [--idle-grace 300]          守护：待命不占设备，有任务才占用（推荐日常）
-workbuddy-pet supervise                          看门狗：常驻，守护不在就补一份（登录自启跑的就是它）
-workbuddy-pet ensure  [--verbose]                一次性检查：守护不在就拉起（幂等）
-workbuddy-pet autostart on|off|status            登录自启；on 会装副本、起看门狗、立即生效
-workbuddy-pet where                              配置与输出路径
-workbuddy-pet forget                             删除本机状态缓存
+ai-desktop-pet watch  [--idle-grace 300]          守护：待命不占设备，有任务才占用（推荐日常）
+ai-desktop-pet supervise                          看门狗：常驻，守护不在就补一份（登录自启跑的就是它）
+ai-desktop-pet ensure  [--verbose]                一次性检查：守护不在就拉起（幂等）
+ai-desktop-pet autostart on|off|status            登录自启；on 会装副本、起看门狗、立即生效
+ai-desktop-pet where                              配置与输出路径
+ai-desktop-pet forget                             删除本机状态缓存
 ```
 
 - 设备与电脑需同一局域网，设备上开启「设置 → 网络同步 → **待机保持 Wi-Fi**」。
@@ -276,7 +276,7 @@ v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、
 
 一台设备同一时刻只允许一个连接，所以守护按任务开关设备：
 
-- **守护本身也只能有一份**。Windows 用命名互斥体（`Local\zectrix-workbuddy-pet-daemon`）
+- **守护本身也只能有一份**。Windows 用命名互斥体（`Local\zectrix-ai-desktop-pet-daemon`）
   抢占，第二份启动即退出并打印「已有守护在跑」。以前是「读锁文件 → 写锁文件」两步，
   没有原子性：`ensure` 拉起守护的同一秒，看门狗的第一拍也会拉一份，两份都读到空锁、
   都继续跑——两份守护共用一台设备只能互相抢连接，屏幕上就是「连上又断开」，
@@ -315,15 +315,15 @@ v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、
 关掉终端就停了，设备不会跟着 WorkBuddy 更新。
 
 ```bat
-workbuddy-pet autostart on --target 192.168.1.100
+ai-desktop-pet autostart on --target 192.168.1.100
 ```
 
 它做五件事：
 
-1. 把当前 exe 复制到 `%LOCALAPPDATA%\zectrix-workbuddy-pet\bin\workbuddy-pet.exe`，
+1. 把当前 exe 复制到 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe`，
    自启项指向这份**副本**而不是构建目录（`cargo clean` 不会把它弄丢）
-2. 在 `%APPDATA%\...\Startup\zectrix-workbuddy-pet.vbs` 放自启项，隐藏窗口启动 `supervise`
-3. 注册计划任务 `zectrix-workbuddy-pet`（每分钟跑一次 `supervise`，已在跑则忽略），
+2. 在 `%APPDATA%\...\Startup\zectrix-ai-desktop-pet.vbs` 放自启项，隐藏窗口启动 `supervise`
+3. 注册计划任务 `zectrix-ai-desktop-pet`（每分钟跑一次 `supervise`，已在跑则忽略），
    让常驻进程由任务计划服务创建——这样它不属于 WorkBuddy 给 hook 建的作业对象，
    不会随回合结束被一起清掉。注册失败会明确打印，见下文
 4. 立刻拉起看门狗（不必等下次登录），看门狗再拉起守护，有任务就开始推送
@@ -343,12 +343,12 @@ workbuddy-pet autostart on --target 192.168.1.100
 装好之后，想用副本再调命令，PowerShell 里这样调（cmd 也能用 `cd /d` 后同上写法）：
 
 ```powershell
-cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
-.\workbuddy-pet.exe autostart status
+cd "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\bin"
+.\ai-desktop-pet.exe autostart status
 ```
 
-不切目录就得加调用运算符：`& "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin\workbuddy-pet.exe" autostart on`。
-`"%LOCALAPPDATA%\...\workbuddy-pet.exe" autostart on` 这种 cmd 写法在 PowerShell 里会报
+不切目录就得加调用运算符：`& "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe" autostart on`。
+`"%LOCALAPPDATA%\...\ai-desktop-pet.exe" autostart on` 这种 cmd 写法在 PowerShell 里会报
 「表达式或语句中包含意外的标记」——PowerShell 把带引号的路径当字符串，不是命令。
 
 推送节流：每 2 秒扫一次会话，只有状态、标题、进度或选中项真的变了才刷屏；
@@ -447,7 +447,7 @@ cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
 - **不落盘**：`Event.summary` 标了 `#[serde(skip)]`，`state.json` 里没有正文，下一轮开始即清空。
   守护重启后一度不显示（没有缓存），下一次扫描会用新读到的正文刷新一次——同序号事件
   允许用总结刷新，否则升级后旧任务的完成页永远只有「任务已结束」。
-- **关闭**：`workbuddy-pet summary off`。关掉后不读正文，完成页只显示「任务完成」，
+- **关闭**：`ai-desktop-pet summary off`。关掉后不读正文，完成页只显示「任务完成」，
   右下角也不提示。`summary show` 可本地预览当前任务的分页结果（会重新扫一次会话）。
 - **定时任务不参与**：它们整条不上屏，自然也没有总结页。
 
@@ -495,7 +495,7 @@ Agent 提问或权限确认卡在等时，设备显示**题干 + 一条框起来
 - 同一条提醒只响一次（指纹存 `state.json` 的 `announced`），设备反复重连不重复吵人。
   豆包的完成指纹用记录序号、等待指纹用确认文案，同一张卡反复上报不会反复响。
 - 待命阶段设备还没连上，只把「完成 / 等你确认」用于判定要不要占用，不尝试发声。
-- 只想单独测一次：`workbuddy-pet sound --status waiting|done --volume 0-100`。
+- 只想单独测一次：`ai-desktop-pet sound --status waiting|done --volume 0-100`。
 
 ## 底部状态栏
 
@@ -509,11 +509,11 @@ Agent 提问或权限确认卡在等时，设备显示**题干 + 一条框起来
   和这一帧一起推上屏；没有独立的定时轮询——界面自己换了十几条而任务状态没变时，
   设备不跟着闪屏。读不到（窗口最小化、气泡被关掉）时回退到内置 20 条同风格短语轮换。
   注意那个位置偶尔也会显示产品提示（「按需开启连接器…」），设备照实显示——它跟随的
-  就是界面文字，不做内容筛选。`workbuddy-pet quip` 可随时打印当前读到的这一条。
+  就是界面文字，不做内容筛选。`ai-desktop-pet quip` 可随时打印当前读到的这一条。
 
 ## 数据
 
-`%LOCALAPPDATA%\zectrix-workbuddy-pet\`：
+`%LOCALAPPDATA%\zectrix-ai-desktop-pet\`：
 
 - `state.json`：设置、最近 100 条任务、设备地址、已提醒指纹；升级保留。
   **不含任何助手回复正文**——总结带 `serde(skip)`，只活在内存里。
@@ -524,21 +524,21 @@ Agent 提问或权限确认卡在等时，设备显示**题干 + 一条框起来
   `cmd >> watch.log` 会独占那个文件，看门狗自己再追加会拿到「另一个程序正在使用」。
   排查完想清空直接删掉，下次启动会自动重建。
 - `asr_worker.py`：首次转写时从 exe 释放出来的转写脚本，删掉也会重新释放。
-- `bin\workbuddy-pet.exe`：自启用的副本，`autostart on` 时复制。
+- `bin\ai-desktop-pet.exe`：自启用的副本，`autostart on` 时复制。
 - `daemon.hb` / `watchdog.hb` / `daemon.lock`：心跳与单实例锁，用于判断谁在运行；可随时删除。
 
-`state.json` 含设备地址，不要分享。`workbuddy-pet forget` 只删这一个文件（设置、任务记录、
+`state.json` 含设备地址，不要分享。`ai-desktop-pet forget` 只删这一个文件（设置、任务记录、
 提醒指纹），不动 exe、日志与录音；要彻底清干净见下一节的卸载步骤。
 
 ## 启动 / 停止 / 卸载 / 更新
 
 ### 计划任务（v0.4.4 起）
 
-`autostart on` 除了写启动文件夹，还会注册一个计划任务 `zectrix-workbuddy-pet`：
+`autostart on` 除了写启动文件夹，还会注册一个计划任务 `zectrix-ai-desktop-pet`：
 
 | 项 | 值 |
 |---|---|
-| 动作 | `<安装目录>\bin\workbuddy-pet.exe supervise` |
+| 动作 | `<安装目录>\bin\ai-desktop-pet.exe supervise` |
 | 触发 | 每分钟一次 |
 | 多实例策略 | 默认 `IgnoreNew`——看门狗已经在跑时，这次触发直接被丢弃，不创建进程 |
 
@@ -554,24 +554,24 @@ Agent 提问或权限确认卡在等时，设备显示**题干 + 一条框起来
 停止与卸载时 `autostart off` 会 `schtasks /end` + `/delete` 并删掉标记；手工清也可以：
 
 ```powershell
-schtasks /delete /tn zectrix-workbuddy-pet /f
+schtasks /delete /tn zectrix-ai-desktop-pet /f
 ```
 
 `autostart on` 里的这条 `schtasks` 调用是唯一需要外部程序的一步。如果所在环境禁止调用
 `schtasks`（企业策略、或某些终端沙箱），会打印注册失败，此时仍能用，只是回到旧行为：
 守护会被 WorkBuddy 的回合清理，由下一次 hook 补。
 
-- **启动**：`workbuddy-pet watch`（前台跟随，可配 `autostart on` 常驻）；临时用一次就
-  `workbuddy-pet run`。
+- **启动**：`ai-desktop-pet watch`（前台跟随，可配 `autostart on` 常驻）；临时用一次就
+  `ai-desktop-pet run`。
 - **停止**：前台 `Ctrl+C`——向设备发送 `close()`、保存状态后退出，不自动重连。
-  后台用 `workbuddy-pet autostart off`（先停看门狗再停守护，否则 10 秒内会被补回来）。
+  后台用 `ai-desktop-pet autostart off`（先停看门狗再停守护，否则 10 秒内会被补回来）。
   在任务管理器里强行结束守护也可以，看门狗约 20 秒后会再拉起一份——要真正停就得用 `off`。
-- **卸载**：`workbuddy-pet autostart off` → 删除 `%LOCALAPPDATA%\zectrix-workbuddy-pet`
+- **卸载**：`ai-desktop-pet autostart off` → 删除 `%LOCALAPPDATA%\zectrix-ai-desktop-pet`
   （`forget` 只是删 `state.json`，可省）；不触碰 WorkBuddy 与设备上的任何数据。
 - **更新**（用 Release 的 exe）：
-  1. `workbuddy-pet autostart off`
-  2. 用新 exe 覆盖 `%LOCALAPPDATA%\zectrix-workbuddy-pet\bin\workbuddy-pet.exe`
-  3. `workbuddy-pet autostart on --target <IP>`，再 `--version` 确认版本号变了
+  1. `ai-desktop-pet autostart off`
+  2. 用新 exe 覆盖 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe`
+  3. `ai-desktop-pet autostart on --target <IP>`，再 `--version` 确认版本号变了
 
   直接 `autostart on` 也会尝试热替换，但旧进程仍占着副本时可能**静默沿用旧版**，所以先 `off` 更稳。
 - **更新**（自己编译）：`cd ..\zectrix-local-push-sdk && git pull`，再回本项目
@@ -602,12 +602,12 @@ schtasks /delete /tn zectrix-workbuddy-pet /f
 先看日志，比猜快得多（**`-Encoding UTF8` 不能省**，PowerShell 5.1 默认按 ANSI 读，中文会变乱码）：
 
 ```powershell
-Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 40 -Encoding UTF8
+Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 40 -Encoding UTF8
 ```
 
 | 现象 | 处理 |
 |---|---|
-| 双击 exe 没反应，只弹出一屏用法 | 正常：不带参数只打印用法。在终端里跑 `.\workbuddy-pet.exe init` |
+| 双击 exe 没反应，只弹出一屏用法 | 正常：不带参数只打印用法。在终端里跑 `.\ai-desktop-pet.exe init` |
 | PowerShell 报「无法加载模块 %LOCALAPPDATA%」 | 那是 cmd 的变量写法。PowerShell 用 `$env:LOCALAPPDATA`，且带空格/引号的路径前要加 `&` |
 | 首次运行弹「Windows 已保护你的电脑」 | exe 没有代码签名：点「更多信息 → 仍要运行」 |
 | `autostart status` 里「计划任务：未注册」 | 重跑 `autostart on` 看报错；退出码非 0 多为 `schtasks` 被策略拦住，见[计划任务](#计划任务v044-起)一节 |
@@ -622,4 +622,4 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 40 -Encodi
 | 第二次按确认没发送 | 焦点被别的窗口抢了：屏幕显示「发送失败：…」，点一下 WorkBuddy 再按；文字仍在输入框 |
 | 语音粘贴后屏幕自己回了主界面 | 45 秒没按第二次，草稿弃了但文字还在输入框，去电脑上补个回车 |
 | 屏上没有 opencode 那只 | 跑 `opencode status`：库路径、24 小时内顶层会话、库 90 秒内有没有动过。库为空、只有超过 `idle-grace` 的旧会话，或桌面端另写一份库时都不会出现；再看 `watch.log` 有没有 `[opencode]` 行 |
-| 设备「连一下又断开」、日志反复「设备忙碌」 | 旧版可能同时跑了两份守护。`tasklist \| findstr workbuddy-pet` 看到两个 `watch` 就是它，升级到最新版后互斥体会挡住第二份 |
+| 设备「连一下又断开」、日志反复「设备忙碌」 | 旧版可能同时跑了两份守护。`tasklist \| findstr ai-desktop-pet` 看到两个 `watch` 就是它，升级到最新版后互斥体会挡住第二份 |

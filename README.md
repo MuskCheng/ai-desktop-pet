@@ -1,4 +1,4 @@
-# WorkBuddy 宠物
+# ai-desktop-pet
 
 **把 WorkBuddy、豆包工作、opencode 的实时状态放到桌角那块墨水屏上——三只宠物同屏，抬头就知道谁在干活、谁做完了。**
 
@@ -62,7 +62,7 @@ v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第�
 本地预览多 Agent 版式：
 
 ```powershell
-.\workbuddy-pet.exe preview --demo-multi --out out/multi-preview.png
+.\ai-desktop-pet.exe preview --demo-multi --out out/multi-preview.png
 ```
 
 `--demo-multi` 只注入 WorkBuddy 与豆包两条示例任务，用来调两行版式；三行同屏按真实任务走，
@@ -90,15 +90,15 @@ v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第�
 脚本想精确指定会话名/状态时，仍可显式推送：
 
 ```powershell
-.\workbuddy-pet.exe doubao push --session "当前会话" --status working --title "整理资料"
-.\workbuddy-pet.exe doubao push --session "当前会话" --status done --title "整理资料"
-.\workbuddy-pet.exe doubao push --session "当前会话" --status interrupted --title "整理资料"
+.\ai-desktop-pet.exe doubao push --session "当前会话" --status working --title "整理资料"
+.\ai-desktop-pet.exe doubao push --session "当前会话" --status done --title "整理资料"
+.\ai-desktop-pet.exe doubao push --session "当前会话" --status interrupted --title "整理资料"
 ```
 
 后台不提供手动改状态的入口——这个工具是拿来展示的，不该让人操心。
 脚本集成仍可用 `POST http://127.0.0.1:18765/api/doubao`。
 
-`.\workbuddy-pet.exe doubao status` 看队列、界面快照（计时/阶段/确认卡）与当前判定；
+`.\ai-desktop-pet.exe doubao status` 看队列、界面快照（计时/阶段/确认卡）与当前判定；
 `uia fg` 可看前台标题、节点数与进度快照。
 
 ### opencode 状态怎么来
@@ -113,7 +113,7 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
 - **采样**：每 10 秒读一次库（库有几百 MB，不值当跟豆包一样 2 秒一拍）；只读、不改库，直连失败才复制副本兜底。
 
 ```powershell
-.\workbuddy-pet.exe opencode status     # 库路径、最近 24 小时的会话判定与待批权限
+.\ai-desktop-pet.exe opencode status     # 库路径、最近 24 小时的会话判定与待批权限
 ```
 
 **桌面端**与 CLI 共用同一份本地库；如果哪天发现桌面端另写一份数据，`opencode status` 里会显示库路径与最新会话，届时按同一套判定另加一路即可。
@@ -134,8 +134,8 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
 保存后写进 `state.json`，守护下一帧读回，**不用重启**。手动启动后台：
 
 ```powershell
-.\workbuddy-pet.exe web                 # 默认 18765 端口
-.\workbuddy-pet.exe web --port 18766    # 换端口
+.\ai-desktop-pet.exe web                 # 默认 18765 端口
+.\ai-desktop-pet.exe web --port 18766    # 换端口
 ```
 
 守护默认自动启动后台；`watch --web-port 0` 可关闭。端口被占用只警告，不影响跟随。
@@ -150,8 +150,8 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
 2. 打开「设置 → 网络同步 → **待机保持 Wi-Fi**」。不开时设备空闲约 2 分钟就掉线，推送一定失败。
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
-**下载并改名**：从 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest)
-下载 `workbuddy-pet-0.6.20-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
+**下载并改名**：从 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest)
+下载 `ai-desktop-pet-0.6.20-windows-x64.exe`，**重命名为 `ai-desktop-pet.exe`**——下文所有命令都用这个名字。
 如果 Releases 页还没有这个文件名，说明该版本尚未打包，按[方式 B / C](#完整部署)自行构建。
 首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
 
@@ -159,7 +159,7 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
 
 ```powershell
 cd "$env:USERPROFILE\Downloads"     # 下载到别的目录就换成那个目录
-.\workbuddy-pet.exe init
+.\ai-desktop-pet.exe init
 ```
 
 `init` 会依次打印配置现状、连设备（**不写 IP 也会自动发现，最多 5 秒**）、电量与信号、渲染预览图，
@@ -170,7 +170,7 @@ cd "$env:USERPROFILE\Downloads"     # 下载到别的目录就换成那个目录
 登录 Windows 时自动在后台运行？ [y/N]
 ```
 
-都答 `y` 即可。预览图存在 `%LOCALAPPDATA%\zectrix-workbuddy-pet\out\pet-init.png`，
+都答 `y` 即可。预览图存在 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\out\pet-init.png`，
 想先看一眼再决定就答 `n`，看完重跑 `init`。
 
 ### 或者分三步手动来
@@ -179,33 +179,33 @@ cd "$env:USERPROFILE\Downloads"     # 下载到别的目录就换成那个目录
 cd "$env:USERPROFILE\Downloads"
 
 # 1. 只核对设备（电量、信号、灰阶），不推画面
-.\workbuddy-pet.exe check --target <设备IP>
+.\ai-desktop-pet.exe check --target <设备IP>
 
 # 2. 推一帧看看版式（check 刚断开，固件要 8 秒才释放连接）
 Start-Sleep 9
-.\workbuddy-pet.exe push --target <设备IP>
+.\ai-desktop-pet.exe push --target <设备IP>
 
 # 3. 交给它自己跑：装副本、写自启、注册计划任务、立刻起看门狗
-.\workbuddy-pet.exe autostart on --target <设备IP>
+.\ai-desktop-pet.exe autostart on --target <设备IP>
 ```
 
 `--target` 可以省略：`check` / `push` / `init` 不带地址时会用 mDNS 自动发现，局域网里只有一台设备时最省事；
 发现成功后地址写进 `state.json`，之后连 `--target` 都不用写。
 
-看到设备刷出宠物就算装好了。`autostart on` 会把程序复制到 `%LOCALAPPDATA%\zectrix-workbuddy-pet\bin\`，
+看到设备刷出宠物就算装好了。`autostart on` 会把程序复制到 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\`，
 写入开机自启、注册计划任务并立刻拉起看门狗——关掉终端也会继续工作。
 
 ### 验收：四行关键项都要对上
 
 ```powershell
-cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
-.\workbuddy-pet.exe autostart status
+cd "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\bin"
+.\ai-desktop-pet.exe autostart status
 ```
 
 ```
-自启项：已启用（C:\Users\你\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\zectrix-workbuddy-pet.vbs）
-计划任务：已注册（zectrix-workbuddy-pet，每分钟检查一次，由任务计划服务托管）
-守护程序：C:\Users\你\AppData\Local\zectrix-workbuddy-pet\bin\workbuddy-pet.exe
+自启项：已启用（C:\Users\你\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\zectrix-ai-desktop-pet.vbs）
+计划任务：已注册（zectrix-ai-desktop-pet，每分钟检查一次，由任务计划服务托管）
+守护程序：C:\Users\你\AppData\Local\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe
 看门狗：运行中（pid 19100，心跳 4 秒前）
 守护进程：运行中（pid 37124，心跳 5 秒前）
 保存的目标：192.168.1.100
@@ -228,18 +228,18 @@ WorkBuddy 进程：正在运行
 下面的命令都在安装副本所在目录执行（新开终端时先 `cd` 过去）：
 
 ```powershell
-cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
+cd "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\bin"
 # ① 只有一个 watch、一个 supervise（出现两个 watch 就是旧版双开）
-tasklist | findstr workbuddy-pet
+tasklist | findstr ai-desktop-pet
 
 # ② 日志里没有成串的「设备忙碌」（-Encoding UTF8 不能省，否则中文全是乱码）
-Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encoding UTF8
+Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encoding UTF8
 
 # ③ 能列出正在跑的会话，推导状态与侧边栏一致
-.\workbuddy-pet.exe sessions
+.\ai-desktop-pet.exe sessions
 
 # ④ opencode 通道：能读到库路径与最近 24 小时会话（没用 opencode 可跳过）
-.\workbuddy-pet.exe opencode status
+.\ai-desktop-pet.exe opencode status
 ```
 
 四条都正常，就可以放着不用管了：之后只在有任务时占设备，任务结束 5 分钟自动交还。
@@ -299,9 +299,9 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 正文**只在内存里**：不写 `state.json`、不落日志，关掉开关后连读取都不做。
 
 ```powershell
-.\workbuddy-pet.exe summary off    # 关闭；完成页只显示「任务完成」
-.\workbuddy-pet.exe summary on     # 重新开启（默认就是开的）
-.\workbuddy-pet.exe summary show   # 本地预览当前任务的总结分页，调版式用
+.\ai-desktop-pet.exe summary off    # 关闭；完成页只显示「任务完成」
+.\ai-desktop-pet.exe summary on     # 重新开启（默认就是开的）
+.\ai-desktop-pet.exe summary show   # 本地预览当前任务的总结分页，调版式用
 ```
 
 ## 八套造型
@@ -431,33 +431,33 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 
 ### 方式 A：直接下载（最快，推荐给只用不开发的人）
 
-到 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest) 下载
-`workbuddy-pet-0.6.20-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
+到 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载
+`ai-desktop-pet-0.6.20-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
 Visual Studio，也不需要克隆 SDK**。Releases 页还没有这个文件名时，说明该版本尚未打包，
 改走方式 B / C。
 
-1. 重命名为 `workbuddy-pet.exe`（下文命令都用这个短名字）。
+1. 重命名为 `ai-desktop-pet.exe`（下文命令都用这个短名字）。
 2. 首次运行若弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
 3. 想核对完整性（可选）：
 
 ```powershell
-(Get-FileHash .\workbuddy-pet-0.6.20-windows-x64.exe -Algorithm SHA256).Hash
+(Get-FileHash .\ai-desktop-pet-0.6.20-windows-x64.exe -Algorithm SHA256).Hash
 ```
 
 与同页 `SHA256SUMS.txt` 里的值对比（只在文件还没改名时能用这个字面名）。然后回到[快速开始](#快速开始)。
 
-程序不做安装、不写注册表；所有运行数据只在 `%LOCALAPPDATA%\zectrix-workbuddy-pet\`。
+程序不做安装、不写注册表；所有运行数据只在 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\`。
 
 ### 方式 B：脚本一键构建 + 部署
 
 ```powershell
-git clone https://github.com/MuskCheng/zectrix-workbuddy-pet.git
-cd zectrix-workbuddy-pet
+git clone https://github.com/MuskCheng/ai-desktop-pet.git
+cd ai-desktop-pet
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1                  # 只构建与测试
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DeviceIp <IP>   # 再检查设备、推图、开启跟随
 ```
 
-成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\workbuddy-pet.exe` 存在（约 6.6 MB）；
+成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\ai-desktop-pet.exe` 存在（约 6.6 MB）；
 测试全部 `ok`、`0 failed`（另有 1 项 `ignored` 需要设备在线，通过数随版本增长）。
 
 <details>
@@ -484,12 +484,12 @@ winget install --id Kitware.CMake -e
 winget install --id Git.Git -e
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 
-git clone https://github.com/MuskCheng/zectrix-workbuddy-pet.git
+git clone https://github.com/MuskCheng/ai-desktop-pet.git
 git clone https://github.com/itopinion/zectrix-local-push-sdk.git   # 必须与上个仓库同级
-cd zectrix-workbuddy-pet
+cd ai-desktop-pet
 $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
 cargo test  --locked --release
-cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
+cargo build --locked --release      # 产物 target\release\ai-desktop-pet.exe
 ```
 
 首次构建需联网拉依赖并编译 SDK 内置的 Opus，约 3–8 分钟。CMake 4.x 必须设
@@ -507,20 +507,20 @@ cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
 3. **设备同时只允许一个连接**：断开后固件约 8 秒才释放租约。两条命令连着跑会报「设备忙碌」，隔 8 秒重试即可。
    守护运行期间手动 `check` / `push` 必然报忙碌，这是正常的（连接被守护占着），不是故障。
 4. **守护只允许一份，而且得由计划任务托管**。0.4.3 起用命名互斥体保证单实例，重复执行 `autostart on`
-   或 `ensure` 不会多起进程。0.4.4 起 `autostart on` 会额外注册计划任务 `zectrix-workbuddy-pet`
+   或 `ensure` 不会多起进程。0.4.4 起 `autostart on` 会额外注册计划任务 `zectrix-ai-desktop-pet`
    （每分钟触发一次 `supervise`，已在跑则忽略）。少了这个任务，被 WorkBuddy hook 拉起来的守护
    活不过一个回合——它会跟着 hook 的作业对象一起被清理，日志里没有任何收尾。
    任务通过 `wscript.exe` 拉一个隐藏启动器，**全程不弹任何窗口**；它的输出写在 `supervise.log`。
    **装完务必用 `autostart status` 确认「计划任务：已注册」**；若那行显示未注册且重跑仍失败，
    程序会退回直接后台拉起（依然无窗口），只是守护被杀后要等下次发消息才恢复。
 5. **exe 要在终端里跑，双击没反应**：不带参数启动只会打印用法。用 PowerShell / cmd 进入所在目录后
-   `.\workbuddy-pet.exe init`（PowerShell）或 `workbuddy-pet.exe init`（cmd）。
+   `.\ai-desktop-pet.exe init`（PowerShell）或 `ai-desktop-pet.exe init`（cmd）。
 6. **升级要先停再换**：`autostart off` → 覆盖 exe → `autostart on`。直接 `autostart on` 也会尝试热替换，
    但旧进程仍占用副本文件时会**静默沿用旧版**，看起来升级成功其实没换。换完用
-   `.\workbuddy-pet.exe --version` 确认版本号变了。
+   `.\ai-desktop-pet.exe --version` 确认版本号变了。
 7. **支持范围**：Windows 10/11 **x64**；设备仅 Note 4（`zectrix-s3-epaper-4.2`，400×300），**不支持 Note 4C**；
    固件 3.7.5（`zectrix-sdk` 0.2.0 配套），3.7.2 实测可连。不需要管理员权限，不需要极趣云 API Key。
-8. **PowerShell 里带空格的路径要 `&`**：`& "C:\路径\workbuddy-pet.exe" check`，直接写路径会被当成字符串。
+8. **PowerShell 里带空格的路径要 `&`**：`& "C:\路径\ai-desktop-pet.exe" check`，直接写路径会被当成字符串。
    用 `%LOCALAPPDATA%` 这类 cmd 变量也会报「无法加载模块」，PowerShell 里写 `$env:LOCALAPPDATA`。
 9. **语音输入要自己装 Python（可选）**：设备录音只是音频，转文字发生在本机，需要 Python 3.12 +
    `faster-whisper`（装不上时自动回退 `openai-whisper`）。不装也能正常用，只是长按确认键录音后转不出字。
@@ -530,7 +530,7 @@ cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
    $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
    & $py -m pip install faster-whisper     # 推荐：快 4～8 倍，自带 VAD
    & $py -m pip install openai-whisper     # 可选：faster-whisper 缺失时的回退
-   .\workbuddy-pet.exe voice doctor        # 首次会下载 large-v3-turbo（约 1.5 GB）
+   .\ai-desktop-pet.exe voice doctor        # 首次会下载 large-v3-turbo（约 1.5 GB）
    ```
 
    模型默认 `large-v3-turbo`（中文明显好于 small）。GPU 走 CUDA fp16，显存不够或 cuDNN 不匹配时
@@ -543,10 +543,10 @@ cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
 | --- | --- |
 | 日志反复「没有发现可用设备」，IP 没变 | 设备已从 Wi-Fi 下线：`ping <IP>` 与 `arp -a` 都查不到就确认了，去开「待机保持 Wi-Fi」 |
 | 「设备忙碌」，且只出现一次、重连即成功 | 正常：固件释放租约要 8 秒。要手动推图先 `autostart off` |
-| 「设备忙碌」连续多次、间隔 15→30→45→60 秒递增 | 旧版可能同时跑了两份守护。`tasklist \| findstr workbuddy-pet` 看到两个 `watch` 就是它，升级到最新版 |
+| 「设备忙碌」连续多次、间隔 15→30→45→60 秒递增 | 旧版可能同时跑了两份守护。`tasklist \| findstr ai-desktop-pet` 看到两个 `watch` 就是它，升级到最新版 |
 | 守护在跑、看门狗「已停止」 | 重跑 `autostart on`；hook 触发时也会补 |
 | 升级后功能没变 | 副本被旧进程占用导致沿用旧版：`autostart off` → 覆盖 exe → `autostart on`，再比对 SHA256 |
-| PowerShell 报「意外的标记」 | 带空格/引号的路径不能当命令，用 `& "完整路径\workbuddy-pet.exe"` 或先 `cd` |
+| PowerShell 报「意外的标记」 | 带空格/引号的路径不能当命令，用 `& "完整路径\ai-desktop-pet.exe"` 或先 `cd` |
 | 长按确认没反应 | 设备未被占用（任务已结束、已交还），或当前画面是待办通知（固件会当成完成待办） |
 | 按 ↓ 进不了总结 | 只有「完成」态且这一轮有回复才可翻页；`summary off` 也会关掉。用 `summary show` 看本地能不能取到
 | 第二次按确认没发送 | 多半是焦点被别的窗口抢了：屏幕上会显示「发送失败：…」，点一下 WorkBuddy 再按一次；文字仍在输入框
@@ -560,16 +560,16 @@ cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
 
 ## 数据与卸载
 
-设置、任务记录、录音与日志都在 `%LOCALAPPDATA%\zectrix-workbuddy-pet\`（含 `state.json`、
+设置、任务记录、录音与日志都在 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\`（含 `state.json`、
 `watch.log`、`out\recordings\`）。程序不写注册表、不装服务，删掉这个目录就等于卸干净。
 
 ```powershell
-cd "$env:LOCALAPPDATA\zectrix-workbuddy-pet\bin"
-.\workbuddy-pet.exe autostart off   # 停看门狗与守护、删自启项与计划任务
+cd "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\bin"
+.\ai-desktop-pet.exe autostart off   # 停看门狗与守护、删自启项与计划任务
 ```
 
 `off` 的顺序是先停看门狗再停守护（反了会被 10 秒内补回来），0.4.4 起还会 `schtasks /end` +
-`/delete` 掉计划任务。跑完删掉 `%LOCALAPPDATA%\zectrix-workbuddy-pet` 即完全清干净。
+`/delete` 掉计划任务。跑完删掉 `%LOCALAPPDATA%\zectrix-ai-desktop-pet` 即完全清干净。
 升级则不用卸载：设置与任务记录都在 `state.json` 里保留。
 
 ## 开发

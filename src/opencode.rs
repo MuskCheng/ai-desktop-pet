@@ -28,6 +28,9 @@ pub struct OcSession {
     pub outcome: String,
     /// 这一行最后更新时间（毫秒）。
     pub updated_at: i64,
+    /// 该会话累计消耗的 token（input + output + reasoning + cache read/write）。
+    /// 库里没有上下文窗口大小，所以只报用量，不编造「使用率」百分比。
+    pub tokens: u32,
 }
 
 /// 一条待确认的权限请求。
@@ -72,7 +75,10 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
     let since_ms = (at - window_secs) * 1000;
     let sql = "select id, coalesce(project_id,''), coalesce(title,''), coalesce(directory,''),
                       coalesce(time_busy,0), coalesce(time_idle,0),
-                      coalesce(idle_outcome,''), coalesce(time_updated,0)
+                      coalesce(idle_outcome,''), coalesce(time_updated,0),
+                      coalesce(tokens_input,0), coalesce(tokens_output,0),
+                      coalesce(tokens_reasoning,0), coalesce(tokens_cache_read,0),
+                      coalesce(tokens_cache_write,0)
                from session_v2
                where parent_id is null and coalesce(time_updated,0) >= ?1
                order by time_updated desc limit 12";
@@ -89,9 +95,17 @@ pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -
             idle_at: r.get(5)?,
             outcome: r.get(6)?,
             updated_at: r.get(7)?,
+            tokens: sum_tokens(&[
+                r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?,
+            ]),
         })
     });
     rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+/// 五项 token 相加，负数（脏数据）按 0 计，避免 u32 转换翻车。
+fn sum_tokens(parts: &[i64]) -> u32 {
+    parts.iter().map(|&n| n.max(0) as u32).sum()
 }
 
 /// 所有还没被处理掉的权限请求。opencode 处理完就会把行删掉。
@@ -253,6 +267,7 @@ mod tests {
             idle_at: (T0 + idle) * 1000,
             outcome: "succeeded".into(),
             updated_at: (T0 + updated) * 1000,
+            tokens: 0,
         }
     }
 
@@ -290,6 +305,11 @@ mod tests {
         let (status, detail) = classify(&s, &p, T0 + 1180, 3600).unwrap();
         assert_eq!(status, Status::Waiting);
         assert!(detail.contains("rm -rf build"), "{detail}");
+    }
+
+    #[test]
+    fn token_sum_ignores_negative_parts() {
+        assert_eq!(sum_tokens(&[100, 20, 0, 3000, -5]), 3120);
     }
 
     #[test]

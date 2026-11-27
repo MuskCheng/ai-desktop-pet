@@ -311,6 +311,10 @@ pub struct Model {
     pub ctx_used: Option<u32>,
     #[serde(default)]
     pub ctx_size: Option<u32>,
+    /// opencode 当前会话累计消耗的 token。和 ctx_used 分开存：WorkBuddy 每拍
+    /// 都会重写 ctx_used，混用会被清掉；这里只由 opencode 采样更新。
+    #[serde(default)]
+    pub opencode_tokens: Option<u32>,
     /// 底部花絮短语。优先用推送时刻从 WorkBuddy 界面读到的真花絮
     /// （见 `set_live_quip`）；读不到时退回内置短语池轮换。
     #[serde(default)]

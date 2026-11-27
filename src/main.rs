@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
-use workbuddy_pet::{
+use ai_desktop_pet::{
     device, layout,
     model::{Event as TaskEvent, Model, Settings as PetSettings, Status, Task},
     raster::{self, Fonts},
@@ -29,17 +29,38 @@ fn data_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    let dir = base.join("zectrix-workbuddy-pet");
-    // 从早期 workbuddy-pet 版本升级上来时把状态搬过来（只复制、不删源），
-    // 这样任务历史与设置不会因为换目录而丢。已有新目录就不动。
+    let dir = base.join("zectrix-ai-desktop-pet");
+    // 从更名前的 zectrix-workbuddy-pet 升级上来时把用户数据搬过来（只复制、不删源），
+    // 这样设置、任务历史与录音不会因为换目录而丢。已有新目录就不动。
     if !dir.join("state.json").exists() {
-        let old = base.join("zectrix-workbuddy-pet").join("state.json");
-        if old.is_file() {
+        let old = base.join("zectrix-workbuddy-pet");
+        if old.join("state.json").is_file() {
             let _ = std::fs::create_dir_all(&dir);
-            let _ = std::fs::copy(&old, dir.join("state.json"));
+            let _ = std::fs::copy(old.join("state.json"), dir.join("state.json"));
+            copy_dir_best_effort(
+                &old.join("out").join("recordings"),
+                &dir.join("out").join("recordings"),
+            );
         }
     }
     dir
+}
+
+/// 递归复制旧目录里的用户数据（目前是录音）；失败不影响主流程。
+fn copy_dir_best_effort(from: &Path, to: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(to);
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_dir_best_effort(&src, &dst);
+        } else if src.is_file() {
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
 }
 
 fn state_path() -> PathBuf {
@@ -86,7 +107,7 @@ fn workbuddy_running() -> bool {
 /// 豆包工作窗口还在不在。只看窗口标题，不建可访问性树（几毫秒）。
 /// 用户可能只开豆包、不开 WorkBuddy：待命和占用都不能只认 WorkBuddy 进程。
 fn doubao_running() -> bool {
-    workbuddy_pet::uia::window_title_matching("豆包工作").is_some()
+    ai_desktop_pet::uia::window_title_matching("豆包工作").is_some()
 }
 
 fn startup_dir() -> Option<PathBuf> {
@@ -101,7 +122,7 @@ fn startup_dir() -> Option<PathBuf> {
 }
 
 fn autostart_entry() -> Option<PathBuf> {
-    startup_dir().map(|d| d.join("zectrix-workbuddy-pet.vbs"))
+    startup_dir().map(|d| d.join("zectrix-ai-desktop-pet.vbs"))
 }
 
 fn watch_script() -> PathBuf {
@@ -111,7 +132,7 @@ fn watch_script() -> PathBuf {
 /// 自启、计划任务统一指向这份副本：`target\release` 会被 `cargo clean` 抹掉，
 /// 拿构建目录当安装目录，早晚会出现「自启项还在、exe 没了」的静默失效。
 fn guard_bin() -> PathBuf {
-    data_dir().join("bin").join("workbuddy-pet.exe")
+    data_dir().join("bin").join("ai-desktop-pet.exe")
 }
 
 fn heartbeat_path() -> PathBuf {
@@ -207,7 +228,7 @@ fn pid_is_ours(pid: u32) -> bool {
     };
     String::from_utf8_lossy(&out.stdout)
         .to_ascii_lowercase()
-        .contains("workbuddy-pet.exe")
+        .contains("ai-desktop-pet.exe")
 }
 
 #[cfg(not(windows))]
@@ -243,7 +264,7 @@ fn claim_instance() -> bool {
             return true;
         }
         let Ok(handle) = (unsafe {
-            CreateMutexW(None, BOOL(1), w!("Local\\zectrix-workbuddy-pet-daemon"))
+            CreateMutexW(None, BOOL(1), w!("Local\\zectrix-ai-desktop-pet-daemon"))
         }) else {
             return false;
         };
@@ -352,7 +373,54 @@ fn detach(cmd: &mut std::process::Command) {
 
 /// 承载看门狗的计划任务名。
 #[cfg(windows)]
-const TASK_NAME: &str = "zectrix-workbuddy-pet";
+const TASK_NAME: &str = "zectrix-ai-desktop-pet";
+
+/// 更名前的安装标识。升级时若不清掉，旧自启项/计划任务每分钟还会拉起旧看门狗，
+/// 新旧两份守护用不同互斥体、抢同一台设备——屏幕上就是「连上又断开」。
+#[cfg(windows)]
+const LEGACY_TASK_NAME: &str = "zectrix-workbuddy-pet";
+#[cfg(windows)]
+const LEGACY_EXE_NAME: &str = "workbuddy-pet.exe";
+
+/// 清掉旧版自启项、计划任务与进程。幂等，只在 autostart on/off 里调用。
+#[cfg(windows)]
+fn legacy_cleanup() {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if let Some(dir) = startup_dir() {
+        let old = dir.join("zectrix-workbuddy-pet.vbs");
+        if old.is_file() {
+            let _ = std::fs::remove_file(&old);
+            println!("已移除旧版自启项：{}", old.display());
+        }
+    }
+    let _ = powershell(&format!(
+        "Stop-ScheduledTask -TaskName '{LEGACY_TASK_NAME}' -ErrorAction SilentlyContinue; \
+         Unregister-ScheduledTask -TaskName '{LEGACY_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue"
+    ));
+    let _ = schtasks(&["/end", "/tn", LEGACY_TASK_NAME]);
+    let _ = schtasks(&["/delete", "/tn", LEGACY_TASK_NAME, "/f"]);
+
+    // 旧守护/看门狗还在跑时会继续占着设备；先停掉再装新的。
+    let out = std::process::Command::new("tasklist")
+        .args(["/NH", "/FI", &format!("IMAGENAME eq {LEGACY_EXE_NAME}")])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    if let Ok(out) = out {
+        for pid in String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .filter_map(|pid| pid.parse::<u32>().ok())
+        {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/f", "/pid", &pid.to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+            println!("已结束旧版进程 pid {pid}");
+        }
+    }
+}
 
 /// 任务注册成功后落的标记。判断「有没有装过任务」只读这个文件，不再去调
 /// `schtasks /query`：那个调用在受限环境里会被安全策略拦掉，连调用者一起终止，
@@ -395,7 +463,7 @@ fn powershell(script: &str) -> std::io::Result<std::process::Output> {
 
 /// 隐藏启动脚本：让看门狗在没有窗口的情况下跑起来。
 ///
-/// 任务计划直接执行 `workbuddy-pet.exe`（控制台子系统）会**必然**分配一个控制台
+/// 任务计划直接执行 `ai-desktop-pet.exe`（控制台子系统）会**必然**分配一个控制台
 /// 窗口——用户正看着屏幕，突然弹出一个黑框写着「看门狗已启动」，这不能接受。
 /// 任务计划本身没有「隐藏窗口」选项，只能借 `wscript.exe`：它是 GUI 子系统，
 /// 不建控制台，再用 `WScript.Shell.Run(cmd, 0, False)` 以窗口样式 0 启动 cmd。
@@ -418,7 +486,7 @@ fn write_hidden_launcher(exe: &Path) -> Result<PathBuf> {
     // 全部用 ASCII：.vbs 由 wscript 按系统代码页读，写 UTF-8 中文注释会变乱码。
     // 引号一律用 Chr(34) 拼，避免 VBS 字符串与 shell 引号互相打架。
     let script = format!(
-        "' generated by workbuddy-pet: launch the watchdog without a console window\r\n\
+        "' generated by ai-desktop-pet: launch the watchdog without a console window\r\n\
          Dim sh, cmd\r\n\
          Set sh = CreateObject(\"WScript.Shell\")\r\n\
          cmd = \"cmd /c \" & Chr(34) & Chr(34) & \"{}\" & Chr(34) & \" supervise --managed >> \" & Chr(34) & \"{}\" & Chr(34) & \" 2>&1\" & Chr(34)\r\n\
@@ -578,7 +646,10 @@ fn copy_with_retry(from: &Path, to: &Path, budget: std::time::Duration) -> std::
 }
 
 fn write_autostart(target: Option<&str>) -> Result<()> {
-    let current = std::env::current_exe().context("无法定位 workbuddy-pet.exe")?;
+    // 先清旧版残留，否则它和新版用不同互斥体，会两份一起抢设备。
+    #[cfg(windows)]
+    legacy_cleanup();
+    let current = std::env::current_exe().context("无法定位 ai-desktop-pet.exe")?;
     let log = data_dir().join("watch.log");
     std::fs::create_dir_all(data_dir())?;
     // 旧版本用 watch.cmd + stopped.flag 做自愈，现在由看门狗接管，删掉以免残留生效。
@@ -605,7 +676,7 @@ fn write_autostart(target: Option<&str>) -> Result<()> {
             Err(e) if installed.is_file() => {
                 // 进程刚被杀时映像还要一会儿才释放，重试也没成功就沿用旧副本。
                 eprintln!("无法覆盖已安装副本（{e}），继续使用 {}", installed.display());
-                eprintln!("要换版本：先 `workbuddy-pet autostart off`，再执行一次 on。");
+                eprintln!("要换版本：先 `ai-desktop-pet autostart off`，再执行一次 on。");
                 exe = installed.clone();
             }
             Err(e) => {
@@ -618,7 +689,7 @@ fn write_autostart(target: Option<&str>) -> Result<()> {
     // 登录时拉起的是**看门狗**而不是守护本身：看门狗常驻，发现守护不在就补一份，
     // 所以守护被结束、或被更新覆盖后，不用等下一次登录就能回来。
     let vbs = format!(
-        "' Generated by \"workbuddy-pet autostart on\": start the watchdog hidden at login.\r\n\
+        "' Generated by \"ai-desktop-pet autostart on\": start the watchdog hidden at login.\r\n\
          CreateObject(\"WScript.Shell\").Run \"\"\"{}\"\" supervise\", 0, False\r\n",
         exe.display()
     );
@@ -649,6 +720,8 @@ fn write_autostart(target: Option<&str>) -> Result<()> {
 }
 
 fn clear_autostart() -> Result<()> {
+    #[cfg(windows)]
+    legacy_cleanup();
     // 先删计划任务：它每分钟就会再起一份看门狗，先停进程等于白停。
     #[cfg(windows)]
     if task_installed() {
@@ -1243,7 +1316,7 @@ fn cmd_voice(args: &Args) -> Result<()> {
 /// 豆包状态推送：`doubao push --session <id> --status working|done|... [--title 标题]`
 /// 脚本/Web 后台都走同一个 inbox，守护下一拍（≤2 秒）就能上屏。
 fn cmd_doubao(args: &Args) -> Result<()> {
-    use workbuddy_pet::doubao::{append_push, inbox_path, read_inbox, title_session, Push};
+    use ai_desktop_pet::doubao::{append_push, inbox_path, read_inbox, title_session, Push};
     let path = inbox_path(&data_dir());
     match args.get("arg0").unwrap_or("status") {
         "push" | "set" => {
@@ -1299,14 +1372,14 @@ fn cmd_opencode(args: &Args) -> Result<()> {
     match args.get("arg0").unwrap_or("status") {
         "status" | "sessions" => {
             let at = now();
-            let path = workbuddy_pet::opencode::db_path();
+            let path = ai_desktop_pet::opencode::db_path();
             match &path {
                 Some(p) => println!("数据库：{}", p.display()),
                 None => println!("数据库：找不到（可能没装 opencode）"),
             }
-            if let Some(conn) = workbuddy_pet::opencode::open_db() {
-                let sessions = workbuddy_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
-                let perms = workbuddy_pet::opencode::pending_permissions(&conn);
+            if let Some(conn) = ai_desktop_pet::opencode::open_db() {
+                let sessions = ai_desktop_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
+                let perms = ai_desktop_pet::opencode::pending_permissions(&conn);
                 println!(
                     "最近 24 小时：{} 个顶层会话，{} 条待批权限",
                     sessions.len(),
@@ -1321,7 +1394,7 @@ fn cmd_opencode(args: &Args) -> Result<()> {
                     } else {
                         &s.title
                     };
-                    match workbuddy_pet::opencode::classify(s, &perms, at, 24 * 3600) {
+                    match ai_desktop_pet::opencode::classify(s, &perms, at, 24 * 3600) {
                         Some((status, detail)) => {
                             let tail = if detail.is_empty() {
                                 String::new()
@@ -1335,7 +1408,7 @@ fn cmd_opencode(args: &Args) -> Result<()> {
                 }
                 println!(
                     "库文件 90 秒内动过：{}",
-                    if workbuddy_pet::opencode::recently_active(90) {
+                    if ai_desktop_pet::opencode::recently_active(90) {
                         "是"
                     } else {
                         "否"
@@ -1548,15 +1621,15 @@ async fn scan_and_report(
     let (mut events, mut changed) = scan_into(model, watcher);
     // 豆包推送：外部脚本/Web 后台把状态写进 inbox，这里转成统一事件。
     // 只读增量（last_seq），守护重启不会重放旧推送。
-    let inbox_path = workbuddy_pet::doubao::inbox_path(&data_dir());
-    if let Ok(inbox) = workbuddy_pet::doubao::read_inbox(&inbox_path) {
+    let inbox_path = ai_desktop_pet::doubao::inbox_path(&data_dir());
+    if let Ok(inbox) = ai_desktop_pet::doubao::read_inbox(&inbox_path) {
         let tick = now();
         let mut max_seq = inbox.last_seq;
         for push in &inbox.pushes {
             if push.seq <= inbox.last_seq {
                 continue;
             }
-            match workbuddy_pet::doubao::to_event(push, tick) {
+            match ai_desktop_pet::doubao::to_event(push, tick) {
                 Ok(ev) => {
                     let keep = ev.clone();
                     if model.apply(ev, "doubao", tick).unwrap_or(false) {
@@ -1569,7 +1642,7 @@ async fn scan_and_report(
             }
         }
         if max_seq > inbox.last_seq {
-            if let Err(e) = workbuddy_pet::doubao::acknowledge(&inbox_path, max_seq) {
+            if let Err(e) = ai_desktop_pet::doubao::acknowledge(&inbox_path, max_seq) {
                 eprintln!("[豆包] 确认推送失败：{e}");
             }
         }
@@ -1746,11 +1819,12 @@ fn track_doubao(
     store: &mut Store,
     track: &mut Option<DoubaoTrack>,
 ) -> DoubaoOutcome {
-    let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
-        // 窗口不在了：这一拍读不到任何会话，按「全部未确认」处理，别谎报在跑。
+    let Some(count) = ai_desktop_pet::uia::descendant_count("豆包工作") else {
+        // 窗口不在了（用户已退出豆包）：任何豆包状态都无从核实，立即撤下，
+        // 不再用「未确认」占着屏幕 30 分钟。
         *track = None;
-        let notify = reconcile_doubao(model, store, None, now());
-        return DoubaoOutcome { changed: !notify.is_empty(), notify };
+        let changed = retire_doubao(model, store);
+        return DoubaoOutcome { changed, notify: Vec::new() };
     };
 
     let at = now();
@@ -1786,9 +1860,9 @@ fn track_doubao(
 
     // 会话名优先取前台标题（此时用户正看着），退而求其次读窗口自己的标题；
     // 两个都拿不到就沿用上次的名字。
-    let title = workbuddy_pet::uia::foreground_title()
+    let title = ai_desktop_pet::uia::foreground_title()
         .filter(|t| t.contains("豆包工作"))
-        .or_else(|| workbuddy_pet::uia::window_title_matching("豆包工作"));
+        .or_else(|| ai_desktop_pet::uia::window_title_matching("豆包工作"));
     let session = title
         .map(|t| {
             t.split(" - 豆包工作")
@@ -1978,11 +2052,19 @@ fn track_opencode(
             return DoubaoOutcome::default();
         }
     }
-    let Some(conn) = workbuddy_pet::opencode::open_db() else {
+    let Some(conn) = ai_desktop_pet::opencode::open_db() else {
         return DoubaoOutcome::default();
     };
-    let sessions = workbuddy_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
-    let permissions = workbuddy_pet::opencode::pending_permissions(&conn);
+    let sessions = ai_desktop_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
+    let permissions = ai_desktop_pet::opencode::pending_permissions(&conn);
+    // 左下角 opencode 的 token 用量：取最近更新的顶层会话累计值。库里没有
+    // 上下文窗口大小，只报用量；没采样到会话时保留上次的值，别让 WorkBuddy
+    // 每拍清 ctx_used 把它一起抹掉。
+    if let Some(s) = sessions.first() {
+        if s.tokens > 0 {
+            model.opencode_tokens = Some(s.tokens);
+        }
+    }
     // 24 小时只用来圈候选；这一轮还算不算「刚结束」，跟豆包同一个宽限期：
     // 完成态超过 idle-grace 就不再上屏，免得旧任务一直挂在三行里。
     let grace = store.idle_grace().max(60);
@@ -1996,7 +2078,7 @@ fn track_opencode(
 
     for (i, session) in sessions.iter().enumerate() {
         let Some((status, detail)) =
-            workbuddy_pet::opencode::classify(session, &permissions, at, grace)
+            ai_desktop_pet::opencode::classify(session, &permissions, at, grace)
         else {
             continue;
         };
@@ -2026,7 +2108,7 @@ fn track_opencode(
             title: title.clone(),
             detail: detail.clone(),
             progress: None,
-            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
             progress_steps: None,
             agent: "opencode".into(),
             summary: String::new(),
@@ -2065,7 +2147,7 @@ fn track_opencode(
 /// opencode 最近还在动（库里 90 秒内有过写入）：CLI 或桌面端任意一端在用。
 /// 进程名在 CLI / 桌面端 / node 启动三种形态下都不一样，读库文件时间最稳。
 fn opencode_running() -> bool {
-    workbuddy_pet::opencode::recently_active(90)
+    ai_desktop_pet::opencode::recently_active(90)
 }
 
 /// 取某个豆包会话最新的那条指定状态记录（响铃/提醒要用它的 id 算指纹）。
@@ -2087,14 +2169,38 @@ fn latest_task_of(model: &Model, source: &str, session: &str, status: Status) ->
         .cloned()
 }
 
+/// 豆包窗口已经不在（用户退出/关闭程序）：这时读不到任何会话，它的状态也
+/// 无从核实。旧做法是把记录标成「未确认」再留 30 分钟——人都退出了，屏上还
+/// 挂着「后台运行 · 未确认」就是误报。直接撤下所有活跃豆包记录，不响铃、不兜底。
+fn retire_doubao(model: &mut Model, store: &mut Store) -> bool {
+    let before = model.tasks.len();
+    model.tasks.retain(|t| !(t.source == "doubao" && t.status().active()));
+    if model.tasks.len() == before {
+        return false;
+    }
+    if model
+        .selected
+        .as_ref()
+        .is_some_and(|key| !model.tasks.iter().any(|t| &t.key() == key))
+    {
+        model.selected = None;
+    }
+    store.model = model.clone();
+    if let Err(e) = save_store(store) {
+        eprintln!("配置保存失败: {e}");
+    }
+    println!("[豆包] 窗口已退出，撤下 {} 条未核实记录", before - model.tasks.len());
+    true
+}
+
 /// 后台未确认标注（与 model 层同一份文案，屏幕渲染也按它判定）。
-const UNCONFIRMED: &str = workbuddy_pet::model::UNCONFIRMED_SUFFIX;
+const UNCONFIRMED: &str = ai_desktop_pet::model::UNCONFIRMED_SUFFIX;
 /// 后台读数最多保留这么久，超过就当这条记录已经没法核实，交给闲置退场规则。
-const UNCONFIRMED_SECS: i64 = workbuddy_pet::model::UNCONFIRMED_SECS;
+const UNCONFIRMED_SECS: i64 = ai_desktop_pet::model::UNCONFIRMED_SECS;
 
 fn doubao_event(session: &str, status: Status, detail: &str, at: i64) -> TaskEvent {
     TaskEvent {
-        task_id: workbuddy_pet::doubao::task_id(session),
+        task_id: ai_desktop_pet::doubao::task_id(session),
         thread_id: Some(session.to_string()),
         // 毫秒级：手动推送的 seq 是毫秒时间戳，用秒会被它们按大小压住。
         seq: at.max(1) as u64 * 1000,
@@ -2102,7 +2208,7 @@ fn doubao_event(session: &str, status: Status, detail: &str, at: i64) -> TaskEve
         title: session.to_string(),
         detail: detail.to_string(),
         progress: None,
-        progress_source: workbuddy_pet::model::ProgressSource::Agent,
+        progress_source: ai_desktop_pet::model::ProgressSource::Agent,
         progress_steps: None,
         agent: "豆包工作".into(),
         summary: String::new(),
@@ -2587,7 +2693,7 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             title: "整理知识库索引".into(),
             detail: "正在读取索引文件".into(),
             progress: None,
-            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
             progress_steps: None,
             agent: "WorkBuddy".into(),
             summary: String::new(),
@@ -2604,7 +2710,7 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             title: "整理阅读笔记".into(),
             detail: "已整理 3 条阅读线索".into(),
             progress: None,
-            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_source: ai_desktop_pet::model::ProgressSource::Agent,
             progress_steps: None,
             agent: "豆包工作".into(),
             summary: String::new(),
@@ -2685,9 +2791,9 @@ fn cmd_skin(args: &Args) -> Result<()> {
                     s.desc()
                 );
             }
-            println!("\n切换：workbuddy-pet skin set <id>");
+            println!("\n切换：ai-desktop-pet skin set <id>");
             println!("设备上：长按上/下键挨个换（设备正在显示宠物时即可，换完立刻上屏并记住）");
-            println!("临时试看：workbuddy-pet preview --demo working --skin <id> --out <路径>");
+            println!("临时试看：ai-desktop-pet preview --demo working --skin <id> --out <路径>");
             Ok(())
         }
         "current" | "now" => {
@@ -2697,7 +2803,7 @@ fn cmd_skin(args: &Args) -> Result<()> {
         "set" => {
             let id = pos
                 .get(1)
-                .context("用法：workbuddy-pet skin set <pixel|abacus|fortune|astro>")?;
+                .context("用法：ai-desktop-pet skin set <pixel|abacus|fortune|astro>")?;
             set_skin(id)
         }
         other => set_skin(other),
@@ -2788,7 +2894,7 @@ fn set_skin(value: &str) -> Result<()> {
     store.skin_explicit = true;
     save_store(&store)?;
     println!("已切换造型：{}（{}）", skin.name(), skin.id());
-    println!("守护下一帧自动生效；想立刻看一次：workbuddy-pet push --demo working");
+    println!("守护下一帧自动生效；想立刻看一次：ai-desktop-pet push --demo working");
     Ok(())
 }
 
@@ -3074,11 +3180,11 @@ async fn cmd_init(args: &Args) -> Result<()> {
     if confirm("  登录 Windows 时自动在后台运行？") {
         write_autostart(target.as_deref())?;
     } else {
-        println!("  已跳过；之后可运行 `workbuddy-pet autostart on --target <IP>`");
+        println!("  已跳过；之后可运行 `ai-desktop-pet autostart on --target <IP>`");
     }
 
     println!(
-        "\n初始化结束。日常使用：`workbuddy-pet watch{}`",
+        "\n初始化结束。日常使用：`ai-desktop-pet watch{}`",
         target.map(|t| format!(" --target {t}")).unwrap_or_default()
     );
     Ok(())
@@ -3832,12 +3938,12 @@ fn spawn_web(args: &Args) {
     let port = match args.get("web-port") {
         Some(v) if v == "0" => return,
         Some(v) => match v.parse::<u16>() { Ok(p) => p, Err(_) => 18765 },
-        None => workbuddy_pet::web::DEFAULT_PORT,
+        None => ai_desktop_pet::web::DEFAULT_PORT,
     };
     let state = state_path();
     let dir = data_dir();
     tokio::spawn(async move {
-        if let Err(e) = workbuddy_pet::web::serve(port, state, dir).await {
+        if let Err(e) = ai_desktop_pet::web::serve(port, state, dir).await {
             eprintln!("[web] 管理后台启动失败（不影响宠物跟随）: {e}");
         }
     });
@@ -4009,29 +4115,29 @@ fn usage() {
         r#"ZECTRIX Note 4 像素宠物（WorkBuddy 版）
 
 用法：
-  workbuddy-pet init    [--target IP|ID]                           首次使用引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
-  workbuddy-pet preview [--demo <状态>] [--out 路径] [--frame N] [--session <ID>] [--skin <id>]
+  ai-desktop-pet init    [--target IP|ID]                           首次使用引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
+  ai-desktop-pet preview [--demo <状态>] [--out 路径] [--frame N] [--session <ID>] [--skin <id>]
                                                           渲染 400×300 预览，不连设备（--session 只看该会话）
-  workbuddy-pet scene   [--demo <状态>]                            打印布局 JSON（调试用）
-  workbuddy-pet sessions                                           列出可跟随的本机会话、状态与清单进度
-  workbuddy-pet skin     list|set <id>|current                        查看/切换 Buddy 图鉴造型（守护下一帧生效）
-  workbuddy-pet summary  [on|off|show]                             任务完成后在设备上翻页看总结；show 预览分页
-  workbuddy-pet check   [--target IP|ID]                           只核对设备，不推画面
-  workbuddy-pet sound   --status waiting|done [--target IP|ID] [--volume 0-100]
+  ai-desktop-pet scene   [--demo <状态>]                            打印布局 JSON（调试用）
+  ai-desktop-pet sessions                                           列出可跟随的本机会话、状态与清单进度
+  ai-desktop-pet skin     list|set <id>|current                        查看/切换 Buddy 图鉴造型（守护下一帧生效）
+  ai-desktop-pet summary  [on|off|show]                             任务完成后在设备上翻页看总结；show 预览分页
+  ai-desktop-pet check   [--target IP|ID]                           只核对设备，不推画面
+  ai-desktop-pet sound   --status waiting|done [--target IP|ID] [--volume 0-100]
                                                           只播放一次提示音
-  workbuddy-pet quip                                       看一眼此刻从 WorkBuddy 界面读到的花絮（诊断用）
-  workbuddy-pet push    [--demo <状态>] [--target IP|ID] [--format gray16|gray4|mono]
+  ai-desktop-pet quip                                       看一眼此刻从 WorkBuddy 界面读到的花絮（诊断用）
+  ai-desktop-pet push    [--demo <状态>] [--target IP|ID] [--format gray16|gray4|mono]
                                                           单次推送后立即断开
-  workbuddy-pet run     [--target IP|ID] [--format F] [--volume 0-100] [--no-sound] [--no-animation]
+  ai-desktop-pet run     [--target IP|ID] [--format F] [--volume 0-100] [--no-sound] [--no-animation]
                                                           常驻：跟随状态、按键翻页、提示音
-  workbuddy-pet watch   [--target IP|ID] [--idle-grace 秒]         守护：WorkBuddy 一启动就待命，有任务才占用设备，
+  ai-desktop-pet watch   [--target IP|ID] [--idle-grace 秒]         守护：WorkBuddy 一启动就待命，有任务才占用设备，
                                                           任务结束 5 分钟内没有新任务即交还并回到待命
-  workbuddy-pet autostart on|off|status [--target IP|ID]           开机自启 + 看门狗；on 会装一份副本到数据目录、
+  ai-desktop-pet autostart on|off|status [--target IP|ID]           开机自启 + 看门狗；on 会装一份副本到数据目录、
                                                           立刻启动看门狗（不依赖下次登录），并写自启项
-  workbuddy-pet ensure  [--verbose]                                看门狗入口：WorkBuddy 在跑、守护不在跑就拉起；
+  ai-desktop-pet ensure  [--verbose]                                看门狗入口：WorkBuddy 在跑、守护不在跑就拉起；
                                                           幂等，可安全重复调用
-  workbuddy-pet where                                              显示数据与配置路径
-  workbuddy-pet forget                                             删除本机状态缓存
+  ai-desktop-pet where                                              显示数据与配置路径
+  ai-desktop-pet forget                                             删除本机状态缓存
 
 状态：working / waiting / done / error / stopped / unknown / idle
   演示状态带「演示」标记，不写入任务历史，也不代表真实任务进度。
@@ -4049,7 +4155,7 @@ async fn main() {
     let cmd = args.cmd.clone();
     // `--version` / `-V`：只打版本号，别掉进 usage 分支。
     if args.cmd == "version" || args.cmd == "-V" || args.has("version") {
-        println!("workbuddy-pet {}", env!("CARGO_PKG_VERSION"));
+        println!("ai-desktop-pet {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     let result = match cmd.as_str() {
@@ -4075,8 +4181,8 @@ async fn main() {
             let port = args
                 .get("port")
                 .and_then(|v| v.parse::<u16>().ok())
-                .unwrap_or(workbuddy_pet::web::DEFAULT_PORT);
-            workbuddy_pet::web::serve(port, state_path(), data_dir()).await
+                .unwrap_or(ai_desktop_pet::web::DEFAULT_PORT);
+            ai_desktop_pet::web::serve(port, state_path(), data_dir()).await
         }
         "uia" | "tree" => {
             // 诊断用：把窗口的可访问性树打出来，定位输入框与发送按钮。
@@ -4168,7 +4274,7 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use workbuddy_pet::model::ProgressSource;
+    use ai_desktop_pet::model::ProgressSource;
 
     #[test]
     fn a_future_timestamp_does_not_pin_the_device() {
