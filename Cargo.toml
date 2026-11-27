@@ -1,9 +1,9 @@
 [package]
 name = "workbuddy-pet"
-version = "0.6.19"
+version = "0.6.20"
 edition = "2021"
 license = "MIT"
-description = "ZECTRIX Note 4 像素宠物：WorkBuddy 与豆包工作双 Agent 同屏跟随，内嵌 Web 管理后台，经 zectrix-sdk 局域网直连推送"
+description = "ZECTRIX Note 4 像素宠物：WorkBuddy、豆包工作与 opencode 三 Agent 同屏跟随，内嵌 Web 管理后台，经 zectrix-sdk 局域网直连推送"
 repository = "https://github.com/MuskCheng/zectrix-workbuddy-pet"
 readme = "README.md"
 keywords = ["zectrix", "eink", "workbuddy", "pet"]

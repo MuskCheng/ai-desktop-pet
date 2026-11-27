@@ -243,7 +243,7 @@ workbuddy-pet forget                             删除本机状态缓存
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
 `latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 小豆（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属；
-`opencode` 小码是 opencode 专属，照它的应用图标画的方块码灵——黑色圆角方块、一像素白框、
+`opencode` 小码是 opencode 专属，照它的应用图标画的方块码灵——黑色圆角方块、两像素粗的白框、
 框内黑屏跑 `>` 与光标，胸口缩印同款白框。后两套都不在猫的循环里。`skin list` 看全部，`skin set astro` 或
 `skin set 星际喵` 切换，`skin current` 查当前。`skin set doubao` / `skin set opencode` 会被拒绝——
 那是各自 Agent 的造型，只能去 Web 后台按 Agent 给它选。
@@ -260,6 +260,8 @@ v0.6.0 起豆包有独立造型「小豆」（`doubao`）：照官方形象画�
 v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、不加装饰，直接按它的应用图标
 （黑方块 + 白框 + 深色屏）画；状态全靠屏幕里的符号表达——工作时 `>` 与闪动的光标、
 等待时问号、完成时一个勾、被打断时熄成一条线。同样在 Web 后台 → Agent 外观 → opencode 里选。
+v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、完成星光、出错汗滴和胸口指示灯，
+三只同屏缩到 1 倍点阵时轮廓也不再丢。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。

@@ -589,25 +589,30 @@ fn body_doubao(g: &mut Grid) {
 /// 胸口再缩印一枚同样的白框。不加耳朵、天线、手持道具：图标本身已经够简洁，
 /// 加装饰就会读成「第七只猫」，反而不像 opencode。
 /// 六只猫是浅色身体，它是一整块黑，三只同屏时轮廓一眼就能分开。
+///
+/// 白框走两像素、胸标走两像素、机械臂走三行：一条线的版本在 1 倍点阵（三只同屏）
+/// 下只剩一根头发丝，整只看着空。粗细是这只角色唯一的「体格」表达，只能加不能减。
 fn body_opencode(g: &mut Grid) {
-    // 腿脚先落：短腿 + 黑脚垫，机身随后压住上端。
-    g.rect(10, 31, 13, 36, DEEP);
-    g.rect(17, 31, 20, 36, DEEP);
-    g.rect(9, 37, 14, 38, BLACK);
-    g.rect(16, 37, 21, 38, BLACK);
+    // 腿脚先落：五格宽短腿 + 两行黑脚垫，脚比机身宽出一格，站得住。
+    g.rect(9, 31, 13, 36, DEEP);
+    g.rect(17, 31, 21, 36, DEEP);
+    g.rect(8, 37, 14, 38, BLACK);
+    g.rect(16, 37, 22, 38, BLACK);
 
     // 机身：比头窄一档的方壳，灰一档，免得和头连成一整块黑。
     g.rrect(9, 24, 21, 32, 2, DEEP);
-    // 胸口这枚白框是图标的缩印：正方形、四边等宽、中心一颗像素。
-    g.rect(13, 25, 17, 25, WHITE);
-    g.rect(13, 25, 13, 28, WHITE);
-    g.rect(17, 25, 17, 28, WHITE);
-    g.rect(13, 28, 17, 28, WHITE);
+    // 胸口这枚白框是图标的缩印：两像素粗的方框、四边等宽、中心一颗指示灯
+    // （灯由 face_opencode 按状态点亮，这里先落个底）。
+    g.rect(12, 25, 18, 26, WHITE);
+    g.rect(12, 29, 18, 30, WHITE);
+    g.rect(12, 25, 13, 30, WHITE);
+    g.rect(17, 25, 18, 30, WHITE);
     g.set(15, 27, WHITE);
 
-    // 头：黑色圆角方块（图标的底），一像素白框，框内是屏幕。
+    // 头：黑色圆角方块（图标的底），两像素白框，框内是屏幕。
+    // 屏幕仍是 x8..22 / y7..18，加粗只吃外侧的黑边，画面不变。
     g.rrect(3, 2, 27, 22, 4, BLACK);
-    g.rrect(7, 6, 23, 19, 2, WHITE);
+    g.rrect(6, 5, 24, 20, 3, WHITE);
     g.rect(8, 7, 22, 18, BLACK);
 }
 
@@ -685,63 +690,122 @@ fn face_doubao(g: &mut Grid, state: Status, phase: usize) {
 
 /// opencode 的脸不在皮肤上，而在图标中间那块屏幕里：所有表情都画在黑屏上。
 ///
-/// 提示符 `>` 与光标是它的「眼睛」——工作时光标会闪，等待时变成问号，
-/// 完成时是一个勾。这样不靠名字也能从屏上读出状态。
+/// 提示符 `>` 与光标是它的「眼睛」——工作时光标会闪、底部代码行会往下刷，
+/// 等待时是问号加一条闪动的输入杠，完成是一个勾加一颗星，出错是 × 加一滴汗。
+/// 屏幕下沿留一行空黑，符号不贴边，缩到 1 倍点阵时也不会被框线吃掉。
+/// 胸口那颗像素是它的指示灯：干活时闪、完成常亮、出错熄灭。
 fn face_opencode(g: &mut Grid, state: Status, phase: usize) {
     // 屏幕范围 x8..22 / y7..18：符号落在中间，四周留一圈黑框。
     match state {
         Status::Working => {
-            // `>` 提示符：三笔画一个尖。
-            g.rect(10, 10, 11, 10, WHITE);
-            g.rect(12, 11, 13, 11, WHITE);
-            g.rect(10, 12, 11, 12, WHITE);
-            // 光标：平时是实心方块，第 6 拍塌成下划线（像真的在敲键盘）。
+            // 提示符 `>`：五行阶梯描边，尖在右侧。横排三笔在 4 倍点阵下会被读成
+            // 三个点（试过），阶梯才看得出是斜的。整体比屏幕中线右移一格，
+            // 不然整块内容压在左边、右边空一大片。
+            g.rect(11, 9, 12, 9, WHITE);
+            g.rect(12, 10, 13, 10, WHITE);
+            g.set(14, 11, WHITE);
+            g.rect(12, 12, 13, 12, WHITE);
+            g.rect(11, 13, 12, 13, WHITE);
+            // 光标紧跟其后：3×3 实心块，第 6 拍塌成下划线（像真的在敲键盘）。
             if phase == 5 {
-                g.rect(17, 12, 19, 12, WHITE);
+                g.rect(16, 12, 18, 12, WHITE);
             } else {
-                g.rect(17, 10, 19, 12, WHITE);
+                g.rect(16, 10, 18, 12, WHITE);
             }
+            // 底部两行代码，随拍轻轻错位——终端在往下刷，不是死机。
+            let shift = (phase % 3) as i32;
+            g.rect(11, 15, 16 + shift, 15, LIGHT);
+            g.rect(11, 17, 13 + shift, 17, LIGHT);
         }
         Status::Waiting => {
-            // 问号：屏幕里挂着一条没答的输入。
-            g.rect(14, 9, 17, 9, WHITE);
-            g.set(18, 10, WHITE);
-            g.set(18, 11, WHITE);
-            g.set(17, 12, WHITE);
-            g.rect(16, 13, 16, 14, WHITE);
+            // 问号：一条悬着没答的输入，顶横两行粗，压在屏幕中上。
+            g.rect(12, 8, 17, 9, WHITE);
+            g.rect(17, 10, 18, 11, WHITE);
+            g.rect(16, 12, 17, 13, WHITE);
+            g.rect(15, 15, 16, 16, WHITE);
+            // 底下那条输入横杠一闪一闪：它在等你按回车。
+            if phase % 2 == 0 {
+                g.rect(12, 17, 18, 18, LIGHT);
+            } else {
+                g.rect(13, 17, 17, 18, LIGHT);
+            }
         }
         Status::Done => {
-            // 勾：45° 两段，够大才在 2×2 降采样后仍是个勾。
+            // 勾：两像素厚的两段，单像素细线在三只同屏时会被降采样吃掉。
             for i in 0..=2 {
                 g.set(11 + i, 13 + i, WHITE);
+                g.set(12 + i, 13 + i, WHITE);
             }
-            for i in 0..=5 {
+            for i in 0..=4 {
                 g.set(14 + i, 15 - i, WHITE);
+                g.set(14 + i, 16 - i, WHITE);
             }
+            // 完成的星光：右上角一颗十字星，第 3 拍缩成两点，像闪了一下。
+            if phase == 2 {
+                g.set(20, 8, WHITE);
+                g.set(21, 10, WHITE);
+            } else {
+                g.set(19, 9, WHITE);
+                g.set(20, 8, WHITE);
+                g.set(20, 9, WHITE);
+                g.set(21, 9, WHITE);
+                g.set(20, 10, WHITE);
+            }
+            // 底栏一条浅灰收边，勾才不悬在半空。
+            g.rect(10, 17, 20, 17, METAL);
         }
         Status::Error => {
-            // ×：两条对角线，中心落在屏幕正中。
-            for i in 0..=4 {
+            // ×：两条完整对角线（0..7 让两段在屏幕中心交叉），每条两像素宽。
+            // 只画到一半会变成一个「V」，那是「等待」不是「出错」。
+            for i in 0..=7 {
                 g.set(11 + i, 8 + i, WHITE);
+                g.set(12 + i, 8 + i, WHITE);
                 g.set(19 - i, 8 + i, WHITE);
+                g.set(18 - i, 8 + i, WHITE);
             }
+            // 汗滴：右侧垂下一颗，屏幕的「热」是这点灰。
+            g.rect(21, 14, 21, 15, METAL);
+            g.set(21, 16, METAL);
         }
         Status::Stopped | Status::Interrupted => {
-            // 熄屏成一条横线，右上角补一个 z：屏幕本来就是一块屏，睡着就该是黑的。
-            g.rect(11, 14, 19, 14, WHITE);
+            // 熄屏成一条两像素粗的横线，右上角补一个 z：屏幕本来就是一块屏，睡着就该是黑的。
+            g.rect(11, 14, 19, 15, WHITE);
             g.rect(19, 8, 21, 8, METAL);
             g.set(21, 9, METAL);
             g.rect(19, 10, 21, 10, METAL);
         }
         Status::Unknown => {
-            // 三个点：还没读到它。
-            for x in [12, 15, 18] {
-                g.set(x, 12, METAL);
+            // 三个方点：还没读到它。
+            for x in [11, 14, 17] {
+                g.rect(x, 12, x + 1, 13, METAL);
             }
         }
     }
-}
 
+    // 胸口指示灯：干活时按拍闪，等待时呼吸，完成常亮，出错熄灭。
+    // 只画一颗：两颗竖排放大后像一对眼睛，反而读不出「灯」。
+    let lamp = match state {
+        Status::Working => {
+            if phase % 2 == 0 {
+                WHITE
+            } else {
+                METAL
+            }
+        }
+        Status::Waiting => {
+            if phase % 2 == 0 {
+                WHITE
+            } else {
+                DEEP
+            }
+        }
+        Status::Done => WHITE,
+        Status::Error => BLACK,
+        Status::Stopped | Status::Interrupted => METAL,
+        Status::Unknown => DEEP,
+    };
+    g.set(15, 27, lamp);
+}
 /// 表情：眼睛是主要区分手段。
 fn face(g: &mut Grid, state: Status, phase: usize) {
     let lx = 10;
@@ -840,14 +904,15 @@ fn arms_doubao(g: &mut Grid, lift: i32) {
 
 /// opencode：机身两侧伸出的短机械臂。
 ///
-/// 图标本身没有手，所以不拿道具、不做手势，只画一截方臂随状态上下——
-/// 动作交给屏幕里的提示符，轮廓保持方块的极简。
+/// 图标本身没有手，所以不拿道具、不做手势，只画一截三行高的方臂随状态上下——
+/// 动作交给屏幕里的提示符，轮廓保持方块的极简。臂宽 3、厚 3 是这只角色的
+/// 「关节」表达：一行高的臂在三只同屏时就是一粒灰点。
 fn arms_opencode(g: &mut Grid, lift: i32) {
     let y = 26 + lift.clamp(-4, 3) / 2;
-    g.rect(6, y, 8, y + 1, DEEP);
-    g.rect(22, y, 24, y + 1, DEEP);
-    g.set(6, y + 2, METAL);
-    g.set(24, y + 2, METAL);
+    g.rect(6, y, 8, y + 2, DEEP);
+    g.rect(22, y, 24, y + 2, DEEP);
+    g.rect(6, y + 3, 7, y + 3, METAL);
+    g.rect(23, y + 3, 24, y + 3, METAL);
 }
 
 /// 像素喵：光剑 + 圆盾。剑一直握着，抬起就是胜利。
@@ -1332,19 +1397,27 @@ mod tests {
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
     }
 
-    /// 小码照的是 opencode 的图标：黑方块、一像素白框、框内黑屏。
+    /// 小码照的是 opencode 的图标：黑方块、两像素白框、框内黑屏。
     /// 这条断言防的是「以后有人把它改回猫骨架」——那就不再是 opencode 了。
     #[test]
     fn opencode_wears_its_own_icon_frame() {
         let mut g = Grid::new();
         paint(&mut g, Skin::Opencode, Status::Working, 0);
-        // 外框是黑的，白框左右各一列。
+        // 外框是黑的，白框左右各两列——加粗是这只角色的体格，退回去就显空。
         assert_eq!(g.get(4, 10), Some(BLACK), "图标外壳应为黑");
-        assert_eq!(g.get(7, 10), Some(WHITE), "白框左边");
-        assert_eq!(g.get(23, 10), Some(WHITE), "白框右边");
-        // 框内是屏幕，工作态在左侧写 `>`。
+        assert_eq!(g.get(6, 10), Some(WHITE), "白框左边外沿");
+        assert_eq!(g.get(7, 10), Some(WHITE), "白框左边内沿（两像素厚）");
+        assert_eq!(g.get(23, 10), Some(WHITE), "白框右边内沿");
+        assert_eq!(g.get(24, 10), Some(WHITE), "白框右边外沿");
+        // 框内是屏幕，工作态在左侧写实心 `>`，底部刷代码行。
         assert_eq!(g.get(15, 16), Some(BLACK), "屏幕底色应为黑");
-        assert_eq!(g.get(10, 10), Some(WHITE), "工作态应有提示符");
+        assert_eq!(g.get(11, 9), Some(WHITE), "工作态应有提示符");
+        assert_eq!(g.get(11, 15), Some(LIGHT), "工作态底部应有代码行");
+        // 胸口指示灯：干活时亮，出错时灭。
+        assert_eq!(g.get(15, 27), Some(WHITE), "工作态胸口灯应亮");
+        let mut err = Grid::new();
+        paint(&mut err, Skin::Opencode, Status::Error, 0);
+        assert_eq!(err.get(15, 27), Some(BLACK), "出错时胸口灯应灭");
         // 头顶不加状态符：图标是一整块黑，压符号只会糊掉。
         // 工作态 badge 会点 (23,1)，这里必须是空的。
         assert_eq!(g.get(23, 1), None, "opencode 不画头顶 badge");
@@ -1353,6 +1426,7 @@ mod tests {
         paint(&mut done, Skin::Opencode, Status::Done, 0);
         assert_eq!(done.get(10, 10), Some(BLACK), "完成态不再显示提示符");
         assert_eq!(done.get(11, 13), Some(WHITE), "勾的左端");
+        assert_eq!(done.get(12, 13), Some(WHITE), "勾的左端应有两像素厚");
     }
 
     /// 豆包是唯一一套拟人造型：脸画在浅色皮肤上，眼睛必须是深色。
