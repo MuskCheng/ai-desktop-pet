@@ -1,0 +1,300 @@
+//! 跟随 opencode（CLI 与桌面端共用同一份本地库）。
+//!
+//! 和豆包相反，opencode 的状态是**明写在库里的**，不用猜界面：
+//! `~/.local/share/opencode/opencode.db` 的 `session_v2` 每一行都带
+//! `time_busy`（本轮开始）、`time_idle`（本轮结束）、`idle_outcome`（结束原因）、
+//! `time_compacting`（上下文压缩中）。`time_busy > time_idle` 就是「正在干活」，
+//! 反过来就是「上一轮已结束」。`permission` 表里有行，就是有确认在等你点头。
+//!
+//! 桌面端和 CLI 写的是同一个库、同一张表，所以这一条通道同时覆盖两端；
+//! 以后桌面端换了别的存储，只要改 `db_path()` 与这两条 SQL 即可。
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use crate::model::Status;
+
+/// 一个 opencode 会话的当前处境（只取判定需要的字段）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcSession {
+    pub id: String,
+    pub project_id: String,
+    pub title: String,
+    pub directory: String,
+    /// 本轮开始（毫秒时间戳，0 表示没记录）。
+    pub busy_at: i64,
+    /// 本轮结束（毫秒，0 表示还没结束）。
+    pub idle_at: i64,
+    /// `succeeded` / `failed` / `cancelled`，空表示没写。
+    pub outcome: String,
+    /// 这一行最后更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 一条待确认的权限请求。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OcPermission {
+    pub project_id: String,
+    pub action: String,
+    pub resource: String,
+}
+
+/// opencode 的本地库。桌面端与 CLI 共用。
+pub fn db_path() -> Option<PathBuf> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()?;
+    let path = PathBuf::from(home)
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db");
+    path.is_file().then_some(path)
+}
+
+/// 打开只读连接。直连失败（副本被锁死/权限不足）时复制一份再开。
+pub fn open_db() -> Option<rusqlite::Connection> {
+    let src = db_path()?;
+    if let Ok(conn) =
+        rusqlite::Connection::open_with_flags(&src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    {
+        return Some(conn);
+    }
+    let tmp = std::env::temp_dir().join("opencode-pet-ro.db");
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::copy(&src, &tmp).ok()?;
+    let _ = std::fs::copy(src.with_extension("db-wal"), tmp.with_extension("db-wal"));
+    rusqlite::Connection::open(&tmp).ok()
+}
+
+/// 最近 `window_secs` 秒内还在更新的顶层会话，最新的排在前面。
+/// 子会话（`parent_id` 非空）是主会话派出去的小工，不单独占屏。
+pub fn recent_sessions(conn: &rusqlite::Connection, at: i64, window_secs: i64) -> Vec<OcSession> {
+    let since_ms = (at - window_secs) * 1000;
+    let sql = "select id, coalesce(project_id,''), coalesce(title,''), coalesce(directory,''),
+                      coalesce(time_busy,0), coalesce(time_idle,0),
+                      coalesce(idle_outcome,''), coalesce(time_updated,0)
+               from session_v2
+               where parent_id is null and coalesce(time_updated,0) >= ?1
+               order by time_updated desc limit 12";
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    let rows = stmt.query_map([since_ms], |r| {
+        Ok(OcSession {
+            id: r.get(0)?,
+            project_id: r.get(1)?,
+            title: r.get(2)?,
+            directory: r.get(3)?,
+            busy_at: r.get(4)?,
+            idle_at: r.get(5)?,
+            outcome: r.get(6)?,
+            updated_at: r.get(7)?,
+        })
+    });
+    rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+/// 所有还没被处理掉的权限请求。opencode 处理完就会把行删掉。
+pub fn pending_permissions(conn: &rusqlite::Connection) -> Vec<OcPermission> {
+    let sql = "select coalesce(project_id,''), coalesce(action,''), coalesce(resource,'')
+               from permission";
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    let rows = stmt.query_map([], |r| {
+        Ok(OcPermission { project_id: r.get(0)?, action: r.get(1)?, resource: r.get(2)? })
+    });
+    rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
+/// 这个会话最近在跑什么工具（`shell` / `edit` / `skill`…），用来当进度文案。
+/// 只取最后几条 part，够判断「此刻手里是什么活」。
+pub fn last_tool(conn: &rusqlite::Connection, session: &str) -> Option<String> {
+    let sql = "select coalesce(data,'') from session_part
+               where session_id = ?1 order by ordinal desc limit 6";
+    let mut stmt = conn.prepare(sql).ok()?;
+    let rows = stmt.query_map([session], |r| r.get::<_, String>(0)).ok()?;
+    for data in rows.flatten() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
+            continue;
+        };
+        if v.get("type").and_then(|t| t.as_str()) != Some("tool") {
+            continue;
+        }
+        let name = v.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let status = v
+            .get("state")
+            .and_then(|s| s.get("status"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        // 只有还在跑的才算「此刻在干什么」；已完成的不往回写，免得停在旧工具名上。
+        if status == "completed" || status == "error" {
+            continue;
+        }
+        return Some(name.to_string());
+    }
+    None
+}
+
+/// 库文件最近 `secs` 秒内被改过：说明 opencode 正在用（CLI 或桌面端任意一端）。
+/// 进程名在 CLI / 桌面端 / 通过 node 启动三种形态下都不一样，读文件时间最稳。
+pub fn recently_active(secs: i64) -> bool {
+    let Some(path) = db_path() else {
+        return false;
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return false;
+    };
+    let elapsed = SystemTime::now()
+        .duration_since(mtime)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    elapsed <= secs
+}
+
+/// 把一条会话判成屏幕状态。纯函数，单测直接喂数据。
+///
+/// 优先级：等你点权限 > 正在跑 > 已结束。
+/// `at` 是当前秒级时间，`grace` 是「结束后还愿意当成刚完成」的秒数。
+pub fn classify(
+    session: &OcSession,
+    permissions: &[OcPermission],
+    at: i64,
+    grace: i64,
+) -> Option<(Status, String)> {
+    if session.id.is_empty() {
+        return None;
+    }
+    let updated = ms_to_secs(session.updated_at);
+    if updated > 0 && at - updated > grace {
+        return None;
+    }
+    // 权限请求挂在 project 上，一个项目里的会话都可能受影响。
+    if let Some(p) = permissions
+        .iter()
+        .find(|p| !session.project_id.is_empty() && p.project_id == session.project_id)
+    {
+        let what = if p.resource.is_empty() {
+            p.action.clone()
+        } else {
+            format!("{} {}", p.action, p.resource)
+        };
+        let detail = format!("等待权限：{}", what.trim());
+        return Some((Status::Waiting, detail));
+    }
+    let busy = ms_to_secs(session.busy_at);
+    let idle = ms_to_secs(session.idle_at);
+    if busy > 0 && busy > idle {
+        let detail = if busy <= at {
+            format!("已处理{}", compact_span(at - busy))
+        } else {
+            String::new()
+        };
+        return Some((Status::Working, detail));
+    }
+    if idle > 0 {
+        let status = match session.outcome.as_str() {
+            "failed" => Status::Error,
+            "cancelled" | "canceled" => Status::Interrupted,
+            _ => Status::Done,
+        };
+        let detail = if busy > 0 && idle >= busy {
+            format!("共用时{}", compact_span(idle - busy))
+        } else {
+            String::new()
+        };
+        return Some((status, detail));
+    }
+    None
+}
+
+fn ms_to_secs(ms: i64) -> i64 {
+    if ms > 1_000_000_000_000 {
+        ms / 1000
+    } else {
+        ms
+    }
+}
+
+/// `1180 秒` → `3分`，`1 时 12 分` 也照实说。屏幕上这一行只要一个量级感。
+fn compact_span(secs: i64) -> String {
+    let secs = secs.max(0);
+    let mins = secs / 60;
+    if mins >= 60 {
+        format!("{}时{}分", mins / 60, mins % 60)
+    } else if mins > 0 {
+        format!("{mins}分")
+    } else {
+        format!("{secs}秒")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 真实库里的毫秒时间戳在 1.7e12 量级；测试也用这个量级，
+    /// 才能走到 ms_to_secs 的「毫秒」分支而不是被当成秒。
+    const T0: i64 = 1_700_000_000;
+
+    fn session(busy: i64, idle: i64, updated: i64) -> OcSession {
+        OcSession {
+            id: "ses_test".into(),
+            project_id: "prj_1".into(),
+            title: "整理资料".into(),
+            directory: "D:/work".into(),
+            busy_at: (T0 + busy) * 1000,
+            idle_at: (T0 + idle) * 1000,
+            outcome: "succeeded".into(),
+            updated_at: (T0 + updated) * 1000,
+        }
+    }
+
+    #[test]
+    fn busy_after_idle_reads_as_working() {
+        let s = session(1000, 900, 1000);
+        let (status, detail) = classify(&s, &[], T0 + 1180, 3600).unwrap();
+        assert_eq!(status, Status::Working);
+        assert_eq!(detail, "已处理3分");
+    }
+
+    #[test]
+    fn idle_after_busy_reads_as_done_with_elapsed() {
+        let s = session(1000, 1180, 1180);
+        let (status, detail) = classify(&s, &[], T0 + 1200, 3600).unwrap();
+        assert_eq!(status, Status::Done);
+        assert_eq!(detail, "共用时3分");
+    }
+
+    #[test]
+    fn failed_outcome_is_not_a_clean_done() {
+        let mut s = session(1000, 1180, 1180);
+        s.outcome = "failed".into();
+        assert_eq!(classify(&s, &[], T0 + 1200, 3600).unwrap().0, Status::Error);
+    }
+
+    #[test]
+    fn pending_permission_outranks_running() {
+        let s = session(1000, 900, 1000);
+        let p = vec![OcPermission {
+            project_id: "prj_1".into(),
+            action: "bash".into(),
+            resource: "rm -rf build".into(),
+        }];
+        let (status, detail) = classify(&s, &p, T0 + 1180, 3600).unwrap();
+        assert_eq!(status, Status::Waiting);
+        assert!(detail.contains("rm -rf build"), "{detail}");
+    }
+
+    #[test]
+    fn old_sessions_fall_out_of_the_window() {
+        let s = session(1000, 1180, 1180);
+        assert!(classify(&s, &[], T0 + 1180 + 7200, 3600).is_none());
+    }
+}

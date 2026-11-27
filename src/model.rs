@@ -235,6 +235,8 @@ pub fn default_agent_profile(source: &str) -> AgentProfile {
     let (name, skin) = match source {
         "workbuddy" => ("WorkBuddy", "pixel"),
         "doubao" => ("豆包工作", "doubao"),
+        // opencode 有自己的一套形象（小码）：图标轮廓 + 终端屏，不再借猫。
+        "opencode" => ("opencode", "opencode"),
         other => (other, "pixel"),
     };
     AgentProfile {
@@ -766,7 +768,7 @@ impl Model {
     /// 关闭的 Agent 不出现在结果里，但任务仍留在模型中。
     pub fn agent_lines(&self, now: i64) -> Vec<AgentLine> {
         let visible = self.visible(now);
-        let mut sources: Vec<String> = vec!["workbuddy".into(), "doubao".into()];
+        let mut sources: Vec<String> = vec!["workbuddy".into(), "doubao".into(), "opencode".into()];
         for t in &visible {
             if !sources.contains(&t.source) {
                 sources.push(t.source.clone());
@@ -881,7 +883,8 @@ impl Model {
                     let order = |s: &str| match s {
                         "workbuddy" => 0u8,
                         "doubao" => 1,
-                        _ => 2,
+                        "opencode" => 2,
+                        _ => 3,
                     };
                     order(&a.source).cmp(&order(&b.source))
                 })

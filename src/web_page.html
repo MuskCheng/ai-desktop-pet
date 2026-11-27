@@ -146,18 +146,18 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
   <section class="card">
     <h2>设备上怎么操作</h2>
     <div class="keys">
-      <div><kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型</span></div>
+      <div><kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型（豆包、opencode 在左侧这页选）</span></div>
       <div><kbd>长按确认</kbd><span>说话输入，再按一次发送</span></div>
       <div><kbd>↑ / ↓</kbd><span>完成页翻看总结</span></div>
       <div><kbd>确认</kbd><span>退出总结 / 回到首页</span></div>
     </div>
-    <p class="hint">豆包的造型只在左边这页改，设备按键不会动它。</p>
+    <p class="hint">豆包、opencode 的造型只在左边这页改，设备按键不会动它们。</p>
   </section>
   </div>
 
   <div class="col scroll">
     <section class="card">
-      <h2>Agent 外观<span class="tip">豆包只有专属造型，其余六套属于 WorkBuddy</span></h2>
+      <h2>Agent 外观<span class="tip">每只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode</span></h2>
       <div id="agents"></div>
     </section>
 
@@ -176,11 +176,11 @@ kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;bo
 <div id="toast"></div>
 <script>
 let cfg = {}, skins = [], timer = null;
-const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作']];
+const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作'], ['opencode', 'opencode']];
 const FIELD_LABELS = {quip:'花絮短语', context:'上下文与 token', progress:'进度条与百分比', summary_hint:'看总结提示'};
 const STATUS_KEYS = {working:'正在工作', waiting:'等你处理', done:'任务完成',
   error:'遇到问题', stopped:'已停止', interrupted:'已打断', unknown:'状态待确认'};
-const FLAG_LABELS = {follow_enabled:'跟随 WorkBuddy', animation:'宠物动画',
+const FLAG_LABELS = {follow_enabled:'跟随 Agent', animation:'宠物动画',
   summary_enabled:'允许看总结', sound_enabled:'提示音'};
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -220,8 +220,11 @@ function stampText() {
     String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
 }
 
-/* 某只 Agent 能选的造型：豆包只有豆包芽，WorkBuddy 是其余六套。 */
+/* 某只 Agent 能选的造型：后端按 fits() 给出 agents 清单，
+   豆包只有小豆，WorkBuddy 与 opencode 是其余六套。 */
 function skinsFor(src) {
+  const fit = skins.filter(k => (k.agents || []).includes(src));
+  if (fit.length) return fit;
   const own = skins.filter(k => k.owner === src);
   return own.length ? own : skins;
 }

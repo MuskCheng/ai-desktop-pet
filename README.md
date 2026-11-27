@@ -1,12 +1,12 @@
 # WorkBuddy 宠物
 
-**把 WorkBuddy 与豆包工作的实时状态放到桌角那块墨水屏上——两只宠物同屏，抬头就知道谁在干活、谁做完了。**
+**把 WorkBuddy、豆包工作、opencode 的实时状态放到桌角那块墨水屏上——三只宠物同屏，抬头就知道谁在干活、谁做完了。**
 
 Windows 本机小工具，只读本机会话文件与豆包界面读数，局域网直连设备。不上传数据，不写系统目录，不需要账号。
 豆包状态优先按界面读数自动跟随（计时按钮、阶段文案、确认卡），也可以由脚本/Web 后台显式推送；
 全程不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.6.18` · `MIT` · 单文件 6.5 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.6.19` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
   <img src="docs/skin-pixel.png" width="420" alt="设备上的一帧：正在工作">
@@ -14,15 +14,15 @@ Windows 本机小工具，只读本机会话文件与豆包界面读数，局域
 
 <p align="center"><sub>设备上真实绘制的一帧（400×300），由 <code>preview --demo working</code> 渲染</sub></p>
 
-- **双 Agent 同屏，不轮播**——WorkBuddy 与豆包工作各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。
+- **三 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。
 - **Web 管理后台**——浏览器里对着缩略图给每只宠物挑皮肤，还能改名字、状态文案和显示字段，不用敲命令。
 - **闲置自动退场**：某个 Agent 十分钟没动静就从同屏撤掉，把版面还给还在干活的那只。
-- **七套造型，六种表情**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵）
-  加豆包专属的小豆；造型有归属，后台按宠物只列它能用的那几套。
+- **八套造型，每只 Agent 一套形象**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵），
+  豆包的小豆，opencode 的小码（照着它的应用图标画的方块码灵）。造型有归属，后台按宠物只列它能用的那套。
 - **按住确认键说话，再按一次发送**——两次确认：先粘进输入框，再回车发出，全程不碰键盘。音频不出本机。
 - **完成后翻页看总结**——AI 最后那段结论推到设备，↑↓ 翻页读完，不用切回电脑。
 - **状态自己会跟**——正在工作、等你确认、任务完成、空闲待命，不用切窗口，也不用刷手机。
-- **两种 Agent 都会叫**——任务完成是三连音、需要你确认是两声短嘀；WorkBuddy 和豆包共用同一套音量与开关。
+- **三只 Agent 都会叫**——任务完成是三连音、需要你确认是两声短嘀；三只 Agent 共用同一套音量与开关，同一张卡只响一次。
 
 ---
 
@@ -31,9 +31,9 @@ Windows 本机小工具，只读本机会话文件与豆包界面读数，局域
 - [快速开始](#快速开始) — 装一次就能跑，含验收清单
 - [语音输入](#语音输入) — 按住确认键说话，再按一次发送
 - [任务总结](#任务总结) — 完成后翻页看 AI 的结论
-- [双 Agent 同屏](#双-agent-同屏)
+- [三 Agent 同屏](#三-agent-同屏)
 - [Web 管理后台](#web-管理后台)
-- [七套造型](#七套造型)
+- [八套造型](#八套造型)
 - [设备按键](#设备按键)
 - [命令速查](#命令速查)
 - [屏幕什么时候亮](#屏幕什么时候亮) — 设备占用规则
@@ -44,20 +44,22 @@ Windows 本机小工具，只读本机会话文件与豆包界面读数，局域
 - [数据与卸载](#数据与卸载)
 - [开发](#开发)
 
-## 双 Agent 同屏
+## 三 Agent 同屏
 
-v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠物，不再轮播、不分页。
+v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第三只：CLI 与桌面端都跟，打开哪个都能上屏，不再轮播、不分页。
 
 - **排序只有一条规则**：哪个 Agent 有任务在跑（正在工作 / 等你处理），它就排上面；和 OS 窗口焦点无关。另一只已经结束的 Agent 立即让位，不占行。
 - **豆包只认界面上看得见的那个会话**：豆包多个会话共用一棵可访问性树，切走后只剩侧边栏一行名字，读不到状态。这类记录会标成「后台运行 · 未确认」，最多保留 30 分钟，不会替一个看不见的会话继续声称「正在工作」。
+- **opencode 认库不认窗口**：会话记录就写在本机 `opencode.db` 里（包含开始/结束时间与待批权限），CLI 和桌面端共用这一份，所以切窗口、最小化都不影响读数。
 - **完成记录只在闲置时兜底**：没有任何 Agent 在跑时，屏幕留上一次的完成 / 打断状态供回看；超过 10 分钟自动退场。只要还有一只在干活，结束记录就不再占位。
 - **只更新状态，不更新「正在干什么」**：`detail` 与进度条/百分比都不上屏，墨水屏不再因为活动文字变化反复刷新。
 - **极端情况也全显示**：同一 Agent 的 2-3 个任务逐行显示，靠行高压缩腾地方，不靠翻页藏任务。
-- **两套版式**：只剩一只 Agent 时用最初的「AI 工作搭子」单任务版式（大标题、状态、
-  任务标题、进度条，右侧 4 倍点阵宠物）；两只及以上才用错开布局（宠物左右错开、
-  细分隔线、运行摘要）。顶栏底栏共用同一套最新样式。
+- **按行数缩放**：只剩一只 Agent 时用最初的「AI 工作搭子」单任务版式（大标题、状态、
+  任务标题、进度条，右侧 4 倍点阵宠物）；两只及以上用错开布局（宠物左右错开、细分隔线、
+  运行摘要）；三只同时跑时行高只剩 60 来像素，宠物自动降到 1 倍点阵、标题降一号字，
+  谁也不叠谁。顶栏底栏共用同一套最新样式。
 
-本地预览双 Agent 版式：
+本地预览多 Agent 版式：
 
 ```powershell
 .\workbuddy-pet.exe preview --demo-multi --out out/multi-preview.png
@@ -95,14 +97,31 @@ v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠�
 `.\workbuddy-pet.exe doubao status` 看队列、界面快照（计时/阶段/确认卡）与当前判定；
 `uia fg` 可看前台标题、节点数与进度快照。
 
+### opencode 状态怎么来
+
+opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\opencode\opencode.db`，所以**读库就能同时覆盖两端**：
+
+- **在不在干活**：顶层会话的 `session_v2.time_busy > time_idle` 就是这一轮在跑，显示「已处理 X 分」；
+  `time_idle >= time_busy` 表示本轮结束，按 `idle_outcome` 分成完成 / 出错 / 被打断，显示「共用时 X 分」。
+- **要不要你出手**：`permission` 表里还有属于该项目的行 → 「等你处理」（`等待权限：<动作> <对象>`），优先级高于计时。
+- **只跟顶层会话**：`parent_id` 不为空的是主会话派出去的小工，不单独占屏；只取最近 24 小时有更新的，
+  完成态超过 `idle-grace`（默认 300 秒）就不再上屏，跟豆包同一套退场规则。
+- **采样**：每 10 秒读一次库（库有几百 MB，不值当跟豆包一样 2 秒一拍）；只读、不改库，直连失败才复制副本兜底。
+
+```powershell
+.\workbuddy-pet.exe opencode status     # 库路径、最近 24 小时的会话判定与待批权限
+```
+
+**桌面端**与 CLI 共用同一份本地库；如果哪天发现桌面端另写一份数据，`opencode status` 里会显示库路径与最新会话，届时按同一套判定另加一路即可。
+
 ## Web 管理后台
 
 守护进程内嵌一个只监听 `127.0.0.1:18765` 的本地服务，**不新增进程、不开控制台窗口**。
 打开 <http://127.0.0.1:18765/> 即可：
 
 - **屏幕预览**：左边实时画出设备当前那一帧，改设置立刻跟着变——所见即所得，不用来回推设备。
-- **Agent 外观**：每只宠物独立选皮肤（直接看缩略图挑）、改显示名称、单独开关。六只猫属于 WorkBuddy，
-  豆包只有「小豆」一套专属造型，两边的可选项互不串门。
+- **Agent 外观**：三只宠物各选皮肤（直接看缩略图挑）、改显示名称、单独开关。每只 Agent 只列自己那套：
+  六只猫归 WorkBuddy，小豆归豆包，小码归 opencode。
 - **显示字段**：花絮短语、上下文与 token、进度条与百分比、看总结提示，各自开关。
 - **状态文案**：正在工作 / 等你处理 / 完成 / 打断等状态改成你自己的说法。
 - **其他**：跟随开关、动画、提示音、音量、总结开关。
@@ -128,7 +147,7 @@ v0.6.0 起，屏幕上同时显示 **WorkBuddy** 和 **豆包工作** 两只宠�
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
 **下载并改名**：从 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest)
-下载 `workbuddy-pet-0.6.18-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
+下载 `workbuddy-pet-0.6.19-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
 首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
 
 ### 推荐：一条命令走完
@@ -277,7 +296,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 .\workbuddy-pet.exe summary show   # 本地预览当前任务的总结分页，调版式用
 ```
 
-## 七套造型
+## 八套造型
 
 <table>
   <tr>
@@ -292,18 +311,19 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
   </tr>
   <tr>
     <td align="center"><img src="docs/skin-doubao.png" width="270" alt="小豆"><br><b>小豆</b> <code>doubao</code><br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
-    <td></td>
+    <td align="center"><img src="docs/skin-opencode.png" width="270" alt="小码"><br><b>小码</b> <code>opencode</code><br>黑方块 · 白框 · 屏幕里跑着 <code>&gt;</code> 与光标</td>
     <td></td>
   </tr>
 </table>
 
-*前六套是同一只机器猫的不同打扮（共用骨架与六种状态表情，只换帽子、服装与道具），
-都属于 WorkBuddy；`doubao`「小豆」是照豆包官方形象画的拟人助手，单独一套脸
-（浅色皮肤上的深色眼睛），表情另写，只给豆包用。
+*前六套是同一只机器猫的不同打扮（共用骨架与六种状态表情，只换帽子、服装与道具），属于 WorkBuddy；
+`doubao`「小豆」是照豆包官方形象画的拟人助手，单独一套脸（浅色皮肤上的深色眼睛）；
+`opencode`「小码」照的是 opencode 的应用图标——黑色圆角方块、一像素白框、框内一块黑屏，
+胸口缩印同款白框，表情（`>`、问号、勾）都跑在屏幕里，不加头顶状态符。
 
 图中为 `preview --demo working` 的演示数据，原尺寸 400×300。设备上长按上/下键在**六只猫之间**
-循环切换并立即存盘，也可以用 `skin set` 指定；豆包的造型只能在 Web 后台改，
-长按不会把 WorkBuddy 换成人形，`skin set doubao` 也会被拒。*
+循环切换并立即存盘，也可以用 `skin set` 指定；豆包与 opencode 的造型在 Web 后台改，
+长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` 都会被拒。*
 
 ## 设备按键
 
@@ -313,7 +333,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | --- | --- |
 | 短按 上 / 下 | 诊断用翻任务（同屏后日常不需要）；**总结页里翻页**；语音确认页里换目标会话 |
 | 短按 确认 | 回首页并恢复自动跟随；**总结页里退出**；语音确认页里粘贴，**已粘贴时再按一次发送** |
-| **长按 上 / 下** | 换 WorkBuddy 宠物造型（六只猫循环，立即存盘）；豆包造型请在 Web 后台改 |
+| **长按 上 / 下** | 换 WorkBuddy 宠物造型（六只猫循环，立即存盘）；豆包与 opencode 的造型请在 Web 后台改 |
 | **长按 确认** | 开始录音，松开结束（固件行为） |
 
 任务交还设备后按键到不了程序，属正常。屏幕上正显示「待办通知」时，长按确认会被固件解释成
@@ -331,7 +351,8 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `web [--port <端口>]` | 启动 Web 管理后台（守护默认自动启动，127.0.0.1:18765） |
 | `doubao push --session <id> --status <状态> [--title 标题]` | 推一条豆包状态（working/done/interrupted…） |
 | `doubao status` | 看豆包推送队列、界面快照与会话识别结果 |
-| `preview --demo-multi` | 本地渲染双 Agent 同屏预览 |
+| `opencode status` | 看 opencode 库路径、最近 24 小时会话的判定与待批权限 |
+| `preview --demo-multi` | 本地渲染多 Agent 同屏预览 |
 | `skin list` / `skin set <id>` / `skin current` | 查看 / 切换 WorkBuddy 造型（守护下一帧生效） |
 | `summary on` / `off` / `show` | 开关「完成后翻页看总结」；`show` 预览分页结果 |
 | `voice doctor [--wav 路径]` | 检查语音环境，可顺带试转一段音频 |
@@ -343,7 +364,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `where` / `forget` | 显示数据路径 / 清空本机状态缓存 |
 
 **造型 id**：`pixel` 像素喵（默认）｜`abacus` 金算喵｜`fortune` 暴富喵｜`astro` 星际喵｜
-`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 小豆（豆包默认）。
+`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 小豆（豆包）｜`opencode` 小码（opencode）。
 `skin set` 写进 `state.json`，不用重启；`--skin` 只是临时试看，不落盘。
 
 完整参数与行为细节见 [USAGE.md](USAGE.md)。
@@ -354,17 +375,17 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 
 | 阶段 | 守护在做什么 | 设备 |
 | --- | --- | --- |
-| WorkBuddy 与豆包都没开 | 每 5 秒看一眼进程/窗口，不碰设备 | 完全空闲 |
-| 待命（已开、无任务） | 只读会话文件 + 读豆包界面推断状态，**不连接** | 完全空闲，停在最后一帧 |
+| 三只 Agent 都没开 | 每 5 秒看一眼进程/窗口，不碰设备 | 完全空闲 |
+| 待命（已开、无任务） | 只读会话文件 + 读豆包界面 + 读 opencode 库推断状态，**不连接** | 完全空闲，停在最后一帧 |
 | 有任务在跑 | 连接、推送、翻页、响铃 | 被占用 |
 | 等你确认 / 等你回答 | 保持连接，画面停在等待页，响一次提示音 | 被占用（直到处理完） |
 | 一轮答完 | 再守 5 分钟（可调），没有新会话就交还 | 期内占用，期满交还 |
 
 几点容易误会的地方：
 
-- **待命时也在跟豆包**。豆包的任务不写会话库，只跟 WorkBuddy 的话，设备交还后
-  从豆包起任务永远等不到「该占用」的信号。所以待命循环同样采样豆包界面；
-  只开豆包、不开 WorkBuddy 也能正常占用设备。
+- **待命时也在跟豆包与 opencode**。豆包的任务不写会话库、opencode 的库也可能一时读不到，
+  只跟 WorkBuddy 的话，设备交还后从它们起任务永远等不到「该占用」的信号。所以待命循环
+  同样采样豆包界面与 opencode 库；只开其中任意一只也能正常占用设备。
 - **交还设备不会清屏**。墨水屏断电保留最后一帧，完成画面会一直停在那里。
 - **「等你确认」一直占用**。确认卡、提问都是在等人回电脑，设备就是这条通知的出口。
 - 释放前还会确认「正在跟随的会话文件 30 秒内没再增长」，避免对方还在写日志时把连接撤掉。
@@ -382,6 +403,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 | `~/.workbuddy/workbuddy.db` | 侧边栏会话名、上下文占用 |
 | 豆包界面（UIA） | 计时按钮（`已处理…` / `共用时…`）、阶段文案、确认卡的「允许/拒绝」按钮、窗口标题里的会话名；**不抓对话正文**，**不碰加密的 `messages.db`** |
 | 本机豆包推送（CLI / Web 后台写 `doubao-inbox.json`） | 你显式提供的会话名、状态、标题 |
+| `~/.local/share/opencode/opencode.db`（只读） | `session_v2` 里的标题/目录/开始与结束时间/结果、`permission` 表里未处理的权限请求；**不读对话正文与工具输出** |
 
 **唯一的例外是任务总结**（`summary on` 时，默认开）：任务完成后读**最后一轮**助手回复的正文，
 压成纯文本、截断到 1200 字，**只放在内存里**给设备翻页看——不写 `state.json`、不进日志、
@@ -395,7 +417,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 ### 方式 A：直接下载（最快，推荐给只用不开发的人）
 
 到 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest) 下载
-`workbuddy-pet-0.5.2-windows-x64.exe`，约 5.8 MB，静态链接单文件——**不需要 Rust、CMake、
+`workbuddy-pet-0.6.19-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
 Visual Studio，也不需要克隆 SDK**。
 
 1. 重命名为 `workbuddy-pet.exe`（下文命令都用这个短名字）。
@@ -403,7 +425,7 @@ Visual Studio，也不需要克隆 SDK**。
 3. 想核对完整性（可选）：
 
 ```powershell
-(Get-FileHash .\workbuddy-pet-0.5.2-windows-x64.exe -Algorithm SHA256).Hash
+(Get-FileHash .\workbuddy-pet-0.6.19-windows-x64.exe -Algorithm SHA256).Hash
 ```
 
 与同页 `SHA256SUMS.txt` 里的值对比（只在文件还没改名时能用这个字面名）。然后回到[快速开始](#快速开始)。

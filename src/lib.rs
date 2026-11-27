@@ -4,6 +4,7 @@ pub mod device;
 pub mod doubao;
 pub mod layout;
 pub mod model;
+pub mod opencode;
 pub mod raster;
 pub mod sound;
 pub mod sprite;

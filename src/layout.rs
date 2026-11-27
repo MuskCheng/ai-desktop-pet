@@ -311,7 +311,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
         }
     } else {
         text(&mut e, "等待任务", 16, 116, 22, 224);
-        text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 16, 152, 18, 300);
+        text(&mut e, "在 WorkBuddy、豆包或 opencode 起任务", 16, 152, 14, 300);
         text(
             &mut e,
             if model.settings.follow_enabled {
@@ -361,7 +361,7 @@ fn render_multi_inner(
 
     if lines.is_empty() {
         text(&mut e, "等待任务", 20, 140, 22, 260);
-        text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 172, 14, 300);
+        text(&mut e, "在 WorkBuddy、豆包或 opencode 起任务", 20, 172, 12, 340);
     } else {
         let mut y = CONTENT_TOP;
         for (i, line) in lines.iter().take(n).enumerate() {
@@ -385,7 +385,7 @@ fn render_multi_inner(
             );
         } else if full_count == 0 {
             text(&mut e, "等待任务", 20, 190, 18, 360);
-            text(&mut e, "在 WorkBuddy 或豆包开始一个任务", 20, 216, 13, 360);
+            text(&mut e, "在 WorkBuddy、豆包或 opencode 起任务", 20, 216, 12, 370);
         }
     }
 
@@ -420,18 +420,22 @@ fn agent_row(
     let idle = line.idle;
     // 3 倍点阵 = 90×120，正好塞进 121 高的整行。
     // 单 Agent 独占一屏时能放到 4 倍点阵（120×160），不然中间会空一大片。
+    // 三只 Agent 同时跑时每行只有 60 来像素：宠物必须缩到 1 倍（30×40），
+    // 否则会像之前那样三只叠在一起、最后一只压到底栏。
     let pet_size = if idle {
         1
     } else if h >= 170 {
         4
     } else if h >= 116 {
         3
-    } else {
+    } else if h >= 88 {
         2
+    } else {
+        1
     };
     let pet_w = sprite::SIZE_W * pet_size;
     let pet_h = sprite::SIZE_H * pet_size;
-    let pet_x = if idle {
+    let pet_x = if idle || pet_size == 1 {
         384 - pet_w
     } else if pet_size >= 4 {
         384 - pet_w
@@ -444,17 +448,34 @@ fn agent_row(
     let text_w = pet_x - 16 - 12;
     // 独占一屏的行很高，文字贴在顶边会显得头重脚轻，整块往下挪到和宠物齐平。
     let top = if h >= 170 && !idle { y + (h - 104) / 2 } else { y };
+    // 行高被三只 Agent 分掉时（h≈60），19 号标题会直接压到下一行甚至底栏：
+    // 这一档整体降一号字号、标题只留一行，名字也往下收一点。
+    let tight = !idle && h < 96;
 
     // 名字与状态同一行；状态紧跟在名字后面，别固定在一个跟名字无关的位置。
-    text(e, &line.name, 16, top + 24, 16, 150);
+    let name_size = if tight { 14 } else { 16 };
+    text(
+        e,
+        &line.name,
+        16,
+        top + if tight { 18 } else { 24 },
+        name_size,
+        150,
+    );
     let label = line.label_text(&model.settings);
     let needs_action = line.status == Status::Waiting;
-    let status_x = (16 + approx_width(&line.name, 16) + 18).min(pet_x - 118);
+    let status_x = (16 + approx_width(&line.name, name_size) + 18).min(pet_x - 104);
+    let status_y = top + if tight { 19 } else { 24 };
     if needs_action {
-        rect_r(e, status_x - 8, top + 10, 104, 21, 6, Some(0));
-        text_white(e, &label, status_x, top + 25, 12, 92);
+        let (bx, by, bw, bh, sz, tx) = if tight {
+            (status_x - 6, top + 8, 96, 18, 5, 11)
+        } else {
+            (status_x - 8, top + 10, 104, 21, 6, 12)
+        };
+        rect_r(e, bx, by, bw, bh, sz, Some(0));
+        text_white(e, &label, status_x, by + bh - 6, tx, 92);
     } else {
-        text(e, &label, status_x, top + 24, 14, 110);
+        text(e, &label, status_x, status_y, if tight { 12 } else { 14 }, 110);
     }
 
     if idle {
@@ -466,10 +487,13 @@ fn agent_row(
             .first()
             .map(|t| t.event.title.clone())
             .unwrap_or_else(|| line.title.clone());
-        let units = (text_w * 2 / 19).max(6) as usize;
-        let rows = title_lines(&title, units, 2);
+        let title_size = if tight { 15 } else { 19 };
+        let title_y = top + if tight { 40 } else { 58 };
+        let title_step = if tight { 19 } else { 25 };
+        let units = (text_w * 2 / title_size).max(6) as usize;
+        let rows = title_lines(&title, units, if tight { 1 } else { 2 });
         for (i, t) in rows.iter().enumerate() {
-            text_bold(e, t, 16, top + 58 + i as i32 * 25, 19, text_w);
+            text_bold(e, t, 16, title_y + i as i32 * title_step, title_size, text_w);
         }
         // 标题下面补一行运行摘要（「正在阅读文件」/「正在处理任务」）。
         // 多 Agent 时每行只有两三行字的高度，这块留白正好放它——
@@ -481,7 +505,7 @@ fn agent_row(
             .filter(|d| !d.is_empty())
             .unwrap_or("");
         if !detail.is_empty() && h >= 100 {
-            let dy = top + 58 + rows.len() as i32 * 25 + 1;
+            let dy = title_y + rows.len() as i32 * title_step + 1;
             if dy + 14 < y + h - 2 {
                 let du = (text_w * 2 / 12).max(8) as usize;
                 let d = title_lines(detail, du, 1).join("");
@@ -497,13 +521,15 @@ fn agent_row(
             // 用户回头看一眼屏幕根本不知道做完了什么。
             if let Some(t) = &line.last_terminal {
                 let units = (text_w * 2 / 16).max(6) as usize;
-                let rows = title_lines(&t.event.title, units, 2);
+                let rows = title_lines(&t.event.title, units, if tight { 1 } else { 2 });
+                let ty = top + if tight { 40 } else { 56 };
+                let step = if tight { 19 } else { 22 };
                 for (i, s) in rows.iter().enumerate() {
-                    text(e, s, 16, top + 56 + i as i32 * 22, 16, text_w);
+                    text(e, s, 16, ty + i as i32 * step, if tight { 15 } else { 16 }, text_w);
                 }
                 let detail = t.event.detail.trim();
                 if !detail.is_empty() && h >= 100 {
-                    let dy = top + 56 + rows.len() as i32 * 22 + 1;
+                    let dy = ty + rows.len() as i32 * step + 1;
                     if dy + 14 < y + h - 2 {
                         let du = (text_w * 2 / 12).max(8) as usize;
                         text_dim(e, &title_lines(detail, du, 1).join(""), 16, dy, 12, text_w);
@@ -513,7 +539,8 @@ fn agent_row(
         } else {
             // 多任务：一行一条，字号降一档但仍然比旧版大。
             // 后台未确认的那条要明说：否则读不着的会话看起来和眼前这条一样「在跑」。
-            let rows = (((h - 62) / 21).clamp(1, 3)) as usize;
+            let rows = (((h - if tight { 44 } else { 62 }) / 21).clamp(1, 3)) as usize;
+            let lead = top + if tight { 38 } else { 56 };
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
                 let units = (text_w * 2 / 15).max(6) as usize;
                 let t = title_lines(&task.event.title, units, 1).join("");
@@ -522,7 +549,7 @@ fn agent_row(
                 } else {
                     ""
                 };
-                text(e, &format!("· {t}{mark}"), 16, top + 56 + i as i32 * 21, 15, text_w);
+                text(e, &format!("· {t}{mark}"), 16, lead + i as i32 * 21, 15, text_w);
             }
         }
     }

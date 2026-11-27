@@ -245,7 +245,17 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("GET", "/api/skins") => {
             let list: Vec<Value> = crate::sprite::Skin::ALL
                 .iter()
-                .map(|s| json!({"id": s.id(), "name": s.name(), "desc": s.desc(), "owner": s.owner()}))
+                .map(|s| {
+                    // 能用的 Agent 清单：后台按它过滤，opencode 与 WorkBuddy 共用六只猫。
+                    let agents: Vec<&str> = ["workbuddy", "doubao", "opencode"]
+                        .into_iter()
+                        .filter(|a| s.fits(a))
+                        .collect();
+                    json!({
+                        "id": s.id(), "name": s.name(), "desc": s.desc(), "owner": s.owner(),
+                        "agents": agents,
+                    })
+                })
                 .collect();
             text("application/json; charset=utf-8", json!({"skins": list}).to_string())
         }
@@ -262,7 +272,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let mut settings = settings_of(&store);
             // 把内置 Agent 的**解析结果**一并返回：真实配置里 agents 往往是空的，
             // 直接回原样的话后台看到的是空对象，皮肤选中态会错误地停在第一格。
-            for source in ["workbuddy", "doubao"] {
+            for source in ["workbuddy", "doubao", "opencode"] {
                 if !settings.agents.contains_key(source) {
                     settings.agents.insert(source.to_string(), settings.agent(source));
                 }
@@ -291,7 +301,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let store = read_store(state_path)?;
             let settings = settings_of(&store);
             let mut agents = json!({});
-            for source in ["workbuddy", "doubao"] {
+            for source in ["workbuddy", "doubao", "opencode"] {
                 let p = settings.agent(source);
                 agents[source] = json!({
                     "name": p.name, "skin": p.skin, "enabled": p.enabled

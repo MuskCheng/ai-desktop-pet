@@ -1,10 +1,10 @@
-//! 像素宠物：来自 WorkBuddy Buddy 图鉴的四只机器猫。
+//! 像素宠物：六只机器猫（WorkBuddy）、小豆（豆包）、小码（opencode）。
 //!
 //! 画在一张 30×40 的灰度点阵上，再按色块合并成矩形交给 `layout`。
 //! 之所以不用圆角矩形直接画：墨水屏上像素风的识别度靠硬边和有限色阶，
 //! 抗锯齿的圆角会让它看起来像 UI 图形而不是角色。
 //!
-//! 四套造型共用骨架（头、面罩、腿脚）与状态表达（表情、头顶符号），
+//! 六只猫共用骨架（头、面罩、腿脚）与状态表达（表情、头顶符号），
 //! 只换帽子/服装/道具/配色——这样每套造型的六种状态都自动成立，
 //! 也不会因为换装把「同一只猫」画散。
 
@@ -29,10 +29,12 @@ pub enum Skin {
     Latte,
     /// 豆包专属：齐肩棕发、小芽发夹、黑外套与绿领带的拟人助手。
     Doubao,
+    /// opencode 专属：显示器脑袋的终端码灵，屏幕里跑着 `>` 与光标。
+    Opencode,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 7] = [
+    pub const ALL: [Skin; 8] = [
         Skin::Pixel,
         Skin::Abacus,
         Skin::Fortune,
@@ -40,6 +42,7 @@ impl Skin {
         Skin::Lens,
         Skin::Latte,
         Skin::Doubao,
+        Skin::Opencode,
     ];
 
     pub fn id(self) -> &'static str {
@@ -51,6 +54,7 @@ impl Skin {
             Skin::Lens => "lens",
             Skin::Latte => "latte",
             Skin::Doubao => "doubao",
+            Skin::Opencode => "opencode",
         }
     }
 
@@ -63,6 +67,7 @@ impl Skin {
             Skin::Lens => "镜头喵",
             Skin::Latte => "拿铁喵",
             Skin::Doubao => "小豆",
+            Skin::Opencode => "小码",
         }
     }
 
@@ -75,26 +80,30 @@ impl Skin {
             Skin::Lens => "黄色毛线帽 · 条纹衫与背带裤 · 旁轴相机",
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
             Skin::Doubao => "",
+            Skin::Opencode => "",
         }
     }
 
-    /// 这套造型属于哪个 Agent：`doubao` / `workbuddy`。
+    /// 这套造型属于哪个 Agent：`workbuddy` / `doubao` / `opencode`。
     ///
-    /// 只有豆包芽是拟人形象，其余六套都是同一只机器猫的不同打扮——
-    /// 让豆包顶着猫、或让 WorkBuddy 顶着人，都会读成「认错了人」。
-    /// 后台与 API 都按这个归属过滤，别让配置里出现张冠李戴的组合。
+    /// 一只 Agent 一套形象，新接进来的 Agent 必须有自己的新造型：
+    /// 六只猫是 WorkBuddy 的图鉴，小豆是豆包的拟人形象，小码是 opencode 的
+    /// 终端码灵。混着用会读成「认错了人」。
     pub fn owner(self) -> &'static str {
         match self {
             Skin::Doubao => "doubao",
+            Skin::Opencode => "opencode",
             _ => "workbuddy",
         }
     }
 
-    /// 某个 Agent 可选的造型。豆包只有专属的一套，WorkBuddy 是其余全部；
+    /// 某个 Agent 可选的造型。每只 Agent 只有自己那一套/那一组；
     /// 未知 Agent（以后可能加的）不做限制，免得新来源一上来就没有造型可用。
     pub fn for_agent(source: &str) -> Vec<Skin> {
         match source {
-            "doubao" | "workbuddy" => Self::ALL.into_iter().filter(|s| s.fits(source)).collect(),
+            "doubao" | "workbuddy" | "opencode" => {
+                Self::ALL.into_iter().filter(|s| s.fits(source)).collect()
+            }
             _ => Self::ALL.to_vec(),
         }
     }
@@ -103,7 +112,16 @@ impl Skin {
     pub fn fits(self, source: &str) -> bool {
         match source {
             "doubao" => self == Skin::Doubao,
-            "workbuddy" => self != Skin::Doubao,
+            "opencode" => self == Skin::Opencode,
+            "workbuddy" => matches!(
+                self,
+                Skin::Pixel
+                    | Skin::Abacus
+                    | Skin::Fortune
+                    | Skin::Astro
+                    | Skin::Lens
+                    | Skin::Latte
+            ),
             _ => true,
         }
     }
@@ -318,6 +336,7 @@ fn body(g: &mut Grid, skin: Skin, state: Status) {
         Skin::Lens => body_lens(g),
         Skin::Latte => body_latte(g),
         Skin::Doubao => body_doubao(g),
+        Skin::Opencode => body_opencode(g),
     }
 }
 
@@ -564,6 +583,34 @@ fn body_doubao(g: &mut Grid) {
     g.rect(16, 39, 20, 39, WHITE);
 }
 
+/// opencode：照着应用图标做的码灵。
+///
+/// 轮廓就是它的官方标识——一块黑色圆角方块，内嵌一圈白色方框，框里是深色屏幕，
+/// 胸口再缩印一枚同样的白框。不加耳朵、天线、手持道具：图标本身已经够简洁，
+/// 加装饰就会读成「第七只猫」，反而不像 opencode。
+/// 六只猫是浅色身体，它是一整块黑，三只同屏时轮廓一眼就能分开。
+fn body_opencode(g: &mut Grid) {
+    // 腿脚先落：短腿 + 黑脚垫，机身随后压住上端。
+    g.rect(10, 31, 13, 36, DEEP);
+    g.rect(17, 31, 20, 36, DEEP);
+    g.rect(9, 37, 14, 38, BLACK);
+    g.rect(16, 37, 21, 38, BLACK);
+
+    // 机身：比头窄一档的方壳，灰一档，免得和头连成一整块黑。
+    g.rrect(9, 24, 21, 32, 2, DEEP);
+    // 胸口这枚白框是图标的缩印：正方形、四边等宽、中心一颗像素。
+    g.rect(13, 25, 17, 25, WHITE);
+    g.rect(13, 25, 13, 28, WHITE);
+    g.rect(17, 25, 17, 28, WHITE);
+    g.rect(13, 28, 17, 28, WHITE);
+    g.set(15, 27, WHITE);
+
+    // 头：黑色圆角方块（图标的底），一像素白框，框内是屏幕。
+    g.rrect(3, 2, 27, 22, 4, BLACK);
+    g.rrect(7, 6, 23, 19, 2, WHITE);
+    g.rect(8, 7, 22, 18, BLACK);
+}
+
 /// 豆包这张脸：浅色皮肤上的深色大眼睛。
 ///
 /// 与机器猫正好相反——那边是黑面罩上的白瞳孔，这边是白皮肤上的黑瞳孔。
@@ -632,6 +679,65 @@ fn face_doubao(g: &mut Grid, state: Status, phase: usize) {
             // 半睁：只画下面两格，像在辨认。
             g.rect(lx, top + 1, lx + 2, top + 2, BLACK);
             g.rect(rx, top + 1, rx + 2, top + 2, BLACK);
+        }
+    }
+}
+
+/// opencode 的脸不在皮肤上，而在图标中间那块屏幕里：所有表情都画在黑屏上。
+///
+/// 提示符 `>` 与光标是它的「眼睛」——工作时光标会闪，等待时变成问号，
+/// 完成时是一个勾。这样不靠名字也能从屏上读出状态。
+fn face_opencode(g: &mut Grid, state: Status, phase: usize) {
+    // 屏幕范围 x8..22 / y7..18：符号落在中间，四周留一圈黑框。
+    match state {
+        Status::Working => {
+            // `>` 提示符：三笔画一个尖。
+            g.rect(10, 10, 11, 10, WHITE);
+            g.rect(12, 11, 13, 11, WHITE);
+            g.rect(10, 12, 11, 12, WHITE);
+            // 光标：平时是实心方块，第 6 拍塌成下划线（像真的在敲键盘）。
+            if phase == 5 {
+                g.rect(17, 12, 19, 12, WHITE);
+            } else {
+                g.rect(17, 10, 19, 12, WHITE);
+            }
+        }
+        Status::Waiting => {
+            // 问号：屏幕里挂着一条没答的输入。
+            g.rect(14, 9, 17, 9, WHITE);
+            g.set(18, 10, WHITE);
+            g.set(18, 11, WHITE);
+            g.set(17, 12, WHITE);
+            g.rect(16, 13, 16, 14, WHITE);
+        }
+        Status::Done => {
+            // 勾：45° 两段，够大才在 2×2 降采样后仍是个勾。
+            for i in 0..=2 {
+                g.set(11 + i, 13 + i, WHITE);
+            }
+            for i in 0..=5 {
+                g.set(14 + i, 15 - i, WHITE);
+            }
+        }
+        Status::Error => {
+            // ×：两条对角线，中心落在屏幕正中。
+            for i in 0..=4 {
+                g.set(11 + i, 8 + i, WHITE);
+                g.set(19 - i, 8 + i, WHITE);
+            }
+        }
+        Status::Stopped | Status::Interrupted => {
+            // 熄屏成一条横线，右上角补一个 z：屏幕本来就是一块屏，睡着就该是黑的。
+            g.rect(11, 14, 19, 14, WHITE);
+            g.rect(19, 8, 21, 8, METAL);
+            g.set(21, 9, METAL);
+            g.rect(19, 10, 21, 10, METAL);
+        }
+        Status::Unknown => {
+            // 三个点：还没读到它。
+            for x in [12, 15, 18] {
+                g.set(x, 12, METAL);
+            }
         }
     }
 }
@@ -718,6 +824,7 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
         Skin::Lens => arms_lens(g, state, lift),
         Skin::Latte => arms_latte(g, state, lift),
         Skin::Doubao => arms_doubao(g, lift),
+        Skin::Opencode => arms_opencode(g, lift),
     }
 }
 
@@ -729,6 +836,18 @@ fn arms_doubao(g: &mut Grid, lift: i32) {
     // 双手插兜：一道横线随身体微微起伏。从 body 里挪到这里，
     // 才能跟着 lift 动——画在 body 里是钉死的。
     g.rect(11, 28 + lift, 16, 28 + lift, DEEP);
+}
+
+/// opencode：机身两侧伸出的短机械臂。
+///
+/// 图标本身没有手，所以不拿道具、不做手势，只画一截方臂随状态上下——
+/// 动作交给屏幕里的提示符，轮廓保持方块的极简。
+fn arms_opencode(g: &mut Grid, lift: i32) {
+    let y = 26 + lift.clamp(-4, 3) / 2;
+    g.rect(6, y, 8, y + 1, DEEP);
+    g.rect(22, y, 24, y + 1, DEEP);
+    g.set(6, y + 2, METAL);
+    g.set(24, y + 2, METAL);
 }
 
 /// 像素喵：光剑 + 圆盾。剑一直握着，抬起就是胜利。
@@ -963,16 +1082,21 @@ fn badge(g: &mut Grid, state: Status, phase: usize) {
 
 /// 按「身体 → 脸 → 手臂 → 状态符」的次序把一只宠物画进点阵。
 ///
-/// 豆包是拟人形象，脸画在浅色皮肤上；其余六套是机器猫，脸画在黑面罩上。
-/// 这个分叉必须在这里收口，否则两套脸会互相覆盖。
+/// 豆包是拟人形象，脸画在浅色皮肤上；六只猫脸画在黑面罩上；
+/// opencode 的脸在图标屏幕里。这个分叉必须在这里收口，否则两套脸会互相覆盖。
+/// opencode 不画头顶状态符：它的头就是整块黑图标，符号压上去只会糊成一片，
+/// 状态由屏幕里的 `>`、问号、勾来表达。
 fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     body(g, skin, state);
     match skin {
         Skin::Doubao => face_doubao(g, state, phase),
+        Skin::Opencode => face_opencode(g, state, phase),
         _ => face(g, state, phase),
     }
     arms(g, skin, state, phase);
-    badge(g, state, phase);
+    if skin != Skin::Opencode {
+        badge(g, state, phase);
+    }
 }
 
 /// 把当前造型与状态的宠物画进场景元素。
@@ -1184,21 +1308,51 @@ mod tests {
         assert_eq!(Skin::parse(""), None);
     }
 
-    /// 造型分两家：豆包只有豆包芽，其余六套是 WorkBuddy 的。
+    /// 一只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode。
     /// 这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
     #[test]
-    fn skin_ownership_splits_cat_and_girl() {
+    fn skin_ownership_splits_by_agent() {
         assert_eq!(Skin::Doubao.owner(), "doubao");
-        for s in Skin::ALL.iter().filter(|s| **s != Skin::Doubao) {
+        assert_eq!(Skin::Opencode.owner(), "opencode");
+        for s in Skin::ALL
+            .iter()
+            .filter(|s| **s != Skin::Doubao && **s != Skin::Opencode)
+        {
             assert_eq!(s.owner(), "workbuddy");
         }
         assert_eq!(Skin::for_agent("doubao"), vec![Skin::Doubao]);
+        assert_eq!(Skin::for_agent("opencode"), vec![Skin::Opencode]);
         let cats = Skin::for_agent("workbuddy");
         assert_eq!(cats.len(), 6, "WorkBuddy 有六套猫");
         assert!(!cats.contains(&Skin::Doubao), "人形造型不能混进猫的循环");
+        assert!(!cats.contains(&Skin::Opencode), "小码不能混进猫的循环");
         assert!(Skin::Doubao.fits("doubao") && !Skin::Doubao.fits("workbuddy"));
+        assert!(Skin::Opencode.fits("opencode") && !Skin::Opencode.fits("workbuddy"));
         // 还不知道的 Agent 不做限制，免得新来源一上来就没有造型可用。
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
+    }
+
+    /// 小码照的是 opencode 的图标：黑方块、一像素白框、框内黑屏。
+    /// 这条断言防的是「以后有人把它改回猫骨架」——那就不再是 opencode 了。
+    #[test]
+    fn opencode_wears_its_own_icon_frame() {
+        let mut g = Grid::new();
+        paint(&mut g, Skin::Opencode, Status::Working, 0);
+        // 外框是黑的，白框左右各一列。
+        assert_eq!(g.get(4, 10), Some(BLACK), "图标外壳应为黑");
+        assert_eq!(g.get(7, 10), Some(WHITE), "白框左边");
+        assert_eq!(g.get(23, 10), Some(WHITE), "白框右边");
+        // 框内是屏幕，工作态在左侧写 `>`。
+        assert_eq!(g.get(15, 16), Some(BLACK), "屏幕底色应为黑");
+        assert_eq!(g.get(10, 10), Some(WHITE), "工作态应有提示符");
+        // 头顶不加状态符：图标是一整块黑，压符号只会糊掉。
+        // 工作态 badge 会点 (23,1)，这里必须是空的。
+        assert_eq!(g.get(23, 1), None, "opencode 不画头顶 badge");
+        // 完成态屏幕里应是勾，不是提示符。
+        let mut done = Grid::new();
+        paint(&mut done, Skin::Opencode, Status::Done, 0);
+        assert_eq!(done.get(10, 10), Some(BLACK), "完成态不再显示提示符");
+        assert_eq!(done.get(11, 13), Some(WHITE), "勾的左端");
     }
 
     /// 豆包是唯一一套拟人造型：脸画在浅色皮肤上，眼睛必须是深色。

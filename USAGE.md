@@ -1,6 +1,6 @@
 # workbuddy-pet — 使用说明
 
-[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy 与豆包工作双 Agent 同屏。
+[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode 三只 Agent 同屏。
 
 **第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 改名 → `init` → 验收四行），
 装不上时看 [README 的前置条件与排错](README.md#前置条件与常见坑)。这份文档是完整命令与行为细节，供查阅。
@@ -13,7 +13,7 @@
 | 上游（Hub 版） | 本机版（workbuddy-pet） |
 |---|---|
 | ZECTRIX Hub 负责渲染/连接/音频 | 直接用 [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) 局域网直连 |
-| 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**；豆包工作按界面读数自动跟随，也可显式推送 |
+| 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**；豆包工作按界面读数自动跟随，也可显式推送；**opencode** 只读本地库，CLI 与桌面端一起跟 |
 | macOS aarch64 | Windows x64（本机验证） |
 | 单宠物轮播 | 双宠物同屏，在跑的在上，结束的另一只让位 |
 | 无配置界面 | 内嵌 Web 管理后台（127.0.0.1:18765） |
@@ -48,20 +48,21 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 - `上报 65%`——Agent 通过事件接口主动上报；未知进度不生成百分比
 - 清单按轮次计，新轮次从零开始；进度变化本身就是一次画面变化
 
-## 双 Agent 同屏
+## 三 Agent 同屏
 
 ### 画面规则
 
-- WorkBuddy 与豆包工作同屏，**不轮播、不分页**。只剩一只时用「AI 工作搭子」
-  单任务版式（大标题、状态、任务标题、进度条）；两只及以上才用错开布局。
+- WorkBuddy、豆包工作与 opencode 同屏，**不轮播、不分页**。只剩一只时用「AI 工作搭子」
+  单任务版式（大标题、状态、任务标题、进度条）；两只及以上用错开布局；
+  三只同时跑时宠物降到 1 倍点阵、标题降一号字，行高压到 60 来像素仍不互相压。
 - **排序**：有任务在跑（`working` / `waiting`）的 Agent 在上；和 OS 窗口焦点无关。
-  两个都在跑时按最近更新时间；都不跑时固定 WorkBuddy → 豆包。
+  多个都在跑时按最近更新时间；都不跑时固定 WorkBuddy → 豆包 → opencode。
 - **结束的另一只立即让位**：只要有任意 Agent 在干活，已经完成的那个不占行。
   都没有活跃任务时才留最近一条终态兜底（总结入口还要靠它），超过 10 分钟退场。
 - **抗闪烁**：`detail`（正在干什么）和进度条/百分比都不参与签名。
   只有状态、标题、Agent 名和自定义角标会触发重绘；长时间任务每 8 秒顺带推一帧动画。
 - **极端情况**：同一 Agent 的多个活跃任务逐行压缩显示（豆包最多 2 行：当前 + 后台未确认），
-  超过 3 个 Agent 时第三行折叠为"另有 N 个 Agent"。
+  屏幕上最多 3 行，其余折叠为"另有 N 个 Agent"。
 
 ### 豆包状态来源
 
@@ -85,8 +86,7 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 角标文案改成「后台运行」，多任务行标「（后台）」。读数里若已经是 `共用时…`，直接补完成。
 
 - **待命也跟**：守护交还设备后的待命循环同样采样豆包界面，否则从豆包起任务
-  永远等不到「该占用」的信号。只开豆包、不开 WorkBuddy 也能占用设备。
-- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`，
+  永远等不到「该占用」的信号。只开豆包、不开 WorkBuddy 也能占用设备。- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`，
   优先级与自动跟随相同——谁后写谁生效。适合脚本化场景。
 
 推送方式一（CLI）：
@@ -107,6 +107,29 @@ curl -X POST http://127.0.0.1:18765/api/doubao -H "Content-Type: application/jso
 `status` 可用值：`working` / `waiting` / `done` / `error` / `stopped` / `interrupted` / `unknown`
 （部分别名也接受：`completed`、`canceled`、`aborted` 等，见 `Status::parse`）。
 `seq` 省略时用当前 Unix 毫秒；守护只处理 `seq > last_seq` 的推送，重启不重放。
+
+### opencode 状态来源
+
+opencode 的会话库就在本机，CLI 与桌面端写同一份：
+`%USERPROFILE%\.local\share\opencode\opencode.db`（SQLite，时间戳是毫秒）。这里不读界面，直接读表：
+
+| 判据 | 结论 | 屏幕文案 |
+| --- | --- | --- |
+| `permission` 里有该 `project_id` 未处理的行 | 等你处理（优先级最高） | `等待权限：<动作> <对象>` |
+| `session_v2.time_busy > time_idle` | 正在工作 | `已处理 X 分` |
+| `time_idle >= time_busy` 且 `idle_outcome=succeeded` | 任务完成 | `共用时 X 分` |
+| 同上但 `idle_outcome=failed` | 遇到问题 | `共用时 X 分` |
+| 同上但 `idle_outcome=cancelled` / `canceled` | 已打断 | `共用时 X 分` |
+
+- **只跟顶层会话**：`parent_id` 非空的是主会话派出去的小工，不单独占屏。
+- **窗口**：最近 24 小时有更新的才进来；完成态超过 `idle-grace`（默认 300 秒）不上屏。
+- **采样**：10 秒一次（库有几百 MB），只读直连；打不开才复制副本兜底，绝不写这个库。
+- **待命也跟**：交还设备后的待命循环同样读库，从 opencode 起任务能被及时抢占；
+  库里 90 秒没写入就视为 opencode 没在用，不拦着退出。
+- **诊断**：`opencode status` 打印库路径、最近 24 小时会话的判定与待批权限。
+
+**桌面端**与 CLI 共用同一个库，因此不需要单独通道；若将来桌面端改成另写一份数据，
+按同一套判据加一路即可。
 
 ### 本地预览
 
@@ -134,7 +157,7 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 | 分组 | 内容 |
 | --- | --- |
 | 屏幕预览 | 左侧实时显示设备当前那一帧（400×300），改设置立刻刷新；下方附设备按键说明 |
-| Agent 外观 | 每只宠物独立选皮肤、改名称、单独开关显示。皮肤带缩略图，且**按归属过滤**：WorkBuddy 只能选六只猫（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`），豆包只能选 `doubao` |
+| Agent 外观 | 每只宠物独立选皮肤、改名称、单独开关显示。皮肤带缩略图，且**按归属过滤**：WorkBuddy 只能选六只猫（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`），豆包只能选 `doubao`，opencode 只能选 `opencode` |
 | 显示字段 | 花絮短语、上下文与 token、进度条与百分比、看总结提示，四个开关 |
 | 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
 | 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量、**闲置隐藏**（多久没动作就从同屏撤掉，0 = 不隐藏） |
@@ -146,14 +169,14 @@ workbuddy-pet watch --web-port 0      :: 守护里关闭后台
 | --- | --- | --- |
 | `GET` | `/api/config` | 读当前 Settings |
 | `POST` | `/api/config` | 局部更新配置（只提交要改的字段） |
-| `GET` | `/api/agents` | 看两个 Agent 的当前展示配置与字段开关 |
-| `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent） |
+| `GET` | `/api/agents` | 看三只 Agent 的当前展示配置与字段开关 |
+| `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent；`agents`：哪几只 Agent 能用） |
 | `GET` | `/screen.png` | 按 `state.json` 现画设备当前画面，用于后台预览 |
 | `POST` | `/api/doubao` | 推一条豆包状态（脚本集成用；后台不提供手动入口） |
 | `GET` | `/api/health` | 健康检查 |
 
 配置写进 `state.json`，守护每帧读回（见 `main.rs::disk_settings`），**无需重启**。
-`skin set` 与设备长按换肤只改 WorkBuddy 的皮肤，豆包皮肤在后台改。
+`skin set` 与设备长按换肤只改 WorkBuddy 的皮肤，豆包与 opencode 的皮肤在后台改。
 
 ## 构建
 
@@ -216,12 +239,14 @@ workbuddy-pet forget                             删除本机状态缓存
 
 ## 换造型
 
-七套造型分两家。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
+八套造型，一只 Agent 一套形象。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
-`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 小豆（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属，不在猫的循环里。`skin list` 看全部，`skin set astro` 或
-`skin set 星际喵` 切换，`skin current` 查当前。`skin set doubao` 会被拒绝——小豆是豆包的造型，
-只能去 Web 后台给它选。
+`latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 小豆（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属；
+`opencode` 小码是 opencode 专属，照它的应用图标画的方块码灵——黑色圆角方块、一像素白框、
+框内黑屏跑 `>` 与光标，胸口缩印同款白框。后两套都不在猫的循环里。`skin list` 看全部，`skin set astro` 或
+`skin set 星际喵` 切换，`skin current` 查当前。`skin set doubao` / `skin set opencode` 会被拒绝——
+那是各自 Agent 的造型，只能去 Web 后台按 Agent 给它选。
 
 选中值存在 `state.json` 的 `model.settings.pet_skin`，并同步到
 `model.settings.agents["workbuddy"].skin`（同屏布局读的是后者）。守护每帧从磁盘读一次，
@@ -231,6 +256,10 @@ v0.6.0 起豆包有独立造型「小豆」（`doubao`）：照官方形象画�
 小芽发夹、黑色连帽外套、白衬衫领口与绿领带、百褶裙和黑白球鞋。CLI 与设备按键只改 WorkBuddy 的皮肤；
 给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。两套皮肤互不影响，
 也都不会被对方的操作覆盖。
+
+v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、不加装饰，直接按它的应用图标
+（黑方块 + 白框 + 深色屏）画；状态全靠屏幕里的符号表达——工作时 `>` 与闪动的光标、
+等待时问号、完成时一个勾、被打断时熄成一条线。同样在 Web 后台 → Agent 外观 → opencode 里选。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。

@@ -1293,8 +1293,64 @@ fn cmd_doubao(args: &Args) -> Result<()> {
     Ok(())
 }
 
-fn parse_status(value: &str) -> Result<Option<Status>> {
-    let v = value.trim();
+/// `opencode status`：直接打印这次读库得到的东西，用来核对屏幕判定对不对。
+/// 读的是 CLI 与桌面端共用的那份本地库，所以两端都在这张清单里。
+fn cmd_opencode(args: &Args) -> Result<()> {
+    match args.get("arg0").unwrap_or("status") {
+        "status" | "sessions" => {
+            let at = now();
+            let path = workbuddy_pet::opencode::db_path();
+            match &path {
+                Some(p) => println!("数据库：{}", p.display()),
+                None => println!("数据库：找不到（可能没装 opencode）"),
+            }
+            if let Some(conn) = workbuddy_pet::opencode::open_db() {
+                let sessions = workbuddy_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
+                let perms = workbuddy_pet::opencode::pending_permissions(&conn);
+                println!(
+                    "最近 24 小时：{} 个顶层会话，{} 条待批权限",
+                    sessions.len(),
+                    perms.len()
+                );
+                for p in &perms {
+                    println!("  权限 {} {}", p.action, p.resource);
+                }
+                for s in &sessions {
+                    let name = if s.title.trim().is_empty() {
+                        &s.directory
+                    } else {
+                        &s.title
+                    };
+                    match workbuddy_pet::opencode::classify(s, &perms, at, 24 * 3600) {
+                        Some((status, detail)) => {
+                            let tail = if detail.is_empty() {
+                                String::new()
+                            } else {
+                                format!("（{detail}）")
+                            };
+                            println!("  {}：{name}{tail}  [{}]", status.label(), s.id);
+                        }
+                        None => println!("  （跳过）：{name}  [{}]", s.id),
+                    }
+                }
+                println!(
+                    "库文件 90 秒内动过：{}",
+                    if workbuddy_pet::opencode::recently_active(90) {
+                        "是"
+                    } else {
+                        "否"
+                    }
+                );
+            } else {
+                println!("打开失败（库被独占，或路径不对）");
+            }
+        }
+        other => anyhow::bail!("未知 opencode 子命令 {other}，可用 status"),
+    }
+    Ok(())
+}
+
+fn parse_status(value: &str) -> Result<Option<Status>> {    let v = value.trim();
     if matches!(v.to_ascii_lowercase().as_str(), "idle" | "none" | "off") {
         return Ok(None);
     }
@@ -1894,13 +1950,136 @@ fn track_doubao(
     }
 }
 
+/// opencode 的跟随状态：每个会话上次推的完整指纹（状态 + 文案）。
+/// 只用来判断「这一拍有没有真变化」，不参与状态推导。
+#[derive(Default)]
+struct OpencodeTrack {
+    keys: std::collections::HashMap<String, String>,
+    /// 上次真读库的时刻。库有 500 MB，没必要跟豆包一样 2 秒一拍。
+    scanned_at: i64,
+}
+
+/// opencode 采样间隔：10 秒足够看清「开始 / 结束」的翻转，又不至于一直读大库。
+const OPENCODE_SCAN_SECS: i64 = 10;
+
+/// 跟随 opencode（CLI 与桌面端共用同一份本地库）。
+///
+/// 和豆包不同，这里不用读界面：`session_v2` 明写了本轮开始 / 结束时间，
+/// `permission` 表有行就是有确认在等你。判定逻辑在 `opencode::classify`，
+/// 本函数只负责把结论转成事件、写盘、挑出值得响一嗓的那几条。
+fn track_opencode(
+    model: &mut Model,
+    store: &mut Store,
+    track: &mut Option<OpencodeTrack>,
+) -> DoubaoOutcome {
+    let at = now();
+    if let Some(t) = track.as_ref() {
+        if at.saturating_sub(t.scanned_at) < OPENCODE_SCAN_SECS {
+            return DoubaoOutcome::default();
+        }
+    }
+    let Some(conn) = workbuddy_pet::opencode::open_db() else {
+        return DoubaoOutcome::default();
+    };
+    let sessions = workbuddy_pet::opencode::recent_sessions(&conn, at, 24 * 3600);
+    let permissions = workbuddy_pet::opencode::pending_permissions(&conn);
+    // 24 小时只用来圈候选；这一轮还算不算「刚结束」，跟豆包同一个宽限期：
+    // 完成态超过 idle-grace 就不再上屏，免得旧任务一直挂在三行里。
+    let grace = store.idle_grace().max(60);
+    // 以旧指纹为底再覆盖：会话暂时滑出窗口时保留它上次的样子，
+    // 下次回到窗口里就不会被误当成「新变化」再响一次。
+    let mut keys = track
+        .as_ref()
+        .map(|t| t.keys.clone())
+        .unwrap_or_default();
+    let mut out = DoubaoOutcome::default();
+
+    for (i, session) in sessions.iter().enumerate() {
+        let Some((status, detail)) =
+            workbuddy_pet::opencode::classify(session, &permissions, at, grace)
+        else {
+            continue;
+        };
+        let key = format!("{:?}|{detail}", status);
+        keys.insert(session.id.clone(), key.clone());
+        let prev = track
+            .as_ref()
+            .and_then(|t| t.keys.get(&session.id))
+            .cloned();
+        if prev.as_deref() == Some(key.as_str()) {
+            continue;
+        }
+        let title = if session.title.trim().is_empty() {
+            if session.directory.trim().is_empty() {
+                "opencode".to_string()
+            } else {
+                session.directory.clone()
+            }
+        } else {
+            session.title.clone()
+        };
+        let ev = TaskEvent {
+            task_id: format!("oc-{}", session.id),
+            thread_id: Some(session.id.clone()),
+            seq: at.max(1) as u64 * 1000 + i as u64 + 1,
+            status,
+            title: title.clone(),
+            detail: detail.clone(),
+            progress: None,
+            progress_source: workbuddy_pet::model::ProgressSource::Agent,
+            progress_steps: None,
+            agent: "opencode".into(),
+            summary: String::new(),
+        };
+        if model.apply(ev, "opencode", at).unwrap_or(false) {
+            let tail = if detail.is_empty() {
+                String::new()
+            } else {
+                format!("（{detail}）")
+            };
+            println!("[opencode] {}：{title}{tail}", status.label());
+            out.changed = true;
+            // 值得让人抬头看的两类：要你点头、这一轮刚结束。
+            if matches!(status, Status::Waiting | Status::Done | Status::Error | Status::Interrupted)
+            {
+                if let Some(task) = latest_task_of(model, "opencode", &session.id, status) {
+                    out.notify.push(task);
+                }
+            }
+        }
+    }
+
+    *track = Some(OpencodeTrack {
+        keys,
+        scanned_at: at,
+    });
+    if out.changed {
+        store.model = model.clone();
+        if let Err(e) = save_store(store) {
+            eprintln!("配置保存失败: {e}");
+        }
+    }
+    out
+}
+
+/// opencode 最近还在动（库里 90 秒内有过写入）：CLI 或桌面端任意一端在用。
+/// 进程名在 CLI / 桌面端 / node 启动三种形态下都不一样，读库文件时间最稳。
+fn opencode_running() -> bool {
+    workbuddy_pet::opencode::recently_active(90)
+}
+
 /// 取某个豆包会话最新的那条指定状态记录（响铃/提醒要用它的 id 算指纹）。
 fn latest_task(model: &Model, session: &str, status: Status) -> Option<Task> {
+    latest_task_of(model, "doubao", session, status)
+}
+
+/// 按来源取某个会话最新的那条指定状态记录。响铃指纹与上屏都靠它。
+fn latest_task_of(model: &Model, source: &str, session: &str, status: Status) -> Option<Task> {
     model
         .tasks
         .iter()
         .filter(|t| {
-            t.source == "doubao"
+            t.source == source
                 && t.event.thread_id.as_deref() == Some(session)
                 && t.status() == status
         })
@@ -2502,7 +2681,7 @@ fn cmd_skin(args: &Args) -> Result<()> {
                     if s == current { "*" } else { " " },
                     s.id(),
                     s.name(),
-                    if s.fits("workbuddy") { "WorkBuddy" } else { "豆包专属" },
+                    match s.owner() { "doubao" => "豆包专属", "opencode" => "opencode 专属", _ => "WorkBuddy" },
                     s.desc()
                 );
             }
@@ -2585,11 +2764,18 @@ fn set_skin(value: &str) -> Result<()> {
     let skin = Skin::parse(value).with_context(|| {
         format!("未知造型 {value}；可用 {}", Skin::ALL.iter().map(|s| s.id()).collect::<Vec<_>>().join(" / "))
     })?;
-    // `skin set` 改的是 WorkBuddy 的造型；豆包芽是豆包专属，只能去 Web 后台选。
+    // `skin set` 改的是 WorkBuddy 的造型；小豆、小码都是各自 Agent 的专属形象，
+    // 只能在 Web 后台按 Agent 选——一只 Agent 一套形象，混用会认错人。
     if !skin.fits("workbuddy") {
+        let owner = match skin.owner() {
+            "doubao" => "豆包",
+            "opencode" => "opencode",
+            _ => "WorkBuddy",
+        };
         anyhow::bail!(
-            "{} 是豆包的专属造型，不能在命令行给 WorkBuddy 设。豆包的造型请在 Web 后台改",
-            skin.name()
+            "{} 是{}的专属造型，不能在命令行给 WorkBuddy 设。请在 Web 后台按 Agent 改",
+            skin.name(),
+            owner
         );
     }
     let mut store = load_store();
@@ -3051,6 +3237,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let mut recording = false;
     // 豆包前台跟随的「上次记录」，`(会话名, 时间)`，用于 60 秒限流。
     let mut doubao_track: Option<DoubaoTrack> = None;
+    let mut opencode_track: Option<OpencodeTrack> = None;
     let mut scan_tick = tokio::time::interval(Duration::from_secs(2));
     scan_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -3077,7 +3264,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let outcome = loop {
         tokio::select! {
             _ = scan_tick.tick() => {
-                if watch && !workbuddy_running() && !doubao_running() {
+                if watch && !workbuddy_running() && !doubao_running() && !opencode_running() {
                     println!("WorkBuddy 与豆包工作都已退出：正常断开设备，回到待命。");
                     break Ok(());
                 }
@@ -3112,10 +3299,11 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 }
                 let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
                 let doubao = track_doubao(&mut model, &mut store, &mut doubao_track);
-                let _changed = scanned || doubao.changed;
-                // 豆包需要用户知道的事（等你确认 / 刚跑完）也响一声：
-                // 和 WorkBuddy 走同一个 announce，音量、开关、指纹去重全一致。
-                for task in doubao.notify {
+                let opencode = track_opencode(&mut model, &mut store, &mut opencode_track);
+                let _changed = scanned || doubao.changed || opencode.changed;
+                // 需要用户知道的事（等你确认 / 刚跑完）也响一声：三只 Agent 走同一个
+                // announce，音量、开关、指纹去重全一致。
+                for task in doubao.notify.into_iter().chain(opencode.notify) {
                     announce(&dev, &model, &mut store, &task).await;
                 }
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
@@ -3484,31 +3672,35 @@ async fn wait_for_task(
     store: &mut Store,
     watcher: &mut Watcher,
     doubao_track: &mut Option<DoubaoTrack>,
+    opencode_track: &mut Option<OpencodeTrack>,
 ) -> Result<bool> {
     // 刚交还设备时，豆包那一段的「正在生成」已经收尾，重新从干净状态起步。
     // 留着旧 generating 会让待命第一拍补出一条「生成结束」，凭空多一条记录，
     // 接着就被 fresh 判定抢回设备——屏幕上「释放不到一分钟又亮」就是这么来的。
+    // opencode 读的是库，没有这种陷阱，keys 保留即可，重连时不必重推一遍。
     *doubao_track = None;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if !workbuddy_running() && !doubao_running() {
+        if !workbuddy_running() && !doubao_running() && !opencode_running() {
             println!("WorkBuddy 已退出：结束待命。");
             return Ok(false);
         }
         if !store.model.settings.follow_enabled {
             continue;
         }
-        // 借用规则：先克隆出来扫，扫完（含豆包）再写回 store。
+        // 借用规则：先克隆出来扫，扫完（含豆包、opencode）再写回 store。
         let mut model = store.model.clone();
         let (events, changed) = scan_into(&mut model, watcher);
-        // 豆包：设备没连也要跟，否则永远等不到它的活跃信号。
+        // 豆包与 opencode：设备没连也要跟，否则永远等不到它们的活跃信号。
         // 待命期间没有设备可响铃，完成事件只用于判定要不要占用设备。
         let doubao = track_doubao(&mut model, store, doubao_track);
+        let opencode = track_opencode(&mut model, store, opencode_track);
         let doubao_changed = doubao.changed || !doubao.notify.is_empty();
+        let opencode_changed = opencode.changed || !opencode.notify.is_empty();
         store.model = model;
-        if changed || doubao_changed {
+        if changed || doubao_changed || opencode_changed {
             if let Err(e) = save_store(store) {
                 eprintln!("配置保存失败: {e}");
             }
@@ -3711,14 +3903,15 @@ async fn cmd_watch(args: &Args) -> Result<()> {
     // 豆包跟随状态跨待命/占用两段复用：会话名与节点基线不能每次重来，
     // 否则刚交还设备再重连时，第一拍会把整棵树的节点数当成「正在生成」。
     let mut doubao_track: Option<DoubaoTrack> = None;
+    let mut opencode_track: Option<OpencodeTrack> = None;
     loop {
         // 只开豆包、没开 WorkBuddy 时也要跟：它是同一块屏上的另一只宠物。
-        if !workbuddy_running() && !doubao_running() {
+        if !workbuddy_running() && !doubao_running() && !opencode_running() {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
         println!("检测到 WorkBuddy，进入待命（只读会话，不占用设备）。");
-        if !wait_for_task(&mut store, &mut watcher, &mut doubao_track).await? {
+        if !wait_for_task(&mut store, &mut watcher, &mut doubao_track, &mut opencode_track).await? {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
@@ -3877,6 +4070,7 @@ async fn main() {
         "sound" | "tone" => cmd_sound(&args).await,
         "voice" | "say" => cmd_voice(&args),
         "doubao" => cmd_doubao(&args),
+        "opencode" => cmd_opencode(&args),
         "web" | "admin" => {
             let port = args
                 .get("port")
