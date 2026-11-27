@@ -134,6 +134,9 @@ pub struct Snapshot {
     pub elapsed: Option<String>,
     /// `继续处理任务中` 这类当前阶段文案。
     pub phase: Option<String>,
+    /// 界面上同时出现「允许」「拒绝」两个按钮：这是一张等你点头的确认卡。
+    /// 比阶段词可靠——确认卡上的阶段词各家文案不一样，按钮是固定的。
+    pub confirm: bool,
 }
 
 pub fn snapshot(needle: &str) -> Option<Snapshot> {
@@ -155,20 +158,30 @@ const PHASES: [&str; 8] = [
 /// 从按树序排好的节点里取最后一次计时与阶段。纯函数，便于单测。
 pub fn pick_snapshot(items: &[(Kind, String)]) -> Snapshot {
     let mut out = Snapshot::default();
+    let mut allow = false;
+    let mut deny = false;
     for (kind, name) in items {
         let text = name.trim();
         if text.is_empty() {
             continue;
         }
-        if *kind == Kind::Button
-            && (text.starts_with("已处理") || text.starts_with("共用时"))
-        {
-            out.elapsed = Some(text.to_string());
+        if *kind == Kind::Button {
+            if text.starts_with("已处理") || text.starts_with("共用时") {
+                out.elapsed = Some(text.to_string());
+            }
+            // 确认卡：允许 / 拒绝成对出现才算，单独一个「拒绝」可能只是按钮文案。
+            if text.contains("允许") || text.starts_with("批准") || text.starts_with("同意") {
+                allow = true;
+            }
+            if text == "拒绝" || text.starts_with("拒绝") {
+                deny = true;
+            }
         }
         if *kind == Kind::Text && PHASES.iter().any(|p| text.starts_with(p)) {
             out.phase = Some(text.to_string());
         }
     }
+    out.confirm = allow && deny;
     out
 }
 
@@ -750,5 +763,25 @@ mod tests {
         ];
         let snap = super::pick_snapshot(&items);
         assert_eq!(snap, super::Snapshot::default());
+    }
+
+    #[test]
+    fn confirmation_card_is_detected_by_its_button_pair() {
+        // 确认卡：一个「允许」一个「拒绝」。计时还停在「已处理」时也算等你确认。
+        let items = vec![
+            button("已处理 1 分 20 秒"),
+            text("要执行这条命令吗？"),
+            button("允许"),
+            button("拒绝"),
+        ];
+        let snap = super::pick_snapshot(&items);
+        assert!(snap.confirm);
+        assert_eq!(snap.elapsed.as_deref(), Some("已处理 1 分 20 秒"));
+    }
+
+    #[test]
+    fn a_lone_deny_button_is_not_a_confirmation() {
+        let items = vec![button("拒绝"), button("已处理 2 分 3 秒")];
+        assert!(!super::pick_snapshot(&items).confirm);
     }
 }

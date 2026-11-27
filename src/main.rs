@@ -1557,6 +1557,14 @@ struct DoubaoTrack {
     next_sample: i64,
 }
 
+/// 豆包这一拍的产物：有没有状态变化，以及需要用户知道、值得响一声的任务
+/// （等你确认 / 刚跑完）。
+#[derive(Default)]
+struct DoubaoOutcome {
+    changed: bool,
+    notify: Vec<Task>,
+}
+
 /// 快照读出的任务处境：活跃 / 等用户确认 / 已结束 / 读不到。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DoubaoSignal {
@@ -1576,7 +1584,11 @@ const PHASE_ACTIVE: [&str; 5] = [
 ];
 
 /// 界面计时与阶段词给出的处境判定。`已处理…` 是本轮还在跑，`共用时…` 是上一轮已结束。
+/// 确认卡（同时有允许/拒绝按钮）优先：它出现时计时往往还停在「已处理」，别当成在跑。
 fn classify_snapshot(snap: &uia::Snapshot) -> DoubaoSignal {
+    if snap.confirm {
+        return DoubaoSignal::Waiting;
+    }
     if let Some(elapsed) = snap.elapsed.as_deref() {
         if elapsed.starts_with("已处理") {
             return DoubaoSignal::Active;
@@ -1640,11 +1652,16 @@ fn compact_elapsed(label: &str) -> String {
 ///
 /// 进度文案（`已处理4分` / `共用时1分`）是同一棵树里读出来的：挑每轮回答头部的
 /// 计时按钮，压到分钟级。见 `detail_from` / `compact_elapsed`。
-fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoTrack>) -> bool {
+fn track_doubao(
+    model: &mut Model,
+    store: &mut Store,
+    track: &mut Option<DoubaoTrack>,
+) -> DoubaoOutcome {
     let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
         // 窗口不在了：这一拍读不到任何会话，按「全部未确认」处理，别谎报在跑。
         *track = None;
-        return reconcile_doubao(model, store, None, now());
+        let notify = reconcile_doubao(model, store, None, now());
+        return DoubaoOutcome { changed: !notify.is_empty(), notify };
     };
 
     let at = now();
@@ -1735,7 +1752,15 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             detail: detail.clone(),
             next_sample: at + 15,
         });
-        return reconcile_doubao(model, store, Some(&session), at) || push;
+        let mut notify = reconcile_doubao(model, store, Some(&session), at);
+        // 等你确认：球在用户这边，屏幕上要显示，也该响一声。指纹去重保证
+        // 同一张确认卡反复上报只响一次。
+        if push && signal == DoubaoSignal::Waiting {
+            if let Some(task) = latest_task(model, &session, Status::Waiting) {
+                notify.insert(0, task);
+            }
+        }
+        return DoubaoOutcome { changed: push || !notify.is_empty(), notify };
     }
 
     // 界面说结束了（或刚才还在生成、现在稳住了）→ 补一条 done。
@@ -1766,20 +1791,37 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             detail,
             next_sample: 0,
         });
-        reconcile_doubao(model, store, Some(&session), at);
-        return true;
+        let mut notify: Vec<Task> = latest_task(model, &session, Status::Done).into_iter().collect();
+        // 顺手把后台那些「读到共用时就结束了」的会话也收尾，它们同样值得响一声。
+        notify.extend(reconcile_doubao(model, store, Some(&session), at));
+        DoubaoOutcome { changed: true, notify }
+    } else {
+        // 没在生成、刚才也没在生成：只更新计数，不动任务。
+        *track = Some(DoubaoTrack {
+            session: session.clone(),
+            last_push: track.as_ref().map(|t| t.last_push).unwrap_or(0),
+            last_count: Some(count),
+            generating: false,
+            detail: track.as_ref().map(|t| t.detail.clone()).unwrap_or_default(),
+            next_sample: 0,
+        });
+        let notify = reconcile_doubao(model, store, Some(&session), at);
+        DoubaoOutcome { changed: !notify.is_empty(), notify }
     }
+}
 
-    // 没在生成、刚才也没在生成：只更新计数，不动任务。
-    *track = Some(DoubaoTrack {
-        session: session.clone(),
-        last_push: track.as_ref().map(|t| t.last_push).unwrap_or(0),
-        last_count: Some(count),
-        generating: false,
-        detail: track.as_ref().map(|t| t.detail.clone()).unwrap_or_default(),
-        next_sample: 0,
-    });
-    reconcile_doubao(model, store, Some(&session), at)
+/// 取某个豆包会话最新的那条指定状态记录（响铃/提醒要用它的 id 算指纹）。
+fn latest_task(model: &Model, session: &str, status: Status) -> Option<Task> {
+    model
+        .tasks
+        .iter()
+        .filter(|t| {
+            t.source == "doubao"
+                && t.event.thread_id.as_deref() == Some(session)
+                && t.status() == status
+        })
+        .max_by_key(|t| (t.updated_at, t.event.seq))
+        .cloned()
 }
 
 /// 后台未确认标注（与 model 层同一份文案，屏幕渲染也按它判定）。
@@ -1815,8 +1857,8 @@ fn reconcile_doubao(
     store: &mut Store,
     current: Option<&str>,
     at: i64,
-) -> bool {
-    let pending: Vec<workbuddy_pet::model::Task> = model
+) -> Vec<Task> {
+    let pending: Vec<Task> = model
         .tasks
         .iter()
         .filter(|t| {
@@ -1827,6 +1869,7 @@ fn reconcile_doubao(
         .cloned()
         .collect();
     let mut changed = false;
+    let mut finished = Vec::new();
     for (i, t) in pending.into_iter().enumerate() {
         let detail = t.event.detail.trim().to_string();
         // 同一秒里可能补多条：seq 按毫秒递增，否则后一条会被前一条挡在门外。
@@ -1836,6 +1879,9 @@ fn reconcile_doubao(
             let ev = doubao_event(&t.event.title, Status::Done, &detail, at_i);
             let _ = model.apply(ev, "doubao", at);
             println!("[豆包] 后台记录已完成：{}", t.event.title);
+            if let Some(task) = latest_task(model, &t.event.title, Status::Done) {
+                finished.push(task);
+            }
             changed = true;
             continue;
         }
@@ -1857,7 +1903,7 @@ fn reconcile_doubao(
             eprintln!("配置保存失败: {e}");
         }
     }
-    changed
+    finished
 }
 
 
@@ -2979,7 +3025,13 @@ async fn cmd_run(args: &Args) -> Result<()> {
                     continue;
                 }
                 let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
-                let _changed = scanned || track_doubao(&mut model, &mut store, &mut doubao_track);
+                let doubao = track_doubao(&mut model, &mut store, &mut doubao_track);
+                let _changed = scanned || doubao.changed;
+                // 豆包需要用户知道的事（等你确认 / 刚跑完）也响一声：
+                // 和 WorkBuddy 走同一个 announce，音量、开关、指纹去重全一致。
+                for task in doubao.notify {
+                    announce(&dev, &model, &mut store, &task).await;
+                }
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
                 // 或用户在侧边栏删了会话，就退回主界面——否则上下键会停在一个
                 // 画面上根本不存在的视图里，按下去看起来像失灵。
@@ -3362,7 +3414,9 @@ async fn wait_for_task(
         let mut model = store.model.clone();
         let (events, changed) = scan_into(&mut model, watcher);
         // 豆包：设备没连也要跟，否则永远等不到它的活跃信号。
-        let doubao_changed = track_doubao(&mut model, store, doubao_track);
+        // 待命期间没有设备可响铃，完成事件只用于判定要不要占用设备。
+        let doubao = track_doubao(&mut model, store, doubao_track);
+        let doubao_changed = doubao.changed || !doubao.notify.is_empty();
         store.model = model;
         if changed || doubao_changed {
             if let Err(e) = save_store(store) {

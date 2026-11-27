@@ -1,6 +1,6 @@
 [package]
 name = "workbuddy-pet"
-version = "0.6.13"
+version = "0.6.15"
 edition = "2021"
 license = "MIT"
 description = "ZECTRIX Note 4 像素宠物：WorkBuddy 与豆包工作双 Agent 同屏跟随，内嵌 Web 管理后台，经 zectrix-sdk 局域网直连推送"
