@@ -15,10 +15,10 @@
 | ZECTRIX Hub 负责渲染/连接/音频 | 直接用 [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) 局域网直连 |
 | 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**；豆包工作按界面读数自动跟随，也可显式推送；**opencode** 只读本地库，CLI 与桌面端一起跟 |
 | macOS aarch64 | Windows x64（本机验证） |
-| 单宠物轮播 | 双宠物同屏，在跑的在上，结束的另一只让位 |
+| 单宠物轮播 | 三 Agent 同屏，在跑的在上，结束的让位；三只同时跑时宠物压到 1 倍点阵 |
 | 无配置界面 | 内嵌 Web 管理后台（127.0.0.1:18765） |
 
-## 状态来源
+## 状态来源（WorkBuddy）
 
 WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不保存、不上传对话正文、推理、工具参数或代码**：
 
@@ -28,9 +28,12 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 | `%USERPROFILE%\.workbuddy\logs\main.log` | `[TaskNotify] pending/completed`：提问与**权限确认卡**的权威信号 |
 | `%USERPROFILE%\.workbuddy\workbuddy.db` | `sessions`（侧边栏会话名）、`session_usage`（上下文占用） |
 
-豆包工作另走一条独立通道（详见 [双 Agent 同屏](#双-agent-同屏)）：自动跟随靠读豆包界面
-（计时按钮、阶段文案、确认卡按钮），另可显式推送会话名/状态/标题。界面读不到的后台会话
-标「未确认」并限时退场。**不读加密的 `messages.db`，不读对话正文。**
+豆包工作另走一条独立通道（详见 [三 Agent 同屏](#三-agent-同屏) 与
+[豆包状态来源](#豆包状态来源)）：自动跟随靠读豆包界面（计时按钮、阶段文案、确认卡按钮），
+另可显式推送会话名/状态/标题。界面读不到的后台会话标「未确认」并限时退场。
+**不读加密的 `messages.db`，不读对话正文。**
+opencode 只读本地会话库（`session_v2` / `permission`），判据见
+[opencode 状态来源](#opencode-状态来源)，CLI 与桌面端同跟，不读界面、不读正文。
 
 状态映射（只认明确记录，不做推测）：
 
@@ -86,7 +89,8 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 角标文案改成「后台运行」，多任务行标「（后台）」。读数里若已经是 `共用时…`，直接补完成。
 
 - **待命也跟**：守护交还设备后的待命循环同样采样豆包界面，否则从豆包起任务
-  永远等不到「该占用」的信号。只开豆包、不开 WorkBuddy 也能占用设备。- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`，
+  永远等不到「该占用」的信号。只开豆包、不开 WorkBuddy 也能占用设备。
+- **手动推送**：写入 `%LOCALAPPDATA%\zectrix-workbuddy-pet\doubao-inbox.json`，
   优先级与自动跟随相同——谁后写谁生效。适合脚本化场景。
 
 推送方式一（CLI）：
@@ -139,7 +143,8 @@ workbuddy-pet preview --demo-multi --scene
 ```
 
 `--demo-multi` 只在内存里注入两条示例任务（WorkBuddy 在跑、豆包刚完成），
-不碰真实会话、不写 state.json。
+不碰真实会话、不写 state.json；它是两行版式的固定样张，三只同屏的真实样子要看任务本身。
+`preview --summary <页码>` 直出总结页，`preview --skin <id>` 临时换造型（不落盘）。
 
 ## Web 管理后台
 
@@ -201,12 +206,13 @@ workbuddy-pet init                               首次引导：检查配置 →
 workbuddy-pet sessions                           列出本机会话及推导状态与清单进度（诊断）
 workbuddy-pet skin list|set <id>|current         查看/切换 WorkBuddy 造型（守护下一帧生效）
                                                  设备上长按上/下键也能换：短按诊断用翻任务、长按换造型
-                                                 豆包造型在 Web 后台单独选
+                                                 豆包、opencode 造型在 Web 后台单独选
 workbuddy-pet web [--port 18766]                 启动 Web 管理后台（守护默认自动启动，只绑 127.0.0.1:18765）
 workbuddy-pet doubao push --session <id>         推一条豆包状态：--status working|done|interrupted
                       --status <状态> [--title 标题]
 workbuddy-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
-workbuddy-pet preview --demo-multi               本地渲染双 Agent 同屏预览（不写 state.json）
+workbuddy-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
+workbuddy-pet preview --demo-multi               本地渲染多 Agent 同屏预览（注入 WorkBuddy + 豆包两条）
 workbuddy-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
 workbuddy-pet voice doctor [--wav 路径]          语音自检：解释器/脚本/模型就绪耗时，可试转一段
@@ -214,7 +220,7 @@ workbuddy-pet voice say --wav 路径               只转写一段 WAV，看识�
 workbuddy-pet voice paste --text "..." [--send]  只测投递：粘到输入框（默认不回车）
 workbuddy-pet voice targets|windows|focus        诊断：候选投递会话 / 可见的 WorkBuddy 窗口 / 能否抢到前台
 workbuddy-pet voice preview [--two] [--out 路径] 本地渲染语音确认页，不连设备（调版式/出文档图）
-workbuddy-pet preview [--demo waiting] [--session <会话ID>] [--out 路径] [--skin <id>]
+workbuddy-pet preview [--demo waiting] [--session <会话ID>] [--skin <id>] [--summary <页码>] [--out 路径]
                                                  渲染 400×300 预览 PNG，不连设备；
                                                  --session 只看指定会话（不落盘）
 workbuddy-pet scene [--demo 状态]                打印布局 JSON（调试版式）
@@ -254,8 +260,8 @@ workbuddy-pet forget                             删除本机状态缓存
 
 v0.6.0 起豆包有独立造型「小豆」（`doubao`）：照官方形象画的拟人助手——齐肩棕发、
 小芽发夹、黑色连帽外套、白衬衫领口与绿领带、百褶裙和黑白球鞋。CLI 与设备按键只改 WorkBuddy 的皮肤；
-给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。两套皮肤互不影响，
-也都不会被对方的操作覆盖。
+给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。三套皮肤（WorkBuddy 的六只猫、
+豆包、opencode）互不影响，也都不会被对方的操作覆盖。
 
 v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、不加装饰，直接按它的应用图标
 （黑方块 + 白框 + 深色屏）画；状态全靠屏幕里的符号表达——工作时 `>` 与闪动的光标、
@@ -581,6 +587,14 @@ schtasks /delete /tn zectrix-workbuddy-pet /f
 - `ResultUnknown` 视为「可能已刷新」，不重发同一帧、不重播音频。
 - 清单进度依赖会话文件能读到 `todo_write`：超过 2 MB 的大会话首次导入只读尾部，
   历史轮次的清单不算；运行中的任务清单持续追加在尾部，不受影响。
+- opencode 的库表（`session_v2` / `permission`）同样是本地适配，不是官方 API；版本升级改了
+  表结构就会读不到（表现为这只不出现，不是显示错状态）。先用 `opencode status` 看库路径与
+  最近会话，能读到再查判定。
+- `permission` 那一档（等你处理）目前只有单测和合成数据验证过，还没遇到真实的权限弹窗；
+  第一次真弹一次，才算现场验过。
+- 桌面端与 CLI 共用同一份库是当前实测结论；若哪天桌面端另写一份数据，按同一套判据加一路。
+- 实测守护常驻内存约 350 MB（开着 489 MB 的 opencode 库只读连接时观察到的），CPU 约 4%；
+  不用 opencode 时这部分开销不会出现。
 - 同一设备只允许一个程序管理，切换前先退出旧的；强杀后需等约 15 秒。
 
 ## 排障
@@ -607,4 +621,5 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 40 -Encodi
 | 按 ↓ 进不了总结 | 只有「完成」态且这一轮有回复才可翻页；`summary off` 会关掉；用 `summary show` 确认能否取到 |
 | 第二次按确认没发送 | 焦点被别的窗口抢了：屏幕显示「发送失败：…」，点一下 WorkBuddy 再按；文字仍在输入框 |
 | 语音粘贴后屏幕自己回了主界面 | 45 秒没按第二次，草稿弃了但文字还在输入框，去电脑上补个回车 |
+| 屏上没有 opencode 那只 | 跑 `opencode status`：库路径、24 小时内顶层会话、库 90 秒内有没有动过。库为空、只有超过 `idle-grace` 的旧会话，或桌面端另写一份库时都不会出现；再看 `watch.log` 有没有 `[opencode]` 行 |
 | 设备「连一下又断开」、日志反复「设备忙碌」 | 旧版可能同时跑了两份守护。`tasklist \| findstr workbuddy-pet` 看到两个 `watch` 就是它，升级到最新版后互斥体会挡住第二份 |

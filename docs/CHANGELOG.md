@@ -12,6 +12,14 @@
 - 胸口那颗像素当指示灯：干活时闪、等待时呼吸、完成常亮、出错熄灭。
 - 单测补：白框两列都白、胸灯亮灭、勾两像素厚。108 lib + 16 bin 全绿。
 
+### 文档
+
+- README：补三只同屏样张 `docs/three-agents.png`；写明造型规则（一只 Agent 一套、照官方
+  图标或既有形象画、不凭空加装饰）；新增「接入一只新 Agent」八步清单；版本号与下载名改到
+  0.6.20，装完自检加 `opencode status`，排错表补「opencode 在跑但没上屏」。
+- USAGE：与上游差异表改成三 Agent；修正 `双 Agent 同屏` 的失效锚点与「双宠物同屏」旧说法；
+  命令表补 `opencode status`、`preview --summary`；已知边界补 opencode 的库结构、权限档与内存开销。
+
 ## v0.6.19（2026-11-27）
 
 ### 第三只 Agent：opencode

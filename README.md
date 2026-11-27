@@ -2,17 +2,17 @@
 
 **把 WorkBuddy、豆包工作、opencode 的实时状态放到桌角那块墨水屏上——三只宠物同屏，抬头就知道谁在干活、谁做完了。**
 
-Windows 本机小工具，只读本机会话文件与豆包界面读数，局域网直连设备。不上传数据，不写系统目录，不需要账号。
+Windows 本机小工具，只读本机会话文件、豆包界面读数与 opencode 本地会话库，局域网直连设备。不上传数据，不写系统目录，不需要账号。
 豆包状态优先按界面读数自动跟随（计时按钮、阶段文案、确认卡），也可以由脚本/Web 后台显式推送；
-全程不碰豆包加密数据库。
+opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；全程不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.6.19` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.6.20` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
-  <img src="docs/skin-pixel.png" width="420" alt="设备上的一帧：正在工作">
+  <img src="docs/three-agents.png" width="460" alt="三只 Agent 同屏">
 </p>
 
-<p align="center"><sub>设备上真实绘制的一帧（400×300），由 <code>preview --demo working</code> 渲染</sub></p>
+<p align="center"><sub>三只同时跑：opencode 排最上，豆包、WorkBuddy 在下；本地渲染 400×300，不是设备截图</sub></p>
 
 - **三 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。
 - **Web 管理后台**——浏览器里对着缩略图给每只宠物挑皮肤，还能改名字、状态文案和显示字段，不用敲命令。
@@ -64,6 +64,10 @@ v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第�
 ```powershell
 .\workbuddy-pet.exe preview --demo-multi --out out/multi-preview.png
 ```
+
+`--demo-multi` 只注入 WorkBuddy 与豆包两条示例任务，用来调两行版式；三行同屏按真实任务走，
+或改 `state.json` 里的任务记录后 `preview --out` 看（见 [USAGE](USAGE.md#本地预览)）。
+三只都在跑的样子就是上面首页那张图。
 
 ### 豆包状态怎么来
 
@@ -147,7 +151,8 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
 **下载并改名**：从 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest)
-下载 `workbuddy-pet-0.6.19-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
+下载 `workbuddy-pet-0.6.20-windows-x64.exe`，**重命名为 `workbuddy-pet.exe`**——下文所有命令都用这个名字。
+如果 Releases 页还没有这个文件名，说明该版本尚未打包，按[方式 B / C](#完整部署)自行构建。
 首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
 
 ### 推荐：一条命令走完
@@ -218,7 +223,7 @@ WorkBuddy 进程：正在运行
 **「计划任务」这行最容易被当成可选项，其实不是**：缺了它守护仍能开机自启，但被 WorkBuddy hook
 拉起来的那几份活不过一个回合，表现是日志每隔几分钟一条「守护进程启动」、设备间歇性掉线。
 
-### 装完之后：三条自检
+### 装完之后：四条自检
 
 下面的命令都在安装副本所在目录执行（新开终端时先 `cd` 过去）：
 
@@ -232,9 +237,12 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 
 # ③ 能列出正在跑的会话，推导状态与侧边栏一致
 .\workbuddy-pet.exe sessions
+
+# ④ opencode 通道：能读到库路径与最近 24 小时会话（没用 opencode 可跳过）
+.\workbuddy-pet.exe opencode status
 ```
 
-三条都正常，就可以放着不用管了：之后只在有任务时占设备，任务结束 5 分钟自动交还。
+四条都正常，就可以放着不用管了：之后只在有任务时占设备，任务结束 5 分钟自动交还。
 
 ## 语音输入
 
@@ -320,10 +328,17 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 `doubao`「小豆」是照豆包官方形象画的拟人助手，单独一套脸（浅色皮肤上的深色眼睛）；
 `opencode`「小码」照的是 opencode 的应用图标——黑色圆角方块、两像素粗的白框、框内一块黑屏，
 胸口缩印同款白框，表情（`>` 与光标、问号、勾、×）都跑在屏幕里，不加头顶状态符。
+v0.6.20 把白框与胸标加粗到两像素、机械臂加到三行，屏幕里补了底部代码行、完成星光、
+出错汗滴，胸口那颗像素当状态指示灯——三只同屏缩到 1 倍点阵时轮廓才不散。*
 
-图中为 `preview --demo working` 的演示数据，原尺寸 400×300。设备上长按上/下键在**六只猫之间**
-循环切换并立即存盘，也可以用 `skin set` 指定；豆包与 opencode 的造型在 Web 后台改，
-长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` 都会被拒。*
+**造型规则：一只 Agent 一套自己的形象，不复用别人的。** 新接一只 Agent 时，先找它已有的官方
+标识/应用图标/人物形象，照那个画，不凭空加耳朵、天线或道具——加装饰就会读成「又一只猫」，
+反而认不出是谁。六只猫归 WorkBuddy、小豆归豆包、小码归 opencode，`fits()` 在代码里守住这条线：
+Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set opencode` 会被拒。
+
+*图中均为 `preview` 的本地渲染（原尺寸 400×300，多为 `--demo working` 的演示数据），不是设备截图。
+设备上长按上/下键在**六只猫之间**循环切换并立即存盘，也可以用 `skin set` 指定；豆包与 opencode
+的造型在 Web 后台改，长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` 都会被拒。*
 
 ## 设备按键
 
@@ -394,7 +409,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 
 ## 它读什么、不读什么
 
-只读本机三处，**只取元数据，不读取、不保存、不上传对话正文、推理、工具参数或代码**：
+只读本机这几处，**只取元数据，不读取、不保存、不上传对话正文、推理、工具参数或代码**：
 
 | 来源 | 取什么 |
 | --- | --- |
@@ -417,15 +432,16 @@ Get-Content "$env:LOCALAPPDATA\zectrix-workbuddy-pet\watch.log" -Tail 20 -Encodi
 ### 方式 A：直接下载（最快，推荐给只用不开发的人）
 
 到 [Releases](https://github.com/MuskCheng/zectrix-workbuddy-pet/releases/latest) 下载
-`workbuddy-pet-0.6.19-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
-Visual Studio，也不需要克隆 SDK**。
+`workbuddy-pet-0.6.20-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
+Visual Studio，也不需要克隆 SDK**。Releases 页还没有这个文件名时，说明该版本尚未打包，
+改走方式 B / C。
 
 1. 重命名为 `workbuddy-pet.exe`（下文命令都用这个短名字）。
 2. 首次运行若弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
 3. 想核对完整性（可选）：
 
 ```powershell
-(Get-FileHash .\workbuddy-pet-0.6.19-windows-x64.exe -Algorithm SHA256).Hash
+(Get-FileHash .\workbuddy-pet-0.6.20-windows-x64.exe -Algorithm SHA256).Hash
 ```
 
 与同页 `SHA256SUMS.txt` 里的值对比（只在文件还没改名时能用这个字面名）。然后回到[快速开始](#快速开始)。
@@ -441,7 +457,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1                  # 
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DeviceIp <IP>   # 再检查设备、推图、开启跟随
 ```
 
-成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\workbuddy-pet.exe` 存在（约 5 MB）；
+成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\workbuddy-pet.exe` 存在（约 6.6 MB）；
 测试全部 `ok`、`0 failed`（另有 1 项 `ignored` 需要设备在线，通过数随版本增长）。
 
 <details>
@@ -540,6 +556,7 @@ cargo build --locked --release      # 产物 target\release\workbuddy-pet.exe
 | 屏幕停在一条侧边栏已经删掉的任务上 | 0.4.5 起已按 `sessions.deleted_at` 过滤；旧版升级后重启守护即退场（日志会打印「会话已删除，退场」） |
 | 日志每隔几分钟就「守护进程启动」，且没有「已断开并保存状态」 | 进程被 WorkBuddy 的 hook 作业对象清理了。看 `autostart status` 的「计划任务」是否为已注册，未注册就重跑 `autostart on` |
 | 设备停在旧画面 | 系统通知会临时覆盖约 12 秒；`push` 打印「已推送」即设备报告显示完成 |
+| opencode 在跑，屏上没出现第三行 | 先 `opencode status`：库路径对不对、最近 24 小时有没有顶层会话、库 90 秒内动过没；再看 `watch.log` 有没有 `[opencode]` 行。刚结束超过 `idle-grace`（300 秒）不上屏，属正常 |
 
 ## 数据与卸载
 
@@ -570,11 +587,34 @@ cargo build --release
 - 会话状态推导在 `src/workbuddy.rs`，只读 `~/.workbuddy` 下的元数据。
 - 豆包自动跟随在 `src/main.rs::track_doubao`（界面读数、确认卡判定、后台未确认收尾）
   与 `src/uia.rs`（快照采集）；纯推送适配器在 `src/doubao.rs`，不碰加密数据库。
+- opencode 读库判定在 `src/opencode.rs`（`recent_sessions` / `pending_permissions` /
+  `classify`，纯函数带单测）；主循环里的 10 秒采样与状态指纹在 `main.rs::track_opencode`。
 - Web 后台在 `src/web.rs`：零第三方 HTTP 依赖，内嵌守护，只绑 127.0.0.1。
 - 语音链路在 `src/voice.rs`，转写进程脚本见 `scripts/asr_worker.py`。
-- 发版：改 `Cargo.toml` 版本，**同时改 README 里三处**（元信息行的 `vX.Y.Z`、快速开始与
-  完整部署里的下载文件名）→ 提交 → `git tag vX.Y.Z` → 上传 exe 与 `SHA256SUMS.txt`。
-  漏改文件名会让新用户照着文档去下载一个不存在的文件。
+- 发版：改 `Cargo.toml` 的 `version` 与 `description`，**同时改 README 里三处**（元信息行的
+  `vX.Y.Z`、快速开始与完整部署里的下载文件名）→ 提交 → `git tag vX.Y.Z` →
+  上传 exe 与 `SHA256SUMS.txt`。漏改文件名会让新用户照着文档去下载一个不存在的文件。
+
+### 接入一只新 Agent
+
+以 opencode 这次为例，按顺序动这几处（每处都有对应的测试或后台字段，漏一处就会出现
+「状态读到了但屏上没有」）：
+
+1. **采集**：`src/<agent>.rs` 只读数据源（会话文件、界面快照或本地库），把「在工作 / 等确认 /
+   完成 / 出错 / 打断」判成 `Status`，纯函数 + 单测（时间戳单位最容易翻车）。
+2. **接主循环**：`main.rs` 里加 `track_<agent>`：状态指纹（`状态|detail`）、采样间隔
+   （库大就 10 秒，别跟豆包 2 秒一拍）、待命循环也要调、退出条件加 `*_running()`。
+3. **模型与排序**：`model.rs::default_agent_profile` 给默认名字与皮肤，`agent_lines` 的
+   source 列表与排序里加它。
+4. **布局**：`layout.rs` 三行档位已经压到 1 倍点阵；第四只起要重新量行高与字号。
+5. **造型**：`sprite.rs` 新增 `Skin` 变体，`fits` / `owner` 只放它自己；**照官方图标或既有
+   形象新画，不复用已有造型**（理由见[八套造型](#八套造型)）。
+6. **后台与接口**：`web_page.html` 的 `AGENTS`、`web.rs` 的 `/api/agents` 与
+   `/api/skins` 的 `agents` 字段。
+7. **文档与版本**：README 的三 Agent 段与读什么表、USAGE 的状态来源与命令表、
+   `docs/CHANGELOG.md`，再升版本号。
+8. **测试**：判定单测、`every_skin_and_state_stays_within_element_budget`（元素上限 150）、
+   造型归属断言；三只同屏再用 `preview` 看一次有没有叠图。
 
 ## 许可
 
