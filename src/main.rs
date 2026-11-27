@@ -3485,6 +3485,10 @@ async fn wait_for_task(
     watcher: &mut Watcher,
     doubao_track: &mut Option<DoubaoTrack>,
 ) -> Result<bool> {
+    // 刚交还设备时，豆包那一段的「正在生成」已经收尾，重新从干净状态起步。
+    // 留着旧 generating 会让待命第一拍补出一条「生成结束」，凭空多一条记录，
+    // 接着就被 fresh 判定抢回设备——屏幕上「释放不到一分钟又亮」就是这么来的。
+    *doubao_track = None;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -3530,9 +3534,13 @@ async fn wait_for_task(
             let ready = store
                 .released_at
                 .is_none_or(|r| now().saturating_sub(r) >= RELEASE_LEASE);
-            let fresh = store
-                .released_at
-                .is_none_or(|r| store.model.tasks.iter().any(|t| t.updated_at > r));
+            // 只有「活跃任务」才值得把设备抢回来。完成/停止这类记录不该再点亮屏幕——
+            // 否则交还后每补一条完成就又占用一次（待命第一拍最容易撞上这件事）。
+            let fresh = store.released_at.is_none_or(|r| {
+                store.model.tasks.iter().any(|t| {
+                    t.updated_at > r && matches!(t.status(), Status::Working | Status::Waiting)
+                })
+            });
             let working = store
                 .model
                 .running(now())
