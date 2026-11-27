@@ -490,12 +490,32 @@ fn agent_row(
             text(e, "请在电脑上确认", 16, y + h - 14, 12, text_w);
         }
     } else {
-        // 多任务：一行一条，字号降一档但仍然比旧版大。
-        let rows = (((h - 62) / 21).clamp(1, 3)) as usize;
-        for (i, task) in line.tasks.iter().take(rows).enumerate() {
-            let units = (text_w * 2 / 15).max(6) as usize;
-            let t = title_lines(&task.event.title, units, 1).join("");
-            text(e, &format!("· {t}"), 16, top + 56 + i as i32 * 21, 15, text_w);
+        if line.tasks.is_empty() {
+            // 刚完成的行：任务名与用时还得留着，否则整条只剩一个「任务完成」，
+            // 用户回头看一眼屏幕根本不知道做完了什么。
+            if let Some(t) = &line.last_terminal {
+                let units = (text_w * 2 / 16).max(6) as usize;
+                let rows = title_lines(&t.event.title, units, 2);
+                for (i, s) in rows.iter().enumerate() {
+                    text(e, s, 16, top + 56 + i as i32 * 22, 16, text_w);
+                }
+                let detail = t.event.detail.trim();
+                if !detail.is_empty() && h >= 100 {
+                    let dy = top + 56 + rows.len() as i32 * 22 + 1;
+                    if dy + 14 < y + h - 2 {
+                        let du = (text_w * 2 / 12).max(8) as usize;
+                        text_dim(e, &title_lines(detail, du, 1).join(""), 16, dy, 12, text_w);
+                    }
+                }
+            }
+        } else {
+            // 多任务：一行一条，字号降一档但仍然比旧版大。
+            let rows = (((h - 62) / 21).clamp(1, 3)) as usize;
+            for (i, task) in line.tasks.iter().take(rows).enumerate() {
+                let units = (text_w * 2 / 15).max(6) as usize;
+                let t = title_lines(&task.event.title, units, 1).join("");
+                text(e, &format!("· {t}"), 16, top + 56 + i as i32 * 21, 15, text_w);
+            }
         }
     }
 
@@ -1085,9 +1105,55 @@ mod tests {
         assert!(!many.contains("tokens"), "多任务不该再显示 token");
     }
 
+    /// 豆包跑完那一行不能只剩「任务完成」：任务名和本次用时都得留着，
+    /// 否则用户回头看一眼屏幕不知道刚才做完了什么。
     #[test]
-    fn waiting_shows_call_to_action() {
+    fn finished_doubao_row_keeps_title_and_elapsed() {
         let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-live".into(),
+                thread_id: Some("wb-chat".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "写周报".into(),
+                detail: "正在读取文件".into(),
+                progress: None,
+                progress_source: crate::model::ProgressSource::Agent,
+                progress_steps: None,
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now,
+        )
+        .unwrap();
+        m.apply(
+            crate::model::Event {
+                task_id: "db-finished".into(),
+                thread_id: Some("豆包会话".into()),
+                seq: 2,
+                status: Status::Done,
+                title: "整理本周待办".into(),
+                detail: "共用时1分".into(),
+                progress: None,
+                progress_source: crate::model::ProgressSource::Agent,
+                progress_steps: None,
+                agent: "豆包工作".into(),
+                summary: String::new(),
+            },
+            "doubao",
+            now,
+        )
+        .unwrap();
+        let s = draw(&m, now, 0).to_string();
+        assert!(s.contains("整理本周待办"), "完成行要留任务名：{s}");
+        assert!(s.contains("共用时1分"), "完成行要留本次用时：{s}");
+    }
+
+    #[test]
+    fn waiting_shows_call_to_action() {        let mut m = Model::default();
         m.apply(
             crate::model::Event {
                 task_id: "task-1".into(),

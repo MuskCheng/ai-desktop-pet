@@ -122,6 +122,56 @@ fn implausible_reason_is_none(name: &str) -> Option<String> {
     Some(text.to_string())
 }
 
+/// 豆包界面上能直接读到的进度信息。
+///
+/// 豆包的对话正文确实在 UIA 树里，但它在窗口最小化时整棵树会缩到只剩边框
+/// （实测 345 个节点 → 14 个），所以这里只挑两类**长期稳定**的节点：
+/// 每轮回答头部的计时按钮（`已处理 4 分 27 秒` / `共用时 1 分 31 秒`）
+/// 和阶段文案（`继续处理任务中`）。两者都是界面自己渲染的字，不依赖正文抓取。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// `已处理 4 分 27 秒` / `共用时 1 分 31 秒`，原样保留界面文字。
+    pub elapsed: Option<String>,
+    /// `继续处理任务中` 这类当前阶段文案。
+    pub phase: Option<String>,
+}
+
+pub fn snapshot(needle: &str) -> Option<Snapshot> {
+    imp::snapshot(needle)
+}
+
+/// 豆包界面上的阶段文案。只认实测见过的几种，宁可漏也不要误读。
+const PHASES: [&str; 8] = [
+    "继续处理任务中",
+    "正在处理任务",
+    "正在生成",
+    "正在思考",
+    "正在执行",
+    "等待你的确认",
+    "任务已完成",
+    "已停止",
+];
+
+/// 从按树序排好的节点里取最后一次计时与阶段。纯函数，便于单测。
+pub fn pick_snapshot(items: &[(Kind, String)]) -> Snapshot {
+    let mut out = Snapshot::default();
+    for (kind, name) in items {
+        let text = name.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if *kind == Kind::Button
+            && (text.starts_with("已处理") || text.starts_with("共用时"))
+        {
+            out.elapsed = Some(text.to_string());
+        }
+        if *kind == Kind::Text && PHASES.iter().any(|p| text.starts_with(p)) {
+            out.phase = Some(text.to_string());
+        }
+    }
+    out
+}
+
 /// WorkBuddy 窗口里的一个可访问性节点。只用于诊断/探测输入框位置。
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -200,6 +250,7 @@ mod imp {
         Nodes(String, Sender<Vec<Node>>),
         Count(String, Sender<Option<usize>>),
         Title(String, Sender<Option<String>>),
+        Snapshot(String, Sender<Option<Snapshot>>),
     }
     static DUMP: OnceLock<Sender<DumpReq>> = OnceLock::new();
 
@@ -236,6 +287,15 @@ mod imp {
         reply_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
     }
 
+    pub fn snapshot(needle: &str) -> Option<Snapshot> {
+        let tx = DUMP.get_or_init(spawn_dump).clone();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if tx.send(DumpReq::Snapshot(needle.to_string(), reply_tx)).is_err() {
+            return None;
+        }
+        reply_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()
+    }
+
     fn spawn_dump() -> Sender<DumpReq> {
         let (tx, rx) = mpsc::channel::<DumpReq>();
         std::thread::Builder::new()
@@ -260,6 +320,10 @@ mod imp {
                         }
                         DumpReq::Title(needle, reply) => {
                             let value = automation.as_ref().and_then(|a| title_of(a, &needle));
+                            let _ = reply.send(value);
+                        }
+                        DumpReq::Snapshot(needle, reply) => {
+                            let value = automation.as_ref().and_then(|a| read_snapshot(a, &needle));
                             let _ = reply.send(value);
                         }
                     }
@@ -419,12 +483,15 @@ mod imp {
         nodes
     }
 
-    /// 只把「文本 + 按钮」两类节点按树序摊平，再交给 `pick_quip` 判定。
-    /// 用 UIA 的 Or 条件让过滤发生在 WorkBuddy 进程里——整棵 Electron 树有
-    /// 400+ 节点，全部拉回本地逐个读属性会慢一个数量级。
-    /// UIA 保证 `FindAll` 的结果是树序（深度优先），`pick_quip` 依赖这个顺序。
-    fn read_quip(automation: &IUIAutomation) -> Option<String> {
-        let root = element_of_workbuddy(automation)?;
+    /// 只把「文本 + 按钮」两类节点按树序摊平，再交给 `pick_quip` / `pick_snapshot` 判定。
+    /// 用 UIA 的 Or 条件让过滤发生在目标进程里——整棵 Electron 树有几百个节点，
+    /// 全部拉回本地逐个读属性会慢一个数量级。
+    /// UIA 保证 `FindAll` 的结果是树序（深度优先），两个 pick 都依赖这个顺序。
+    fn text_and_button_items(
+        automation: &IUIAutomation,
+        needle: &str,
+    ) -> Option<Vec<(Kind, String)>> {
+        let root = element_by_title(automation, needle)?;
         let text_condition = unsafe {
             automation.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
@@ -458,13 +525,15 @@ mod imp {
                 .unwrap_or_default();
             items.push((kind, name));
         }
-        pick_quip(&items)
+        Some(items)
     }
 
-    /// 找 WorkBuddy 主窗口：多进程 Electron，按「可见 + 标题含 WorkBuddy +
-    /// 面积最大」挑主窗口（与侧边栏所在的那个一致）。
-    fn element_of_workbuddy(automation: &IUIAutomation) -> Option<IUIAutomationElement> {
-        element_by_title(automation, "WorkBuddy")
+    fn read_quip(automation: &IUIAutomation) -> Option<String> {
+        pick_quip(&text_and_button_items(automation, "WorkBuddy")?)
+    }
+
+    fn read_snapshot(automation: &IUIAutomation, needle: &str) -> Option<Snapshot> {
+        Some(pick_snapshot(&text_and_button_items(automation, needle)?))
     }
 
     /// 按标题找面积最大的窗口。同时要求 Chromium 窗口类名——WorkBuddy 与豆包
@@ -558,6 +627,10 @@ mod imp {
         None
     }
 
+    pub fn snapshot(_needle: &str) -> Option<Snapshot> {
+        None
+    }
+
     pub fn foreground_title() -> Option<String> {
         None
     }
@@ -647,5 +720,35 @@ mod tests {
     #[ignore = "需要 WorkBuddy 正在运行"]
     fn probes_live_window_without_panicking() {
         let _ = super::current_quip();
+    }
+
+    #[test]
+    fn snapshot_takes_the_newest_elapsed_and_phase() {
+        // 实测结构：每轮回答头部有一个计时按钮，对话区底部有阶段文案。
+        let items = vec![
+            text("整理本周待办"),
+            text("继续处理任务中"),
+            button("共用时 1 分 31 秒"),
+            text("旧一轮的阶段文案不会出现，这里只是防串位"),
+            button("已处理 4 分 27 秒"),
+            text("继续处理任务中"),
+        ];
+        let snap = super::pick_snapshot(&items);
+        assert_eq!(snap.elapsed.as_deref(), Some("已处理 4 分 27 秒"));
+        assert_eq!(snap.phase.as_deref(), Some("继续处理任务中"));
+    }
+
+    #[test]
+    fn snapshot_ignores_unrelated_buttons_and_text() {
+        // 侧边栏、输入框占位、正文片段都不能被当成计时或阶段。
+        let items = vec![
+            button("对话列表设置"),
+            button("朗读"),
+            text("发消息或创建任务... / 使用技能 @ 添加资料"),
+            text("AI 生成可能有误 请核实"),
+            text("看完了。项目在"),
+        ];
+        let snap = super::pick_snapshot(&items);
+        assert_eq!(snap, super::Snapshot::default());
     }
 }

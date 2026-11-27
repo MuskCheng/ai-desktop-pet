@@ -1545,6 +1545,37 @@ struct DoubaoTrack {
     last_count: Option<usize>,
     /// 上一次判定是否「正在生成」。
     generating: bool,
+    /// 上次上屏的进度文案（`已处理4分`）。只在变化时重推，别让秒数天天刷屏。
+    detail: String,
+    /// 下一次允许采样界面计时的时刻（秒）。整棵树几百个节点，不用每拍都扫。
+    next_sample: i64,
+}
+
+/// 从界面上读一条进度文案：优先计时（`已处理 4 分 27 秒`），读不到再退阶段词。
+/// 读不到就返回空串——不编造。
+fn doubao_detail() -> String {
+    let Some(snap) = workbuddy_pet::uia::snapshot("豆包工作") else {
+        return String::new();
+    };
+    if let Some(elapsed) = snap.elapsed.as_deref() {
+        let compact = compact_elapsed(elapsed);
+        if !compact.is_empty() {
+            return compact;
+        }
+    }
+    snap.phase.unwrap_or_default()
+}
+
+/// `已处理 4 分 27 秒` → `已处理4分`。有分钟就把秒丢掉：
+/// 秒级变化会让电子墨水屏每分钟刷六十次，而这一行只需要一个量级感。
+fn compact_elapsed(label: &str) -> String {
+    let mut out: String = label.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(idx) = out.find('分') {
+        if out.contains('秒') {
+            out.truncate(idx + '分'.len_utf8());
+        }
+    }
+    out
 }
 
 /// 豆包没法和 WorkBuddy 一样「读库跟随」：会话存在加密的本地库里，对话内容
@@ -1559,6 +1590,9 @@ struct DoubaoTrack {
 /// - 节点数比上一拍涨 5 以上 → 正在生成 → 记 working
 /// - 刚才还在生成、现在不涨了 → 生成结束 → 记 done
 /// - 其它情况 → 不动，让闲置隐藏规则自然收拾
+///
+/// 进度文案（`已处理4分` / `共用时1分`）是同一棵树里读出来的：挑每轮回答头部的
+/// 计时按钮，压到分钟级。见 `doubao_detail` / `compact_elapsed`。
 fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoTrack>) -> bool {
     let Some(count) = workbuddy_pet::uia::descendant_count("豆包工作") else {
         // 窗口不在了，状态清零，下次打开重新计。
@@ -1595,12 +1629,24 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
         });
 
     if generating {
+        // 界面计时 15 秒采一次；还没拿到文案时每拍都试，别让第一帧空着。
+        // 读空了就沿用上一条：窗口最小化时整棵树会缩成只剩边框，空值不该顶掉已有文案。
+        let prev_detail = track.as_ref().map(|t| t.detail.clone()).unwrap_or_default();
+        let prev_next = track.as_ref().map(|t| t.next_sample).unwrap_or(0);
+        let detail = if at >= prev_next || prev_detail.is_empty() {
+            let fresh = doubao_detail();
+            if fresh.is_empty() { prev_detail.clone() } else { fresh }
+        } else {
+            prev_detail.clone()
+        };
+        let detail_changed = detail != prev_detail;
         // 同一个会话 5 分钟推一次就够：只为把 updated_at 推后，别让闲置隐藏
         // 把还在生成的会话撤掉。每拍都写 state.json 纯属磨损磁盘。
         let stale_push = track
             .as_ref()
             .is_none_or(|t| t.session != session || at - t.last_push >= 300);
-        if stale_push {
+        let push = stale_push || detail_changed;
+        if push {
             let ev = TaskEvent {
                 task_id: workbuddy_pet::doubao::task_id(&session),
                 thread_id: Some(session.clone()),
@@ -1608,7 +1654,7 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
                 seq: at.max(1) as u64 * 1000,
                 status: Status::Working,
                 title: session.clone(),
-                detail: String::new(),
+                detail: detail.clone(),
                 progress: None,
                 progress_source: workbuddy_pet::model::ProgressSource::Agent,
                 progress_steps: None,
@@ -1620,27 +1666,36 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             if let Err(e) = save_store(store) {
                 eprintln!("配置保存失败: {e}");
             }
-            println!("[豆包] 正在生成：{session}");
+            let tail = if detail.is_empty() {
+                String::new()
+            } else {
+                format!("（{detail}）")
+            };
+            println!("[豆包] 正在生成：{session}{tail}");
         }
         *track = Some(DoubaoTrack {
             session,
-            last_push: if stale_push { at } else { track.as_ref().map(|t| t.last_push).unwrap_or(at) },
+            last_push: if push { at } else { track.as_ref().map(|t| t.last_push).unwrap_or(at) },
             last_count: Some(count),
             generating: true,
+            detail,
+            next_sample: at + 15,
         });
-        return stale_push;
+        return push;
     }
 
     // 刚才还在生成、现在稳住了 → 生成结束，补一条 done。
     // 这一下不走限流：用户正等着看结果，让他马上知道「跑完了」。
     if was_generating {
+        // 完成这一刻界面头部会换成「共用时 X 分 Y 秒」，正好当本次用时的交代。
+        let detail = doubao_detail();
         let ev = TaskEvent {
             task_id: workbuddy_pet::doubao::task_id(&session),
             thread_id: Some(session.clone()),
             seq: at.max(1) as u64 * 1000,
             status: Status::Done,
             title: session.clone(),
-            detail: String::new(),
+            detail: detail.clone(),
             progress: None,
             progress_source: workbuddy_pet::model::ProgressSource::Agent,
             progress_steps: None,
@@ -1652,7 +1707,12 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
         if let Err(e) = save_store(store) {
             eprintln!("配置保存失败: {e}");
         }
-        println!("[豆包] 生成结束：{session}");
+        let tail = if detail.is_empty() {
+            String::new()
+        } else {
+            format!("（{detail}）")
+        };
+        println!("[豆包] 生成结束：{session}{tail}");
         // last_push 清零：紧接着再生成时 working 要立刻上屏，
         // 不能被5 分钟限流误挡住（限流只为避免重复写盘，不该吞掉状态翻转）。
         *track = Some(DoubaoTrack {
@@ -1660,6 +1720,8 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
             last_push: 0,
             last_count: Some(count),
             generating: false,
+            detail,
+            next_sample: 0,
         });
         return true;
     }
@@ -1670,6 +1732,8 @@ fn track_doubao(model: &mut Model, store: &mut Store, track: &mut Option<DoubaoT
         last_push: track.as_ref().map(|t| t.last_push).unwrap_or(0),
         last_count: Some(count),
         generating: false,
+        detail: track.as_ref().map(|t| t.detail.clone()).unwrap_or_default(),
+        next_sample: 0,
     });
     false
 }
@@ -3534,6 +3598,7 @@ async fn main() {
                 println!("空闲秒数：{:?}", uia::idle_seconds());
                 println!("豆包节点数：{:?}", uia::descendant_count("豆包工作"));
                 println!("豆包窗口标题：{:?}", uia::window_title_matching("豆包工作"));
+                println!("豆包进度快照：{:?}", uia::snapshot("豆包工作"));
             }
             let nodes = if needle == "fg" { vec![] } else { uia::dump_window(needle) };
             if needle != "fg" {
@@ -3637,11 +3702,20 @@ mod tests {
         m
     }
 
+    /// 界面上的计时带秒，直接上屏会让墨水屏每分钟刷几十次；压到分钟级。
+    #[test]
+    fn elapsed_label_is_compacted_to_minutes() {
+        assert_eq!(compact_elapsed("已处理 4 分 27 秒"), "已处理4分");
+        assert_eq!(compact_elapsed("共用时 1 分 31 秒"), "共用时1分");
+        // 不满一分钟时保留秒：这时候「已处理27秒」本身就是有用的信息。
+        assert_eq!(compact_elapsed("已处理 27 秒"), "已处理27秒");
+        assert_eq!(compact_elapsed(""), "");
+    }
+
     /// 一轮刚答完时用户常马上补一句：此刻没有「正在跑」的会话，也必须能
     /// 指出投给谁，不能只剩一句「当前窗口」让人猜。
     #[test]
-    fn voice_targets_fall_back_to_the_session_that_just_finished() {
-        let m = model_with(1, Status::Done, 1_000);
+    fn voice_targets_fall_back_to_the_session_that_just_finished() {        let m = model_with(1, Status::Done, 1_000);
         let targets = voice_targets(&m, 1_010);
         assert_eq!(targets.len(), 1, "刚完成的会话要能作为投递目标");
         assert_eq!(targets[0].session, "t1");
