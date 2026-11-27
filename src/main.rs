@@ -1274,6 +1274,16 @@ fn cmd_doubao(args: &Args) -> Result<()> {
                 Some(s) => println!("窗口标题兜底：豆包会话「{s}」仍在"),
                 None => println!("窗口标题兜底：没看到豆包工作窗口（可能未启动/最小化）"),
             }
+            match uia::snapshot("豆包工作") {
+                Some(snap) => {
+                    println!(
+                        "界面快照：计时={:?}｜阶段={:?}｜确认卡={}",
+                        snap.elapsed, snap.phase, snap.confirm
+                    );
+                    println!("判定：{:?}（节奏：界面读数优先，读不到才看节点数）", classify_snapshot(&snap));
+                }
+                None => println!("界面快照：读不到（窗口最小化或未启动）"),
+            }
         }
         other => anyhow::bail!("未知豆包子命令 {other}，可用 push / status"),
     }
