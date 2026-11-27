@@ -142,8 +142,8 @@ ai-desktop-pet preview --demo-multi --out out/multi-preview.png
 ai-desktop-pet preview --demo-multi --scene
 ```
 
-`--demo-multi` 只在内存里注入两条示例任务（WorkBuddy 在跑、豆包刚完成），
-不碰真实会话、不写 state.json；它是两行版式的固定样张，三只同屏的真实样子要看任务本身。
+`--demo-multi` 只在内存里注入三条**虚构**示例任务（三只 Agent 各一条），
+不碰真实会话、不写 state.json；它是三行版式的固定样张，用来生成 README 里的 `docs/three-agents.png`。
 `preview --summary <页码>` 直出总结页，`preview --skin <id>` 临时换造型（不落盘）。
 
 ## Web 管理后台
@@ -212,7 +212,7 @@ ai-desktop-pet doubao push --session <id>         推一条豆包状态：--stat
                       --status <状态> [--title 标题]
 ai-desktop-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
 ai-desktop-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
-ai-desktop-pet preview --demo-multi               本地渲染多 Agent 同屏预览（注入 WorkBuddy + 豆包两条）
+ai-desktop-pet preview --demo-multi               本地渲染三 Agent 同屏预览（三条虚构示例任务）
 ai-desktop-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
 ai-desktop-pet voice doctor [--wav 路径]          语音自检：解释器/脚本/模型就绪耗时，可试转一段

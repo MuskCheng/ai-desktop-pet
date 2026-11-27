@@ -2718,8 +2718,8 @@ fn with_model(args: &Args, store: &mut Store) -> Model {
     model
 }
 
-/// 内存注入两条示例任务：WorkBuddy 在跑、豆包刚完成，用于验证同屏布局。
-/// 不落盘、不碰真实会话。
+/// 内存注入三条示例任务：纯虚构标题，不落盘、不碰真实会话。
+/// 用来生成 README 的三只同屏样张，也用于验证同屏布局。
 fn inject_multi_demo(model: &mut Model, at: i64) {
     let _ = model.apply(
         TaskEvent {
@@ -2727,26 +2727,40 @@ fn inject_multi_demo(model: &mut Model, at: i64) {
             thread_id: Some("demo-wb-chat".into()),
             seq: 1,
             status: Status::Working,
-            title: "整理知识库索引".into(),
-            detail: "正在读取索引文件".into(),
+            title: "整理项目周报".into(),
+            detail: "正在读取文件".into(),
             agent: "WorkBuddy".into(),
             summary: String::new(),
         },
         "workbuddy",
-        at,
+        at - 2,
     );
     let _ = model.apply(
         TaskEvent {
             task_id: "demo-db".into(),
             thread_id: Some("demo-db-chat".into()),
             seq: 1,
-            status: Status::Done,
+            status: Status::Working,
             title: "整理阅读笔记".into(),
-            detail: "已整理 3 条阅读线索".into(),
+            detail: "继续处理任务中".into(),
             agent: "豆包工作".into(),
             summary: String::new(),
         },
         "doubao",
+        at - 1,
+    );
+    let _ = model.apply(
+        TaskEvent {
+            task_id: "demo-oc".into(),
+            thread_id: Some("demo-oc-chat".into()),
+            seq: 1,
+            status: Status::Working,
+            title: "整理待办清单".into(),
+            detail: "正在读取文件".into(),
+            agent: "opencode".into(),
+            summary: String::new(),
+        },
+        "opencode",
         at,
     );
 }

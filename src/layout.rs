@@ -114,7 +114,8 @@ fn top_bar(e: &mut Vec<Value>, model: &Model) {
     text(e, "ZECTRIX / AI DESKTOP PET", 16, 21, 11, 250);
     rect_r(e, 330, 5, 54, 21, 6, Some(0));
     let demo = model.demo.is_some() || model.demo_badge;
-    text_white(e, if demo { "演示" } else { "实时" }, 345, 21, 13, 28);
+    // 文字像素中心对齐黑块中心（黑块 x=330..384，中心 357）。
+    text_white(e, if demo { "演示" } else { "实时" }, 344, 20, 13, 28);
     rect(e, 16, 27, 368, 0, None);
 }
 

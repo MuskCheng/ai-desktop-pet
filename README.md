@@ -68,7 +68,7 @@ v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第�
 .\ai-desktop-pet.exe preview --demo-multi --out out/multi-preview.png
 ```
 
-`--demo-multi` 只注入 WorkBuddy 与豆包两条示例任务，用来调两行版式；三行同屏按真实任务走，
+`--demo-multi` 只注入三条**虚构**示例任务（三只 Agent 各一条），用来调版式、生成上面的样张；三行同屏按真实任务走，
 或改 `state.json` 里的任务记录后 `preview --out` 看（见 [USAGE](USAGE.md#本地预览)）。
 三只都在跑的样子就是上面首页那张图。
 
