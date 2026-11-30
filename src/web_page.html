@@ -223,6 +223,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 .card-panel-grid{display:grid;grid-template-columns:minmax(300px,400px) minmax(280px,1fr);gap:20px;align-items:start}
 .card-settings h3{margin:0 0 10px;font-size:14px;display:flex;align-items:baseline;gap:8px}
 .card-settings h3 .tip{font-size:11px;font-weight:400;color:var(--mid)}
+.card-settings .form-row{grid-template-columns:120px minmax(0,1fr)}
 .card-preview .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .card-preview img{display:block;width:400px;max-width:100%;height:auto;background:#fff;border:1px solid var(--imgline);border-radius:8px}
 .card-preview textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:9px;
@@ -400,7 +401,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
                 <option value="custom">自定义 JSON / URL</option>
               </select>
             </div>
-            <div class="form-row"><label>更新频率</label><input id="card-every" type="number" min="5" max="1440" value="60" style="width:90px;flex:0 0 auto"><span class="unit">分钟</span></div>
+            <div class="form-row"><label>更新频率（分钟）</label><input id="card-every" type="number" min="5" max="1440" value="60" style="width:90px;flex:0 0 auto"></div>
             <div class="form-row"><label>目标页</label><input id="card-page" placeholder="1-5，留空临时页"></div>
             <p class="pv-foot">
               <button onclick="generateCard()">生成并预览</button>
