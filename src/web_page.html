@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>AI桌搭 · 管理后台</title>
 <script>/* 渲染前就定主题，避免闪一下白；?theme=dark/light 可临时覆盖 */
 try{
@@ -178,16 +179,19 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 #mirror .foot{display:flex;gap:8px;margin-top:12px}
 
 /* 四区导航 */
-.brand-img{width:74px;height:38px;flex:0 0 auto;border-radius:11px;background:var(--card);
-  border:1px solid var(--line);padding:6px;box-shadow:var(--shadow)}
+/* logo 本身是透明背景 PNG，容器不再加底色/边框，只显示 logo 本体。 */
+.brand-img{width:126px;height:44px;flex:0 0 auto;display:flex;align-items:center}
 .brand-img img{width:100%;height:100%;object-fit:contain}
+/* 夜间模式把黑色 logo 反色成米白，保证在深色底上看得清。 */
+html[data-theme="dark"] .brand-img img{filter:invert(1) sepia(.08) brightness(1.04)}
 nav.tabs{display:flex;gap:6px;margin:0 0 14px;flex:0 0 auto;border-bottom:1px solid var(--line)}
 nav.tabs button{border:0;background:transparent;color:var(--mid);border-radius:9px 9px 0 0;
   padding:9px 16px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;
   box-shadow:none;border-bottom:2px solid transparent}
 nav.tabs button:hover{background:var(--soft)}
 nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background:var(--soft)}
-.view{display:none;flex:1;min-height:0}
+.view{display:none;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:6px;
+  scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .view.on{display:block}
 .view-grid{display:grid;grid-template-columns:clamp(360px,32vw,440px) minmax(0,1fr);gap:16px}
 .stack{display:grid;gap:16px;align-content:start}
@@ -207,6 +211,19 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 .history{font-size:11.5px;color:var(--mid);max-height:220px;overflow:auto}
 .history div{padding:6px 0;border-bottom:1px solid var(--line-soft)}
 .history div:last-child{border-bottom:0}
+.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.app-card{display:flex;flex-direction:column;gap:8px;text-align:left;padding:16px;border-radius:14px;
+  border:1px solid var(--line);background:var(--card);cursor:pointer;box-shadow:var(--inset),var(--shadow);
+  transition:transform .14s,border-color .14s}
+.app-card:hover{transform:translateY(-2px);border-color:var(--accent)}
+.app-name{font-size:15px;font-weight:700;color:var(--ink)}
+.app-desc{font-size:11.5px;line-height:1.5;color:var(--mid);min-height:36px}
+.app-meta{font-size:10.5px;color:var(--faint)}
+.card-preview{margin-top:16px;padding:16px;border-radius:14px;border:1px solid var(--line);background:var(--soft)}
+.card-preview .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.card-preview img{display:block;width:400px;max-width:100%;height:auto;background:#fff;border:1px solid var(--imgline);border-radius:8px}
+.card-preview textarea{width:100%;border:1px solid var(--line);border-radius:9px;padding:9px;
+  font:12px/1.5 ui-monospace,Consolas,monospace;color:inherit;background:var(--field)}
 
 @media (max-width:980px){
   html,body{height:auto;overflow:auto}
@@ -227,58 +244,74 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 </header>
 <nav class="tabs">
   <button class="on" data-view="overview">总览</button>
-  <button data-view="push">推送中心</button>
   <button data-view="agents">Agent 与外观</button>
+  <button data-view="push">推送中心</button>
   <button data-view="settings">设置</button>
 </nav>
 
 <div id="view-overview" class="view on">
-<div class="view-grid">
-  <div class="stack">
-  <section class="card preview">
-    <div class="pv-head"><b>设备屏幕镜像</b><span class="live"><i></i>实时</span></div>
-    <img id="shot" class="mirror-img" src="/screen.png" alt="设备屏幕镜像" width="400" height="300" onclick="openMirror()">
-    <div class="pv-foot"><span>400 × 300 · 灰度 · 每秒刷新</span>
-      <button class="ghost" onclick="refresh(true)">刷新</button>
-      <button class="ghost" onclick="toggleMirror()">暂停</button>
-      <button class="ghost" onclick="downloadMirror()">快照</button>
-      <button class="ghost" onclick="openMirror()">放大</button>
+<div class="stack" style="height:100%">
+  <div class="view-grid" style="flex:1">
+    <div class="stack">
+    <section class="card preview">
+      <div class="pv-head"><b>设备屏幕镜像</b><span class="live"><i></i>实时</span></div>
+      <img id="shot" class="mirror-img" src="/screen.png" alt="设备屏幕镜像" width="400" height="300" onclick="openMirror()">
+      <div class="pv-foot"><span>400 × 300 · 灰度 · 每秒刷新</span>
+        <button class="ghost" onclick="refresh(true)">刷新</button>
+        <button class="ghost" onclick="toggleMirror()">暂停</button>
+        <button class="ghost" onclick="downloadMirror()">快照</button>
+        <button class="ghost" onclick="openMirror()">放大</button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>连接状态</h2>
+      <div class="status-grid">
+        <div class="status-card"><b>本地服务</b><span id="st-lan">检测中…</span></div>
+        <div class="status-card"><b>云端 API</b><span id="st-cloud">未配置</span></div>
+        <div class="status-card"><b>推送通道</b><span id="st-channel">—</span></div>
+        <div class="status-card"><b>目标设备</b><span id="st-device">—</span></div>
+      </div>
+    </section>
     </div>
-    <p class="pv-hint">按 state.json 现画的设备画面，点图放大便于截图定位问题。</p>
-  </section>
-  <section class="card">
-    <h2>连接状态</h2>
-    <div class="status-grid">
-      <div class="status-card"><b>本地服务</b><span id="st-lan">检测中…</span></div>
-      <div class="status-card"><b>云端 API</b><span id="st-cloud">未配置</span></div>
-      <div class="status-card"><b>推送通道</b><span id="st-channel">—</span></div>
-      <div class="status-card"><b>目标设备</b><span id="st-device">—</span></div>
+    <div class="stack">
+    <section class="card">
+      <h2>当前 Agent 状态<span class="tip">谁在干活、谁在等你</span></h2>
+      <div id="agent-status" class="rows"></div>
+    </section>
+    <section class="card">
+      <h2>功能概览<span class="tip">点卡片直达对应模块</span></h2>
+      <div class="app-grid">
+        <button class="app-card" onclick="showView('agents')">
+          <span class="app-name">Agent 与外观</span>
+          <span class="app-desc">四只 Agent 的皮肤、名称、显示字段与状态文案</span>
+          <span class="app-meta">10 套造型</span>
+        </button>
+        <button class="app-card" onclick="showView('push')">
+          <span class="app-name">推送中心</span>
+          <span class="app-desc">待办列表、文本推送、本地生成的图片卡片</span>
+          <span class="app-meta">云端 API</span>
+        </button>
+        <button class="app-card" onclick="showView('settings')">
+          <span class="app-name">设置</span>
+          <span class="app-desc">极趣云 API Key、设备、通道与自动推送规则</span>
+          <span class="app-meta">本机保存</span>
+        </button>
+      </div>
+    </section>
+    <section class="card">
+      <h2>设备上怎么操作</h2>
+      <div class="cols2" style="margin:0">
+        <div class="keys">
+          <kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型</span>
+          <kbd>长按确认</kbd><span>说话输入，再按一次发送</span>
+        </div>
+        <div class="keys">
+          <kbd>↑ / ↓</kbd><span>完成页翻看总结</span>
+          <kbd>确认</kbd><span>退出总结 / 回到首页</span>
+        </div>
+      </div>
+    </section>
     </div>
-    <p class="hint">云端 API 在「设置」里配置 API Key 与设备。</p>
-  </section>
-  <section class="card">
-    <h2>设备上怎么操作</h2>
-    <div class="keys">
-      <kbd>长按 ↑ / ↓</kbd><span>换 WorkBuddy 的造型</span>
-      <kbd>长按确认</kbd><span>说话输入，再按一次发送</span>
-      <kbd>↑ / ↓</kbd><span>完成页翻看总结</span>
-      <kbd>确认</kbd><span>退出总结 / 回到首页</span>
-    </div>
-  </section>
-  </div>
-  <div class="stack">
-  <section class="card">
-    <h2>当前 Agent 状态</h2>
-    <div id="agent-status" class="rows"></div>
-  </section>
-  <section class="card">
-    <h2>快速推送</h2>
-    <div class="push-tabs">
-      <button class="ghost" onclick="quickPush('screen')">推当前画面</button>
-      <button class="ghost" onclick="showView('push')">更多选项</button>
-    </div>
-    <p class="hint">按当前通道（局域网 / 云端 / 双发）推送。</p>
-  </section>
   </div>
 </div>
 </div>
@@ -286,23 +319,64 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 <div id="view-push" class="view">
 <div class="stack">
   <section class="card">
-    <h2>立即推送<span class="tip">走当前配置的通道；云端需先在设置里配置</span></h2>
-    <div class="push-tabs">
-      <button class="on" data-kind="structured">标题+正文</button>
-      <button data-kind="text">纯文本</button>
-      <button data-kind="screen">当前画面</button>
+    <h2>功能推送<span class="tip">待办走云端 API，图片由本地生成，文本按当前通道推送</span></h2>
+    <div class="push-tabs" id="func-tabs">
+      <button class="on" data-func="todos">待办列表</button>
+      <button data-func="text">文本推送</button>
+      <button data-func="image">图片推送</button>
     </div>
-    <div id="push-structured">
-      <div class="form-row"><label>标题</label><input id="push-title" maxlength="200" placeholder="会议提醒"></div>
-      <div class="form-row"><label>正文</label><input id="push-body" maxlength="5000" placeholder="15:00 三楼会议室"></div>
+
+    <div id="func-todos">
+      <p class="hint">读取当前设备的待办：可手动新增，点击「完成」直接标记。需先在设置里配置云端 API。</p>
+      <div class="form-row"><label>新增待办</label><input id="todo-title" placeholder="例如：买牛奶"></div>
+      <div class="pv-foot"><button onclick="addTodo()">添加</button><button class="ghost" onclick="loadTodos()">刷新列表</button></div>
+      <div id="todo-list" class="rows" style="margin-top:12px"></div>
     </div>
-    <div id="push-text" style="display:none">
-      <div class="form-row"><label>文本</label><input id="push-text-input" maxlength="5000" placeholder="要推送的文字"></div>
-      <div class="form-row"><label>字号</label><input id="push-size" type="number" min="12" max="48" value="20"></div>
+
+    <div id="func-text" style="display:none">
+      <div class="push-tabs">
+        <button class="on" data-kind="structured">标题+正文</button>
+        <button data-kind="text">纯文本</button>
+      </div>
+      <div id="push-structured">
+        <div class="form-row"><label>标题</label><input id="push-title" maxlength="200" placeholder="会议提醒"></div>
+        <div class="form-row"><label>正文</label><input id="push-body" maxlength="5000" placeholder="15:00 三楼会议室"></div>
+      </div>
+      <div id="push-text" style="display:none">
+        <div class="form-row"><label>文本</label><input id="push-text-input" maxlength="5000" placeholder="要推送的文字"></div>
+        <div class="form-row"><label>字号</label><input id="push-size" type="number" min="12" max="48" value="20"></div>
+      </div>
+      <div class="form-row"><label>页面编号</label><input id="push-page" placeholder="1-5，留空为临时页"></div>
+      <p class="pv-foot"><button onclick="doPush()">推送</button><button class="ghost" onclick="clearPush()">清空</button></p>
+      <p class="hint" id="push-result">—</p>
     </div>
-    <div class="form-row"><label>页面编号</label><input id="push-page" placeholder="1-5，留空为临时页"></div>
-    <p class="pv-foot"><button onclick="doPush()">推送</button><button class="ghost" onclick="clearPush()">清空</button></p>
-    <p class="hint" id="push-result">—</p>
+
+    <div id="func-image" style="display:none">
+      <p class="tip" style="margin:0 0 12px;color:var(--mid);font-size:12px">本地生成的功能性小应用，定时把数据画成 400×300 图片推到设备。点卡片预览。</p>
+      <div class="app-grid" id="app-grid">
+        <button class="app-card" onclick="previewCard('reading')">
+          <span class="app-name">微信读书</span>
+          <span class="app-desc">今日/本周阅读时长、一周柱状图、在读进度</span>
+          <span class="app-meta">示例数据 · 可接 API</span>
+        </button>
+        <button class="app-card" onclick="previewCard('clock')">
+          <span class="app-name">时钟与待办</span>
+          <span class="app-desc">大字时钟 + 今日待办概览</span>
+          <span class="app-meta">本地生成</span>
+        </button>
+      </div>
+      <div class="card-preview" id="card-preview" style="display:none">
+        <div class="head"><b id="card-title">卡片预览</b><button class="ghost" onclick="closeCard()">关闭</button></div>
+        <img id="card-img" alt="生成的卡片">
+        <div class="form-row"><label>数据源 JSON</label><textarea id="card-data" rows="8" placeholder='{"todayMinutes":49,"weekMinutes":172,"books":[{"title":"三体","progress":62}]}'></textarea></div>
+        <p class="pv-foot">
+          <button onclick="renderCard()">生成</button>
+          <button class="ghost" onclick="loadDemoCard()">示例数据</button>
+          <button onclick="pushCard()">推送到设备</button>
+        </p>
+        <p class="hint" id="card-msg">—</p>
+      </div>
+    </div>
   </section>
   <div class="cols2">
     <section class="card"><h2>自动推送规则</h2>
@@ -352,6 +426,14 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
     </p>
     <p class="hint" id="cloud-msg">API Key 获取：cloud.zectrix.com → 开放 API → 创建 API Key</p>
     <div id="cloud-devices" class="rows"></div>
+  </section>
+  <section class="card">
+    <h2>图片卡片定时推送<span class="tip">数据源为本地 JSON 文件或 http(s) URL，到点生成图片推到设备</span></h2>
+    <label class="check-row"><input type="checkbox" id="card-enabled"> 启用定时卡片</label>
+    <div class="form-row"><label>数据源</label><input id="card-source" placeholder="C:\path\reading.json 或 https://..."></div>
+    <div class="form-row"><label>间隔（分钟）</label><input id="card-every" type="number" min="1" max="1440" value="60"></div>
+    <p class="pv-foot"><button class="ghost" onclick="saveCardSource()">保存</button></p>
+    <p class="hint">数据格式见推送中心「图片推送」的示例 JSON；字段：title / date / todayMinutes / weekMinutes / weekDays / readDays / streakPercent / books。</p>
   </section>
   <section class="card"><h2>关于</h2>
     <p class="hint">AI桌搭（ai-desktop-pet）· 四 Agent 同屏 · 局域网直连 + 极趣云开放 API 双通道推送。</p>
@@ -456,10 +538,149 @@ function stampText() {
 function showView(name) {
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + name));
-  if (name === 'settings') loadCloud();
+  if (name === 'settings') { loadCloud(); loadCardSource(); }
   if (name === 'push') refreshStatus();
 }
 document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+
+
+/* ---------- 推送中心：待办 / 文本 / 图片 ---------- */
+let pushFunc = 'todos';
+document.querySelectorAll('#func-tabs button').forEach(b => b.addEventListener('click', () => {
+  pushFunc = b.dataset.func;
+  document.querySelectorAll('#func-tabs button').forEach(x => x.classList.toggle('on', x === b));
+  ['todos','text','image'].forEach(k => {
+    const el = document.getElementById('func-' + k);
+    if (el) el.style.display = k === pushFunc ? '' : 'none';
+  });
+  if (pushFunc === 'todos') loadTodos();
+}));
+
+async function loadTodos() {
+  const box = document.getElementById('todo-list');
+  try {
+    const r = await fetch('/api/todos');
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '读取失败');
+    box.innerHTML = '';
+    (j.todos || []).forEach(t => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<label>' + esc(t.title) + '</label><span class="unit">' +
+        (t.completed ? '已完成' : '待完成') + '</span>' +
+        (t.completed ? '' : '<button class="ghost" onclick="completeTodo(' + t.id + ')">完成</button>') +
+        '<button class="ghost" onclick="deleteTodo(' + t.id + ')">删除</button>';
+      box.appendChild(row);
+    });
+    if (!box.children.length) box.innerHTML = '<p class="hint">暂无待办，先添加一条。</p>';
+  } catch (e) {
+    box.innerHTML = '<p class="hint">读取失败：' + esc(e.message || e) + '（需在设置里配置云端 API）</p>';
+  }
+}
+async function addTodo() {
+  const title = document.getElementById('todo-title').value.trim();
+  if (!title) return;
+  try {
+    const r = await fetch('/api/todos', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({title:title, priority:0}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '添加失败');
+    document.getElementById('todo-title').value = '';
+    toast('已添加');
+    loadTodos();
+  } catch (e) { toast('添加失败：' + (e.message||e), true); }
+}
+async function completeTodo(id) {
+  try {
+    const r = await fetch('/api/todos/complete', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:id}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '失败');
+    toast('已标记完成');
+    loadTodos();
+  } catch (e) { toast('失败：' + (e.message||e), true); }
+}
+async function deleteTodo(id) {
+  try {
+    const r = await fetch('/api/todos/delete', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({id:id}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '失败');
+    toast('已删除'); loadTodos();
+  } catch (e) { toast('失败：' + (e.message||e), true); }
+}
+
+/* ---------- 图片卡片生成器 ---------- */
+let cardKind = 'reading';
+async function previewCard(kind) {
+  cardKind = kind;
+  document.getElementById('card-preview').style.display = '';
+  document.getElementById('card-title').textContent = kind === 'reading' ? '微信读书卡片' : '时钟待办卡片';
+  if (kind === 'reading') loadDemoCard();
+  else document.getElementById('card-data').value = JSON.stringify({title:'时钟与待办', date:'11-30 周日', todos:[]});
+  await renderCard();
+}
+function closeCard() { document.getElementById('card-preview').style.display = 'none'; }
+function loadDemoCard() {
+  document.getElementById('card-data').value = JSON.stringify({
+    title:'微信读书', date:'10-23 周五', todayMinutes:49, weekMinutes:172,
+    weekDays:[0,0,15,20,28,0,0], readDays:3, streakPercent:49,
+    books:[{title:'三体Ⅲ·死神永生',progress:62},{title:'置身事内',progress:24}]
+  }, null, 2);
+}
+async function renderCard() {
+  const msg = document.getElementById('card-msg');
+  msg.textContent = '生成中…';
+  try {
+    let data;
+    try { data = JSON.parse(document.getElementById('card-data').value || '{}'); }
+    catch (e) { throw new Error('JSON 格式错误：' + e.message); }
+    const r = await fetch('/api/card/render', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind:cardKind, data:data}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '生成失败');
+    document.getElementById('card-img').src = j.image;
+    msg.textContent = '已生成，可推送到设备';
+  } catch (e) { msg.textContent = '失败：' + (e.message||e); toast('生成失败', true); }
+}
+async function pushCard() {
+  const src = document.getElementById('card-img').src;
+  if (!src || !src.startsWith('data:')) { toast('请先生成卡片', true); return; }
+  try {
+    const r = await fetch('/api/cloud/push', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({kind:'image', image:src}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '推送失败');
+    toast('已推送卡片到设备');
+    addHistory('图片卡片 · 已推送');
+  } catch (e) { toast('推送失败：' + (e.message||e), true); }
+}
+
+
+/* ---------- 卡片定时数据源 ---------- */
+async function loadCardSource() {
+  try {
+    const r = await fetch('/api/cardsource');
+    const s = await r.json();
+    document.getElementById('card-enabled').checked = !!s.enabled;
+    document.getElementById('card-source').value = s.source || '';
+    document.getElementById('card-every').value = s.every_minutes || 60;
+  } catch (e) {}
+}
+async function saveCardSource() {
+  const body = {
+    enabled: document.getElementById('card-enabled').checked,
+    source: document.getElementById('card-source').value,
+    every_minutes: parseInt(document.getElementById('card-every').value) || 60,
+  };
+  try {
+    const r = await fetch('/api/cardsource', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '保存失败');
+    toast('卡片定时任务已保存');
+  } catch (e) { toast('保存失败：' + (e.message||e), true); }
+}
 
 /* ---------- 云端 API ---------- */
 let cloudCfg = {};
@@ -492,6 +713,7 @@ async function saveCloud() {
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '保存失败');
     await loadCloud();
+  loadTodos();
     toast('云端配置已保存');
   } catch (e) { toast('保存失败：' + e, true); }
 }

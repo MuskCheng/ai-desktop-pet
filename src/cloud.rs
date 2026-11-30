@@ -168,6 +168,85 @@ pub fn push_image(cfg: &CloudSettings, path: &Path, page_id: Option<&str>) -> Re
     push_result(e)
 }
 
+/// 设备待办项（GET /todos 返回的一条）。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Todo {
+    pub id: i64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub status: i32,
+    #[serde(default)]
+    pub priority: i32,
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default, rename = "deviceId")]
+    pub device_id: String,
+    #[serde(default, rename = "dueDate")]
+    pub due_date: String,
+    #[serde(default, rename = "dueTime")]
+    pub due_time: String,
+}
+
+/// 拉取待办列表；status 传 Some(0) 待完成 / Some(1) 已完成 / None 全部。
+pub fn todos(cfg: &CloudSettings, status: Option<i32>) -> Result<Vec<Todo>> {
+    let mut url = format!("{BASE}/todos");
+    if let Some(s) = status {
+        url.push_str(&format!("?status={s}"));
+    }
+    let r = client()?
+        .get(url)
+        .header("X-API-Key", key(cfg)?)
+        .send()
+        .context("拉取待办失败")?;
+    let e: Envelope = r.json().context("解析待办失败")?;
+    let data = check(e)?;
+    serde_json::from_value(data).context("解析待办列表失败")
+}
+
+/// 创建待办；device_id 传目标设备，空则是个人待办。
+pub fn add_todo(cfg: &CloudSettings, title: &str, device_id: Option<&str>, priority: i32) -> Result<Todo> {
+    let mut body = serde_json::json!({"title": title, "priority": priority});
+    if let Some(d) = device_id.filter(|d| !d.is_empty()) {
+        body["deviceId"] = serde_json::json!(d);
+    }
+    let r = client()?
+        .post(format!("{BASE}/todos"))
+        .header("X-API-Key", key(cfg)?)
+        .json(&body)
+        .send()
+        .context("创建待办失败")?;
+    let e: Envelope = r.json().context("解析创建待办响应失败")?;
+    let data = check(e)?;
+    serde_json::from_value(data).context("解析新建待办失败")
+}
+
+/// 点击完成 / 取消完成。
+pub fn complete_todo(cfg: &CloudSettings, id: i64) -> Result<()> {
+    let r = client()?
+        .put(format!("{BASE}/todos/{id}/complete"))
+        .header("X-API-Key", key(cfg)?)
+        .send()
+        .context("更新待办失败")?;
+    let e: Envelope = r.json().context("解析待办更新响应失败")?;
+    check(e)?;
+    Ok(())
+}
+
+/// 删除待办。
+pub fn delete_todo(cfg: &CloudSettings, id: i64) -> Result<()> {
+    let r = client()?
+        .delete(format!("{BASE}/todos/{id}"))
+        .header("X-API-Key", key(cfg)?)
+        .send()
+        .context("删除待办失败")?;
+    let e: Envelope = r.json().context("解析删除待办响应失败")?;
+    check(e)?;
+    Ok(())
+}
+
 /// 删除页面（page_id 为空则删除全部）。
 pub fn delete_page(cfg: &CloudSettings, page_id: Option<&str>) -> Result<()> {
     let url = match page_id.filter(|p| !p.is_empty()) {

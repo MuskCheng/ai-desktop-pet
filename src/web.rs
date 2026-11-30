@@ -229,6 +229,45 @@ fn settings_of(store: &Value) -> Settings {
         .unwrap_or_default()
 }
 
+
+fn base64_decode(s: &str) -> Result<Vec<u8>> {
+    let mut val: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for b in s.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' => continue,
+            _ => anyhow::bail!("非法 base64 字符"),
+        } as u32;
+        val = (val << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((val >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b = |i: usize| chunk.get(i).copied().unwrap_or(0) as u32;
+        let n = (b(0) << 16) | (b(1) << 8) | b(2);
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
 fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(String, String, Vec<u8>)> {
     let path = req.path.split('?').next().unwrap_or("/");
     let text = |ct: &str, body: String| Ok(("200 OK".to_string(), ct.to_string(), body.into_bytes()));
@@ -369,6 +408,23 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                     let size = body.get("font_size").and_then(|v| v.as_u64()).unwrap_or(20).min(255) as u8;
                     crate::cloud::push_text(&cloud, t, size, page)
                 }
+                "image" => {
+                    // 前端生成的卡片图：data:image/png;base64,...
+                    let src = body.get("image").and_then(|v| v.as_str()).unwrap_or("");
+                    let b64 = src.split_once(',').map(|(_, b)| b).unwrap_or(src);
+                    match base64_decode(b64) {
+                        Ok(bytes) => {
+                            let p = data_dir.join("out").join("card-push.png");
+                            let _ = std::fs::create_dir_all(p.parent().unwrap());
+                            if let Err(e) = std::fs::write(&p, bytes) {
+                                Err(anyhow::anyhow!("写卡片图片失败：{e}"))
+                            } else {
+                                crate::cloud::push_image(&cloud, &p, page)
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
                 "screen" => {
                     // 把当前预览画面推成图片
                     match screen_png(state_path) {
@@ -409,8 +465,104 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
             }
         }
+        // 功能性图片卡片：从数据源 JSON 渲染成 400×300 PNG。
+        ("POST", "/api/card/render") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("卡片 JSON 格式错误")?;
+            let data = body.get("data").cloned().unwrap_or_else(|| json!({}));
+            let reading = match crate::cards::ReadingData::from_value(&data) {
+                Ok(d) => d,
+                Err(e) => return text("application/json; charset=utf-8",
+                                      json!({"ok":false,"error":format!("{e}")}).to_string()),
+            };
+            let fonts = match crate::raster::Fonts::load() {
+                Ok(f) => f,
+                Err(e) => return text("application/json; charset=utf-8",
+                                      json!({"ok":false,"error":format!("{e}")}).to_string()),
+            };
+            match crate::raster::to_png(&crate::cards::reading_scene(&reading), &fonts) {
+                Ok(bytes) => {
+                    // to_png 已返回 PNG 字节，直接回传 base64 给前端预览
+                    let b64 = base64_encode(&bytes);
+                    let data_url = format!("data:image/png;base64,{b64}");
+                    text("application/json; charset=utf-8",
+                         json!({"ok":true,"image":data_url}).to_string())
+                }
+                Err(e) => text("application/json; charset=utf-8",
+                               json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        // 设备待办列表：从极趣云读取，可创建 / 完成 / 删除。
+        ("GET", "/api/todos") => {
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            match crate::cloud::todos(&cloud, None) {
+                Ok(list) => text("application/json; charset=utf-8",
+                                 json!({"ok":true,"todos":list}).to_string()),
+                Err(e) => text("application/json; charset=utf-8",
+                               json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        ("POST", "/api/todos") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("待办 JSON 格式错误")?;
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let priority = body.get("priority").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let device = body.get("device_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+                .map(|s| s.to_string()).or_else(|| Some(cloud.device_id.clone()));
+            match crate::cloud::add_todo(&cloud, title, device.as_deref(), priority) {
+                Ok(t) => text("application/json; charset=utf-8", json!({"ok":true,"todo":t}).to_string()),
+                Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        ("POST", "/api/todos/complete") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("待办 JSON 格式错误")?;
+            let id = body.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            match crate::cloud::complete_todo(&cloud, id) {
+                Ok(()) => text("application/json; charset=utf-8", json!({"ok":true}).to_string()),
+                Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        ("POST", "/api/todos/delete") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("待办 JSON 格式错误")?;
+            let id = body.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            match crate::cloud::delete_todo(&cloud, id) {
+                Ok(()) => text("application/json; charset=utf-8", json!({"ok":true}).to_string()),
+                Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        ("GET", "/api/cardsource") => {
+            let store = read_store(state_path)?;
+            let src: crate::cards::CardSource = store.get("card_source")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            text("application/json; charset=utf-8", serde_json::to_string(&src)?)
+        }
+        ("POST", "/api/cardsource") => {
+            let patch: serde_json::Value = serde_json::from_str(&req.body).context("卡片数据源 JSON 格式错误")?;
+            let mut store = read_store(state_path)?;
+            let mut src: crate::cards::CardSource = store.get("card_source")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            if let Some(v) = patch.get("enabled") { src.enabled = v.as_bool().unwrap_or(src.enabled); }
+            if let Some(v) = patch.get("source").and_then(|v| v.as_str()) { src.source = v.trim().into(); }
+            if let Some(v) = patch.get("every_minutes") { src.every_minutes = v.as_u64().unwrap_or(0) as u32; }
+            let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
+            obj.insert("card_source".into(), serde_json::to_value(&src)?);
+            write_store(state_path, &store)?;
+            text("application/json; charset=utf-8", json!({"ok":true}).to_string())
+        }
         ("GET", "/logo.png") => {
             Ok(("200 OK".into(), "image/png".into(), LOGO.to_vec()))
+        }
+        ("GET", "/favicon.png") => {
+            Ok(("200 OK".into(), "image/png".into(), FAVICON.to_vec()))
         }
         ("GET", "/api/health") => {
             text("application/json; charset=utf-8", json!({"ok": true}).to_string())
@@ -464,6 +616,7 @@ pub async fn serve(port: u16, state_path: PathBuf, data_dir: PathBuf) -> Result<
 /// 维护一大段 HTML/CSS/JS，改版式不用碰引号转义。
 pub const PAGE: &str = include_str!("web_page.html");
 const LOGO: &[u8] = include_bytes!("../docs/zectrix-logo-horizontal.png");
+const FAVICON: &[u8] = include_bytes!("../docs/favicon.png");
 
 #[cfg(test)]
 mod tests {
