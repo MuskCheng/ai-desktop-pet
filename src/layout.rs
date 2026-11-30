@@ -847,9 +847,18 @@ pub fn voice(draft: &crate::voice::Draft, now: i64) -> Value {
     let foot_y = (106 + lines.len() as i32 * lh + 6).min(228);
     // 第二行小字平时报「录了几秒、只粘贴不发送」；已粘贴后换成「还能改字」，
     // 投递失败后换成失败原因——让人知道该再按一次还是去电脑上看看窗口。
+    let via_cli = draft
+        .target()
+        .is_some_and(|t| t.source == "opencode");
     let foot = draft.hint.clone().unwrap_or_else(|| {
         if draft.pasted {
-            "已粘贴，可在电脑上改字".to_string()
+            if via_cli {
+                "已选定会话，再按一次发送".to_string()
+            } else {
+                "已粘贴，可在电脑上改字".to_string()
+            }
+        } else if via_cli {
+            format!("{:.1} 秒录音 · 先选定会话，不发送", draft.seconds)
         } else {
             format!("{:.1} 秒录音 · 先粘贴，不发送", draft.seconds)
         }
@@ -860,16 +869,17 @@ pub fn voice(draft: &crate::voice::Draft, now: i64) -> Value {
     rect_r(&mut e, 16, 240, 368, 30, 6, Some(0));
     // 已粘贴时只有一件事可做：发送。这时还提示「换会话」会把人引到错的方向
     //（文字已经在那个会话的输入框里了，换目标只会让它留在原地）。
+    let pick = if via_cli { "选定" } else { "粘贴" };
     let hint = if draft.pasted {
         "确认键 发送这条消息".to_string()
     } else if draft.targets.len() > 1 {
         format!(
-            "上下键 换会话（{}/{}） · 确认键 粘贴",
+            "上下键 换会话（{}/{}） · 确认键 {pick}",
             draft.index + 1,
             draft.targets.len()
         )
     } else {
-        "确认键 粘贴到输入框".to_string()
+        format!("确认键 {pick}到会话")
     };
     text_white(&mut e, &hint, 26, 260, 13, 300);
 
@@ -916,10 +926,12 @@ mod tests {
             crate::voice::Target {
                 session: "a".into(),
                 title: "基础固件编译".into(),
+                source: "workbuddy".into(),
             },
             crate::voice::Target {
                 session: "b".into(),
                 title: "写周报".into(),
+                source: "opencode".into(),
             },
         ];
         let d = crate::voice::Draft::new(
@@ -945,10 +957,27 @@ mod tests {
     }
 
     #[test]
+    fn opencode_voice_target_uses_cli_wording() {
+        let targets = vec![crate::voice::Target {
+            session: "ses_de4130a03ffeYiIdTa33NDpOXs".into(),
+            title: "GitHub 迁移建议".into(),
+            source: "opencode".into(),
+        }];
+        let mut d = crate::voice::Draft::new("把今天的会议纪要整理成三条要点".into(), 2.0, targets, 0);
+        let s = voice(&d, 0).to_string();
+        assert!(s.contains("选定"), "opencode 不该提示粘贴到输入框：{s}");
+        assert!(!s.contains("粘贴到输入框"), "{s}");
+        d.pasted = true;
+        let s2 = voice(&d, 0).to_string();
+        assert!(s2.contains("已选定会话，再按一次发送"), "{s2}");
+    }
+
+    #[test]
     fn voice_draft_cycles_between_sessions_only_when_there_are_two() {
         let t = |s: &str| crate::voice::Target {
             session: s.into(),
             title: s.into(),
+            source: "workbuddy".into(),
         };
         let mut one = crate::voice::Draft::new("x".into(), 1.0, vec![t("a")], 0);
         one.cycle(1);
@@ -969,6 +998,7 @@ mod tests {
         let t = |s: &str| crate::voice::Target {
             session: s.into(),
             title: s.into(),
+            source: "workbuddy".into(),
         };
         let mut d = crate::voice::Draft::new("x".into(), 1.0, vec![t("a"), t("b")], 0);
         d.pasted = true;

@@ -30,11 +30,13 @@ pub struct Clip {
     pub peak: u16,
 }
 
-/// 一次语音投递的候选会话。`session` 用来拼深链，`title` 只上屏。
+/// 一次语音投递的候选会话。`session` 用来拼深链 / 拼 opencode 的 `--session`，
+/// `title` 只上屏；`source` 决定投递走 UI 粘贴还是走 CLI。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub session: String,
     pub title: String,
+    pub source: String,
 }
 
 /// 「识别完了，等你决定投给谁」的草稿。

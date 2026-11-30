@@ -1280,11 +1280,13 @@ fn cmd_voice(args: &Args) -> Result<()> {
             let mut targets = vec![voice::Target {
                 session: "demo-a".into(),
                 title: title.to_string(),
+                source: "workbuddy".into(),
             }];
             if args.has("two") {
                 targets.push(voice::Target {
                     session: "demo-b".into(),
                     title: "写周报".into(),
+                    source: "opencode".into(),
                 });
             }
             let mut d = voice::Draft::new(text.to_string(), 3.2, targets, now());
@@ -2629,7 +2631,8 @@ fn voice_targets(model: &Model, at: i64) -> Vec<voice::Target> {
 }
 
 fn push_target(out: &mut Vec<voice::Target>, t: &Task) {
-    if t.source != "workbuddy" {
+    // WorkBuddy 走界面粘贴；opencode 走 CLI，直接把文字送进同一会话。
+    if !matches!(t.source.as_str(), "workbuddy" | "opencode") {
         return;
     }
     let id = t
@@ -2643,6 +2646,7 @@ fn push_target(out: &mut Vec<voice::Target>, t: &Task) {
     out.push(voice::Target {
         session: id,
         title: t.event.title.clone(),
+        source: t.source.clone(),
     });
 }
 
@@ -2743,10 +2747,15 @@ async fn transcribe_voice(slot: &AsrSlot, wav: &Path) -> Result<String> {
     }
 }
 
-/// 把草稿投进目标会话的输入框。只粘贴、不回车——识别错字还有机会在电脑上改。
+/// 把草稿投进目标会话。WorkBuddy 只粘贴、不回车——识别错字还有机会在电脑上改；
+/// opencode 没有可粘贴的界面输入框，第一次确认只锁定目标，第二次走 CLI 发送。
 async fn deliver_voice(draft: voice::Draft) -> Result<String> {
     let text = draft.text.clone();
     let target = draft.target().cloned();
+    if target.as_ref().is_some_and(|t| t.source == "opencode") {
+        let title = target.as_ref().map(|t| t.title.as_str()).unwrap_or("当前会话");
+        return Ok(format!("已选中「{title}」，再按一次确认发送"));
+    }
     // 目标就是当前显示的那个会话就不切：切会话要唤起深链，会抢焦点、动窗口，
     // 而单会话场景压根不需要——之前「一按确认窗口就缩小」正是这类多余动作。
     let need_switch = target
@@ -2778,10 +2787,30 @@ fn summary_visible(model: &Model, at: i64) -> bool {
             .is_some_and(|t| t.status() == Status::Done && !t.event.summary.is_empty())
 }
 
-/// 第二次确认：只回车，把已经粘进输入框的那条发出去。
+/// 第二次确认：把已经准备好的那一条发出去。
 ///
-/// 不重新粘贴是刻意的——两段之间用户可能已经在电脑上改了错字，重贴会覆盖掉。
-async fn send_voice() -> Result<()> {
+/// WorkBuddy 只回车（不重新粘贴——两段之间用户可能改过错字）；opencode 走 CLI
+/// 把文字送进指定会话，不需要窗口在前台，也不会抢焦点。
+async fn send_voice(target: Option<voice::Target>, text: String) -> Result<()> {
+    if target.as_ref().is_some_and(|t| t.source == "opencode") {
+        let t = target.unwrap();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let out = std::process::Command::new("opencode")
+                .args(["run", "--session", &t.session, &text])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output()?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "opencode 发送失败：{}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+            Ok(())
+        })
+        .await??;
+        return Ok(());
+    }
     tokio::task::spawn_blocking(voice::press_enter).await??;
     Ok(())
 }
@@ -3671,7 +3700,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                         } else if d.pasted {
                                             // 第二次确认 = 发送。这一次不重贴，
                                             // 让用户在两段之间改过的字留在原地。
-                                            match send_voice().await {
+                                            match send_voice(d.target().cloned(), d.text.clone()).await {
                                                 Ok(()) => {
                                                     println!("[语音] 已回车发送");
                                                     last_sig = None;
@@ -4589,6 +4618,31 @@ mod tests {
             1,
             "同一会话的多轮要去重：{ids:?}"
         );
+    }
+
+    /// opencode 的会话也要能作为语音目标，且带上 source 让投递走 CLI 而不是界面粘贴。
+    #[test]
+    fn voice_targets_include_opencode_with_source() {
+        let ev = TaskEvent {
+            task_id: "oc-ses_de4130a03ffeYiIdTa33NDpOXs".into(),
+            thread_id: Some("ses_de4130a03ffeYiIdTa33NDpOXs".into()),
+            seq: 1,
+            status: Status::Working,
+            title: "GitHub 迁移建议".into(),
+            detail: String::new(),
+            agent: "opencode".into(),
+            summary: String::new(),
+        };
+        let mut m = Model::default();
+        m.settings.follow_enabled = true;
+        m.apply(ev, "opencode", 100).unwrap();
+        let targets = voice_targets(&m, 130);
+        assert!(targets.iter().any(|t| t.session == "ses_de4130a03ffeYiIdTa33NDpOXs"));
+        let oc = targets
+            .iter()
+            .find(|t| t.session == "ses_de4130a03ffeYiIdTa33NDpOXs")
+            .unwrap();
+        assert_eq!(oc.source, "opencode");
     }
 
     #[test]

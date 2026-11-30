@@ -79,6 +79,9 @@
 
 ## v0.7.0（2026-11-27）
 
+### opencode 语音输入
+- 语音候选目标扩展到 opencode 会话：识别文本第一次确认只锁定目标，第二次调用本地 `opencode run --session <会话 id> <文本>` 直接投递，不需要窗口在前台。WorkBuddy 仍走两步粘贴/回车，设备上的提示按来源区分。
+
 ### DeepSeek Harness 第二套造型
 - 照 dsh-TUI 的像素 logo 新增「像素鲸」`pixel-whale`：侧面跃起、白肚皮、分叉尾、水柱，与蓝发女仆并存；Web 后台按归属同时列出两套。
 
