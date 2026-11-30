@@ -366,6 +366,19 @@ pub fn open_session(session: &str) -> Result<()> {
     imp::open_session(session)
 }
 
+/// 把转写文本粘贴到 opencode 终端输入框（不回车）。
+pub fn paste_to_terminal(title_hint: &str, text: &str) -> Result<()> {
+    imp::paste_to_terminal(title_hint, text)
+}
+
+/// 在 opencode 终端里只按回车，发送已经编辑好的文字。
+pub fn enter_in_terminal(title_hint: &str) -> Result<()> {
+    imp::enter_in_terminal(title_hint)
+}
+
+/// opencode 粘贴后允许再次确认发送的窗口（秒）。
+pub const OPENCE_SEND_SECS: i64 = 15;
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -850,6 +863,79 @@ mod imp {
         }
     }
 
+    /// 把转写文本粘贴到 opencode 所在的终端输入框（不回车），让用户能改错别字。
+    /// 终端没有 UIA Edit 节点，只能靠窗口标题定位 + 剪贴板 Ctrl+V。
+    pub fn paste_to_terminal(title_hint: &str, text: &str) -> Result<()> {
+        let hwnd = find_terminal_window(title_hint)
+            .ok_or_else(|| anyhow::anyhow!("没找到 opencode 终端窗口，请先把终端放到前台"))?;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = BringWindowToTop(hwnd);
+            let _ = SwitchToThisWindow(hwnd, true);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        check_terminal_front(title_hint)?;
+        set_clipboard(text).context("写剪贴板失败（可能有别的程序正占着剪贴板）")?;
+        key_combo(&[VK_CONTROL], VK_V).context("发送 Ctrl+V 失败")?;
+        Ok(())
+    }
+
+    /// 只回车：把终端输入框里已有的文字发出去。焦点不对就不发。
+    pub fn enter_in_terminal(title_hint: &str) -> Result<()> {
+        check_terminal_front(title_hint)?;
+        key_combo(&[], VK_RETURN).context("发送回车失败")?;
+        Ok(())
+    }
+
+    fn find_terminal_window(title_hint: &str) -> Option<HWND> {
+        struct Search<'a> {
+            hint: &'a str,
+            found: Option<HWND>,
+        }
+        unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let s = unsafe { &mut *(lparam.0 as *mut Search) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let title = window_title(hwnd);
+            let mut class = [0u16; 256];
+            let clen = unsafe { GetClassNameW(hwnd, &mut class) };
+            let class = String::from_utf16_lossy(&class[..clen.max(0) as usize]);
+            // 排除 WorkBuddy 那种 Chromium 窗口；终端类名是 ConsoleWindowClass / CASCADIA_HOSTING_WINDOW_CLASS。
+            if class.starts_with("Chrome_WidgetWin") {
+                return BOOL(1);
+            }
+            let lower = title.to_lowercase();
+            let hit = lower.contains(&s.hint.to_lowercase())
+                || lower.contains("opencode")
+                || lower.contains("oci ")
+                || lower.contains("terminal");
+            if hit {
+                s.found = Some(hwnd);
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut s = Search { hint: title_hint, found: None };
+        unsafe { EnumWindows(Some(callback), LPARAM(&mut s as *mut Search as isize)) }.ok();
+        s.found
+    }
+
+    fn check_terminal_front(title_hint: &str) -> Result<()> {
+        let front = unsafe { GetForegroundWindow() };
+        let title = window_title(front);
+        let lower = title.to_lowercase();
+        let ok = lower.contains(&title_hint.to_lowercase())
+            || lower.contains("opencode")
+            || lower.contains("oci ")
+            || lower.contains("terminal");
+        if !ok {
+            anyhow::bail!("opencode 终端不在前台（当前是「{title}」），这次不按键，避免粘错窗口");
+        }
+        Ok(())
+    }
+
     fn set_clipboard(text: &str) -> Result<()> {
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes = wide.len() * 2;
@@ -899,6 +985,14 @@ mod imp {
     }
 
     pub fn open_session(_session: &str) -> Result<()> {
+        anyhow::bail!("语音投递目前只支持 Windows")
+    }
+
+    pub fn paste_to_terminal(_title_hint: &str, _text: &str) -> Result<()> {
+        anyhow::bail!("语音投递目前只支持 Windows")
+    }
+
+    pub fn enter_in_terminal(_title_hint: &str) -> Result<()> {
         anyhow::bail!("语音投递目前只支持 Windows")
     }
 }

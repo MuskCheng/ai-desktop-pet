@@ -2752,9 +2752,11 @@ async fn transcribe_voice(slot: &AsrSlot, wav: &Path) -> Result<String> {
 async fn deliver_voice(draft: voice::Draft) -> Result<String> {
     let text = draft.text.clone();
     let target = draft.target().cloned();
-    if target.as_ref().is_some_and(|t| t.source == "opencode") {
-        let title = target.as_ref().map(|t| t.title.as_str()).unwrap_or("当前会话");
-        return Ok(format!("已选中「{title}」，再按一次确认发送"));
+    if let Some(t) = target.as_ref().filter(|t| t.source == "opencode") {
+        // 终端没有可定位的输入框控件：写剪贴板 + 聚焦终端 + Ctrl+V，不回车。
+        // 用户可以在电脑上改错别字或增减内容，15 秒内再按一次确认键才发送。
+        voice::paste_to_terminal(&t.title, &text)?;
+        return Ok(format!("已粘贴到「{}」输入框（未发送）", t.title));
     }
     // 目标就是当前显示的那个会话就不切：切会话要唤起深链，会抢焦点、动窗口，
     // 而单会话场景压根不需要——之前「一按确认窗口就缩小」正是这类多余动作。
@@ -2789,42 +2791,13 @@ fn summary_visible(model: &Model, at: i64) -> bool {
 
 /// 第二次确认：把已经准备好的那一条发出去。
 ///
-/// WorkBuddy 只回车（不重新粘贴——两段之间用户可能改过错字）；opencode 走 CLI
-/// 把文字送进指定会话，不需要窗口在前台，也不会抢焦点。
-async fn send_voice(target: Option<voice::Target>, text: String) -> Result<()> {
-    if target.as_ref().is_some_and(|t| t.source == "opencode") {
-        let t = target.unwrap();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            #[cfg(windows)]
-            use std::os::windows::process::CommandExt;
-            #[cfg(windows)]
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-            let model = ai_desktop_pet::opencode::session_model(&t.session);
-            let mut cmd = std::process::Command::new(ai_desktop_pet::opencode::cli_path());
-            // 守护进程从计划任务启动，CLI 是控制台程序：不加这个标志会弹出一个黑窗口。
-            #[cfg(windows)]
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            cmd.args(["run", "--session", &t.session]);
-            // 用会话自己的模型，别让 CLI 的默认模型（额度可能已耗尽）接住这句话。
-            if let Some(m) = &model {
-                cmd.args(["--model", m]);
-            }
-            cmd.arg(&text)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped());
-            let out = cmd.output()?;
-            if !out.status.success() {
-                // CLI 的报错有时走 stderr，有时只写 stdout；两边都带上，
-                // 免得设备上只剩一句「opencode 发送失败：」没有原因。
-                let err = String::from_utf8_lossy(&out.stderr);
-                let out_text = String::from_utf8_lossy(&out.stdout);
-                let why = if err.trim().is_empty() { out_text } else { err };
-                anyhow::bail!("opencode 发送失败：{}", why.trim());
-            }
-            Ok(())
-        })
-        .await??;
+/// 两边都只按回车、不重新粘贴：两段之间用户可能已经在输入框里改过错字。
+/// opencode 的终端输入框没有 UIA 节点，第一次确认已经用 Ctrl+V 把文字贴进去，
+/// 这里只需确认终端仍在前台再按回车。
+async fn send_voice(target: Option<voice::Target>, _text: String) -> Result<()> {
+    if let Some(t) = target.as_ref().filter(|t| t.source == "opencode") {
+        let hint = t.title.clone();
+        tokio::task::spawn_blocking(move || voice::enter_in_terminal(&hint)).await??;
         return Ok(());
     }
     tokio::task::spawn_blocking(voice::press_enter).await??;
@@ -3718,7 +3691,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                             // 让用户在两段之间改过的字留在原地。
                                             match send_voice(d.target().cloned(), d.text.clone()).await {
                                                 Ok(()) => {
-                                                    println!("[语音] 已回车发送");
+                                                    println!("[语音] 已发送");
                                                     last_sig = None;
                                                 }
                                                 Err(e) => {
@@ -3733,12 +3706,21 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                         } else {
                                             match deliver_voice(d.clone()).await {
                                                 Ok(what) => {
-                                                    // 粘好先停在这一页，等第二次确认；
-                                                    // 只有 45 秒窗口，过后草稿丢弃但文字仍在框里。
-                                                    println!("[语音] {what}；再按确认键发送");
+                                                    // 粘好先停在这一页，等第二次确认。opencode 的
+                                                    // 窗口只有 15 秒（用户要的短窗口），WorkBuddy
+                                                    // 仍用 45 秒——文字留在框里，过后可手动发。
+                                                    let via_cli = d
+                                                        .target()
+                                                        .is_some_and(|t| t.source == "opencode");
+                                                    let secs = if via_cli {
+                                                        voice::OPENCE_SEND_SECS
+                                                    } else {
+                                                        voice::SEND_SECS
+                                                    };
+                                                    println!("[语音] {what}；再按确认键发送（{secs}s）");
                                                     d.pasted = true;
                                                     d.hint = None;
-                                                    d.expires_at = now() + voice::SEND_SECS;
+                                                    d.expires_at = now() + secs;
                                                     draft = Some(d);
                                                 }
                                                 Err(e) => {

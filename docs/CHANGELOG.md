@@ -80,6 +80,7 @@
 ## v0.7.0（2026-11-27）
 
 ### 修复
+- opencode 语音改为「粘贴到终端输入框、不发送」：第一次确认写剪贴板并聚焦终端按 Ctrl+V，用户可改错别字或增减内容；15 秒内再按确认键只发回车。不再直接调 CLI 发送，避免额度问题与抢焦点。
 - opencode 语音投递在守护进程里报 `program not found`：计划任务启动的进程 PATH 没有 npm 全局目录。CLI 改为探测 `%APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe` 等实体路径，找不到才退回 PATH。
 - CLI 是控制台程序，从守护进程启动会弹出黑色空窗口：加 `CREATE_NO_WINDOW` 隐藏；失败时同时读 stdout/stderr，不再只显示「发送失败：」没有原因。CLI 也改用电文会话自己的模型，不再用默认模型撞免费额度。
 - Web 后台的屏幕预览升级为设备屏幕镜像：每秒刷新、点击放大、暂停、下载快照，方便截图定位问题。
