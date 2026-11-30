@@ -269,7 +269,7 @@ ai-desktop-pet forget                             删除本机状态缓存
 
 ## 换造型
 
-九套造型，一只 Agent 一套形象。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
+十套造型，一只 Agent 一套形象。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
 `latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 小豆（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属；
@@ -296,6 +296,10 @@ v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、
 DeepSeek Harness 有独立造型「小鲸鱼」（`whale`）：灰蓝长发女仆，白围裙上画鲸鱼标志，
 裙后露出分叉鲸尾；干活和完成时呆毛喷水柱，等待时收住。它不借用猫骨架，也不在设备长按循环里；
 换装走 Web 后台 → Agent 外观 → dsh。
+
+DeepSeek Harness 还有第二套「像素鲸」（`pixel-whale`）：照 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的像素 logo
+画的侧面跃起鲸鱼，中蓝身体、白肚皮、右上分叉尾，干活与完成时喷水柱。两套都只归 dsh，`skin set whale` /
+`skin set pixel-whale` 会被归属校验拒绝，请在 Web 后台选择。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。

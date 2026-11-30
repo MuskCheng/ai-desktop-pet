@@ -31,12 +31,14 @@ pub enum Skin {
     Doubao,
     /// opencode 专属：显示器脑袋的终端码灵，屏幕里跑着 `>` 与光标。
     Opencode,
-    /// DSH 专属：尾鳍当脚站着的小鲸鱼，头顶会喷水柱。
+    /// DSH 专属：蓝发女仆造型的小鲸鱼。
     Whale,
+    /// DSH 第二套：照 dsh-TUI 的像素 logo 画的侧面跃起小鲸鱼。
+    PixelWhale,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 9] = [
+    pub const ALL: [Skin; 10] = [
         Skin::Pixel,
         Skin::Abacus,
         Skin::Fortune,
@@ -46,6 +48,7 @@ impl Skin {
         Skin::Doubao,
         Skin::Opencode,
         Skin::Whale,
+        Skin::PixelWhale,
     ];
 
     pub fn id(self) -> &'static str {
@@ -59,6 +62,7 @@ impl Skin {
             Skin::Doubao => "doubao",
             Skin::Opencode => "opencode",
             Skin::Whale => "whale",
+            Skin::PixelWhale => "pixel-whale",
         }
     }
 
@@ -73,6 +77,7 @@ impl Skin {
             Skin::Doubao => "小豆",
             Skin::Opencode => "小码",
             Skin::Whale => "小鲸鱼",
+            Skin::PixelWhale => "像素鲸",
         }
     }
 
@@ -87,6 +92,7 @@ impl Skin {
             Skin::Doubao => "",
             Skin::Opencode => "",
             Skin::Whale => "蓝发女仆 · 白围裙鲸鱼 · 鲸尾与喷水柱",
+            Skin::PixelWhale => "DSH-TUI 像素鲸 · 侧面跃起 · 白肚皮",
         }
     }
 
@@ -99,7 +105,7 @@ impl Skin {
         match self {
             Skin::Doubao => "doubao",
             Skin::Opencode => "opencode",
-            Skin::Whale => "dsh",
+            Skin::Whale | Skin::PixelWhale => "dsh",
             _ => "workbuddy",
         }
     }
@@ -120,7 +126,7 @@ impl Skin {
         match source {
             "doubao" => self == Skin::Doubao,
             "opencode" => self == Skin::Opencode,
-            "dsh" => self == Skin::Whale,
+            "dsh" => matches!(self, Skin::Whale | Skin::PixelWhale),
             "workbuddy" => matches!(
                 self,
                 Skin::Pixel
@@ -346,6 +352,7 @@ fn body(g: &mut Grid, skin: Skin, state: Status) {
         Skin::Doubao => body_doubao(g),
         Skin::Opencode => body_opencode(g),
         Skin::Whale => body_whale(g),
+        Skin::PixelWhale => body_pixel_whale(g),
     }
 }
 
@@ -768,6 +775,78 @@ fn arms_whale(g: &mut Grid, state: Status, phase: usize, lift: i32) {
     g.rect(14, top, 15, 6, CLOTH);
 }
 
+/// dsh-TUI 的像素 logo：侧面跃起的蓝色小鲸鱼，白肚皮、分叉尾。
+/// 画在 30×40 的竖画布里，头在左、尾在右上，一眼能认出是那只鲸。
+fn body_pixel_whale(g: &mut Grid) {
+    // 深蓝描边 + 中蓝身体，斜向上跃起。
+    g.poly(&[(3, 24), (8, 18), (15, 17), (21, 12), (25, 11), (24, 22),
+             (17, 30), (9, 31)], DEEP);
+    g.poly(&[(5, 24), (9, 20), (15, 19), (20, 14), (23, 13), (22, 21),
+             (16, 28), (9, 29)], METAL);
+    // 白肚皮压在下半身，给嘴巴留一块亮底。
+    g.poly(&[(5, 25), (10, 28), (16, 27), (15, 25), (9, 26)], WHITE);
+    // 分叉尾鳍：两片叶子向右上张开，中间留缺口。
+    g.poly(&[(22, 14), (28, 7), (25, 15)], DEEP);
+    g.poly(&[(24, 12), (29, 14), (25, 18)], DEEP);
+    // 胸鳍：身下一小片深蓝。
+    g.poly(&[(13, 27), (16, 31), (11, 29)], DEEP);
+}
+
+/// 像素鲸的脸：头在左侧，眼睛与嘴都集中在 x=5..12。
+fn face_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
+    let ex = 8;
+    let ey = 22;
+    match state {
+        Status::Working => {
+            if phase == 5 {
+                g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);
+            } else {
+                g.rect(ex, ey, ex + 1, ey + 1, BLACK);
+                g.set(ex + 1, ey, WHITE);
+            }
+            g.rect(5, 27, 8, 27, DEEP);
+        }
+        Status::Waiting => {
+            g.rect(ex, ey, ex + 1, ey + 1, BLACK);
+            g.rect(5, 27, 6, 28, BLACK);
+        }
+        Status::Done => {
+            g.rect(ex, ey, ex + 1, ey, BLACK);
+            g.rect(5, 27, 9, 27, BLACK);
+            g.set(5, 26, BLACK);
+            g.set(9, 26, BLACK);
+        }
+        Status::Error => {
+            g.set(ex, ey, BLACK);
+            g.set(ex + 1, ey + 1, BLACK);
+            g.rect(5, 27, 9, 27, DEEP);
+        }
+        Status::Stopped | Status::Interrupted => {
+            g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);
+            g.rect(5, 27, 8, 27, DEEP);
+        }
+        Status::Unknown => {
+            g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);
+        }
+    }
+}
+
+/// 像素鲸的水柱：从头顶往上喷，随状态变高；不用水柱时只留喷孔。
+fn arms_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
+    g.rect(7, 18, 8, 18, DEEP);
+    let h = match state {
+        Status::Working => [2, 4, 5, 4, 3, 5][phase % 6],
+        Status::Done => 7,
+        _ => 0,
+    };
+    if h == 0 {
+        return;
+    }
+    let top = 17 - h;
+    g.rect(7, top, 8, 17, CLOTH);
+    g.set(9, top + 1, CLOTH);
+}
+
 /// 豆包这张脸：浅色皮肤上的深色大眼睛。
 ///
 /// 与机器猫正好相反——那边是黑面罩上的白瞳孔，这边是白皮肤上的黑瞳孔。
@@ -1042,6 +1121,7 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
         Skin::Doubao => arms_doubao(g, lift),
         Skin::Opencode => arms_opencode(g, lift),
         Skin::Whale => arms_whale(g, state, phase, lift),
+        Skin::PixelWhale => arms_pixel_whale(g, state, phase),
     }
 }
 
@@ -1311,6 +1391,7 @@ fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
         Skin::Doubao => face_doubao(g, state, phase),
         Skin::Opencode => face_opencode(g, state, phase),
         Skin::Whale => face_whale(g, state, phase),
+        Skin::PixelWhale => face_pixel_whale(g, state, phase),
         _ => face(g, state, phase),
     }
     arms(g, skin, state, phase);
@@ -1528,33 +1609,55 @@ mod tests {
         assert_eq!(Skin::parse(""), None);
     }
 
-    /// 一只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，
-    /// 小鲸鱼归 DSH。这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
+    /// 造型归属：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，
+    /// 两套鲸鱼归 DSH。这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
     #[test]
     fn skin_ownership_splits_by_agent() {
         assert_eq!(Skin::Doubao.owner(), "doubao");
         assert_eq!(Skin::Opencode.owner(), "opencode");
         assert_eq!(Skin::Whale.owner(), "dsh");
-        for s in Skin::ALL
-            .iter()
-            .filter(|s| !matches!(**s, Skin::Doubao | Skin::Opencode | Skin::Whale))
-        {
+        assert_eq!(Skin::PixelWhale.owner(), "dsh");
+        for s in Skin::ALL.iter().filter(|s| {
+            !matches!(**s, Skin::Doubao | Skin::Opencode | Skin::Whale | Skin::PixelWhale)
+        }) {
             assert_eq!(s.owner(), "workbuddy");
         }
         assert_eq!(Skin::for_agent("doubao"), vec![Skin::Doubao]);
         assert_eq!(Skin::for_agent("opencode"), vec![Skin::Opencode]);
-        assert_eq!(Skin::for_agent("dsh"), vec![Skin::Whale]);
+        assert_eq!(Skin::for_agent("dsh"), vec![Skin::Whale, Skin::PixelWhale]);
         let cats = Skin::for_agent("workbuddy");
         assert_eq!(cats.len(), 6, "WorkBuddy 有六套猫");
         assert!(!cats.contains(&Skin::Doubao), "人形造型不能混进猫的循环");
         assert!(!cats.contains(&Skin::Opencode), "小码不能混进猫的循环");
         assert!(!cats.contains(&Skin::Whale), "小鲸鱼不能混进猫的循环");
+        assert!(!cats.contains(&Skin::PixelWhale), "像素鲸不能混进猫的循环");
         assert!(Skin::Doubao.fits("doubao") && !Skin::Doubao.fits("workbuddy"));
         assert!(Skin::Opencode.fits("opencode") && !Skin::Opencode.fits("workbuddy"));
         assert!(Skin::Whale.fits("dsh") && !Skin::Whale.fits("workbuddy"));
+        assert!(Skin::PixelWhale.fits("dsh") && !Skin::PixelWhale.fits("workbuddy"));
         assert!(!Skin::Whale.fits("doubao") && !Skin::Whale.fits("opencode"));
+        assert!(!Skin::PixelWhale.fits("doubao") && !Skin::PixelWhale.fits("opencode"));
         // 还不知道的 Agent 不做限制，免得新来源一上来就没有造型可用。
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
+    }
+
+    /// dsh-TUI 的像素鲸：侧面跃起、白肚皮、分叉尾，别画回女仆或猫骨架。
+    #[test]
+    fn pixel_whale_matches_dsh_tui_logo() {
+        let mut g = Grid::new();
+        paint(&mut g, Skin::PixelWhale, Status::Working, 0);
+        // 中蓝身体、白肚皮、左侧小眼睛。
+        assert_eq!(g.get(11, 20), Some(METAL), "鲸身应为中蓝灰");
+        assert_eq!(g.get(10, 27), Some(WHITE), "肚皮应为白");
+        assert_eq!(g.get(8, 22), Some(BLACK), "左眼应画在头部");
+        // 右上分叉尾鳍：两叶之间留缺口。
+        assert_eq!(g.get(27, 8), Some(DEEP), "上叶尾鳍");
+        assert_eq!(g.get(28, 14), Some(DEEP), "下叶尾鳍");
+        // 水柱只在干活 / 完成时喷。
+        assert_eq!(g.get(7, 16), Some(CLOTH), "工作态应喷水柱");
+        let mut wait = Grid::new();
+        paint(&mut wait, Skin::PixelWhale, Status::Waiting, 0);
+        assert_ne!(wait.get(7, 14), Some(CLOTH), "等待态不喷水柱");
     }
 
     /// 一眼要认得出是 DeepSeek：灰蓝长发女仆 + 白围裙上的鲸 + 分叉鲸尾 + 侧蝴蝶结 + 呆毛水柱。

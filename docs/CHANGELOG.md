@@ -2,7 +2,10 @@
 
 ## v0.7.0（2026-11-27）
 
-### 接入 DeepSeek Harness（DeepSeek Harness）
+### DeepSeek Harness 第二套造型
+- 照 dsh-TUI 的像素 logo 新增「像素鲸」`pixel-whale`：侧面跃起、白肚皮、分叉尾、水柱，与蓝发女仆并存；Web 后台按归属同时列出两套。
+
+### 接入 DeepSeek Harness
 - 第四只 Agent：只读 `~/.dsh/storages/session_projcache/sessions/*.json` 投影缓存，6 秒一拍，支持 `DSH_HOME`；不动 DeepSeek Harness 目录、不读压缩事件日志。
 - 状态判定覆盖等你回答 / 正在工作 / 收尾未到 / 完成 / 失败 / 打断；活动摘要、左下角 Context 占比与完成总结与其余三只同口径。
 - 新增专属造型「小鲸鱼」`whale`（蓝发女仆、白围裙鲸鱼标志、鲸尾与水柱），Web 后台按 Agent 归属过滤；`dsh status` 诊断命令。

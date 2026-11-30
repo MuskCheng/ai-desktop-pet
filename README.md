@@ -18,8 +18,8 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DeepSeek Harne
 - **四 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。超过三只同时活跃时屏幕上最多三行，其余折叠为「另有 N 个 Agent」。
 - **Web 管理后台**——浏览器里对着缩略图给每只宠物挑皮肤，还能改名字、状态文案和显示字段，不用敲命令。
 - **闲置自动退场**：某个 Agent 十分钟没动静就从同屏撤掉，把版面还给还在干活的那只。
-- **九套造型，每只 Agent 一套形象**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵），
-  豆包的小豆，opencode 的小码（照着它的应用图标画的方块码灵），DeepSeek Harness 的小鲸鱼（蓝发女仆、白围裙上的鲸、鲸尾与水柱）。
+- **十套造型，每只 Agent 一套形象**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵），
+  豆包的小豆，opencode 的小码（照着它的应用图标画的方块码灵），DeepSeek Harness 的两套鲸鱼：「小鲸鱼」（蓝发女仆、白围裙、鲸尾）与「像素鲸」（照 dsh-TUI 的像素 logo 画的侧面跃起鲸鱼）。
   造型有归属，后台按宠物只列它能用的那套。
 - **按住确认键说话，再按一次发送**——两次确认：先粘进输入框，再回车发出，全程不碰键盘。音频不出本机。
 - **完成后翻页看总结**——WorkBuddy 与 opencode 的最后一轮结论都能推到设备，↑↓ 翻页读完，不用切回电脑。
@@ -35,7 +35,7 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DeepSeek Harne
 - [任务总结](#任务总结) — 完成后翻页看 AI 的结论
 - [四 Agent 同屏](#四-agent-同屏)
 - [Web 管理后台](#web-管理后台)
-- [九套造型](#九套造型)
+- [十套造型](#十套造型)
 - [设备按键](#设备按键)
 - [命令速查](#命令速查)
 - [屏幕什么时候亮](#屏幕什么时候亮) — 设备占用规则
@@ -157,7 +157,7 @@ DeepSeek Harness 把每个会话的当前状态写在 `~/.dsh/storages/session_p
 
 - **屏幕预览**：左边实时画出设备当前那一帧，改设置立刻跟着变——所见即所得，不用来回推设备。
 - **Agent 外观**：四只宠物各选皮肤（直接看缩略图挑）、改显示名称、单独开关。每只 Agent 只列自己那套：
-  六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，小鲸鱼归 DeepSeek Harness。
+  六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，两套鲸鱼归 DeepSeek Harness。
 - **显示字段**：花絮短语、上下文与 token、看总结提示，各自开关（进度条开关已移除）。
 - **状态文案**：正在工作 / 等你处理 / 完成 / 打断等状态改成你自己的说法。
 - **其他**：跟随开关、动画、提示音、音量、闲置退场分钟数、总结开关。
@@ -337,7 +337,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
 .\ai-desktop-pet.exe summary show   # 本地预览当前任务的总结分页，调版式用
 ```
 
-## 九套造型
+## 十套造型
 
 <table>
   <tr>
@@ -355,6 +355,10 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
     <td align="center"><img src="docs/skin-opencode.png" width="270" alt="小码"><br><b>小码</b> <code>opencode</code><br>黑方块 · 白框 · 屏幕里跑着 <code>&gt;</code> 与光标</td>
     <td align="center"><b>小鲸鱼</b> <code>whale</code><br>蓝发女仆 · 白围裙鲸鱼标志 · 鲸尾与喷水柱（DeepSeek Harness 专属）</td>
   </tr>
+  <tr>
+    <td align="center"><b>像素鲸</b> <code>pixel-whale</code><br>照 dsh-TUI 像素 logo 画的侧面跃起鲸鱼 · 白肚皮 · 分叉尾（DeepSeek Harness 专属）</td>
+    <td></td><td></td>
+  </tr>
 </table>
 
 *前六套是同一只机器猫的不同打扮（共用骨架与六种状态表情，只换帽子、服装与道具），属于 WorkBuddy；
@@ -365,16 +369,18 @@ v0.6.20 把白框与胸标加粗到两像素、机械臂加到三行，屏幕里
 出错汗滴，胸口那颗像素当状态指示灯——多只同屏缩到 1 倍点阵时轮廓才不散。
 `whale`「小鲸鱼」是 DeepSeek Harness 专属：灰蓝长发的女仆造型，白色头箍与侧蝴蝶结，
 白围裙上画着鲸鱼标志，裙后露出分叉鲸尾；干活和完成时呆毛喷一道水柱，等待时收住，
-眼睛是带高光的蓝瞳，头顶仍画通用状态符。*
+眼睛是带高光的蓝瞳，头顶仍画通用状态符。
+`pixel-whale`「像素鲸」取自 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的像素 logo：一条侧面跃起的鲸鱼，
+中蓝身体、白肚皮、右上分叉尾，干活与完成时从头顶喷水，其他状态收住。两套都只分配给 DeepSeek Harness。*
 
 **造型规则：一只 Agent 一套自己的形象，不复用别人的。** 新接一只 Agent 时，先找它已有的官方
 标识/应用图标/人物形象，照那个画，不凭空加耳朵、天线或道具——加装饰就会读成「又一只猫」，
-反而认不出是谁。六只猫归 WorkBuddy、小豆归豆包、小码归 opencode、小鲸鱼归 DeepSeek Harness，`fits()` 在代码里守住这条线：
-Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set opencode` / `skin set whale` 会被拒。
+反而认不出是谁。六只猫归 WorkBuddy、小豆归豆包、小码归 opencode、两套鲸鱼归 DeepSeek Harness，`fits()` 在代码里守住这条线：
+Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set opencode` / `skin set whale` / `skin set pixel-whale` 会被拒。
 
 *图中均为 `preview` 的本地渲染（原尺寸 400×300，多为 `--demo working` 的演示数据），不是设备截图。
 设备上长按上/下键在**六只猫之间**循环切换并立即存盘，也可以用 `skin set` 指定；豆包与 opencode
-的造型在 Web 后台改，长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` / `skin set whale` 都会被拒。*
+的造型在 Web 后台改，长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` / `skin set whale` / `skin set pixel-whale` 都会被拒。*
 
 ## 设备按键
 
@@ -416,7 +422,8 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 | `where` / `forget` | 显示数据路径 / 清空本机状态缓存 |
 
 **造型 id**：`pixel` 像素喵（默认）｜`abacus` 金算喵｜`fortune` 暴富喵｜`astro` 星际喵｜
-`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 小豆（豆包）｜`opencode` 小码（opencode）。
+`lens` 镜头喵｜`latte` 拿铁喵｜`doubao` 小豆（豆包）｜`opencode` 小码（opencode）｜
+`whale` 小鲸鱼、`pixel-whale` 像素鲸（均为 DeepSeek Harness）。
 `skin set` 写进 `state.json`，不用重启；`--skin` 只是临时试看，不落盘。
 
 完整参数与行为细节见 [USAGE.md](USAGE.md)。
@@ -659,7 +666,7 @@ cargo build --release
    source 列表与排序里加它。
 4. **布局**：`layout.rs` 三行档位已经压到 1 倍点阵；第四只起要重新量行高与字号。
 5. **造型**：`sprite.rs` 新增 `Skin` 变体，`fits` / `owner` 只放它自己；**照官方图标或既有
-   形象新画，不复用已有造型**（理由见[九套造型](#九套造型)）。
+   形象新画，不复用已有造型**（理由见[十套造型](#十套造型)）。
 6. **后台与接口**：`web_page.html` 的 `AGENTS`、`web.rs` 的 `/api/agents` 与
    `/api/skins` 的 `agents` 字段。
 7. **文档与版本**：README 的多 Agent 段与读什么表、USAGE 的状态来源与命令表、
