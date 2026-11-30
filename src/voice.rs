@@ -868,12 +868,9 @@ mod imp {
     pub fn paste_to_terminal(title_hint: &str, text: &str) -> Result<()> {
         let hwnd = find_terminal_window(title_hint)
             .ok_or_else(|| anyhow::anyhow!("没找到 opencode 终端窗口，请先把终端放到前台"))?;
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-            let _ = BringWindowToTop(hwnd);
-            let _ = SwitchToThisWindow(hwnd, true);
-            let _ = SetForegroundWindow(hwnd);
-        }
+        // 复用现有的前台逻辑：只在最小化时还原，最大化窗口保持最大化。
+        // 之前这里无条件 SW_RESTORE，用户会看到「一按确认，终端突然缩小」。
+        unsafe { bring_to_front(hwnd) };
         std::thread::sleep(std::time::Duration::from_millis(150));
         check_terminal_front(title_hint)?;
         set_clipboard(text).context("写剪贴板失败（可能有别的程序正占着剪贴板）")?;
