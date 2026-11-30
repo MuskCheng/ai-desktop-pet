@@ -2196,6 +2196,168 @@ fn opencode_running() -> bool {
     ai_desktop_pet::opencode::recently_active(90)
 }
 
+/// DSH 的跟随状态：每个会话上次推的完整指纹（状态 + 文案）。
+#[derive(Default)]
+struct DshTrack {
+    keys: std::collections::HashMap<String, String>,
+    scanned_at: i64,
+}
+
+/// DSH 采样间隔：缓存 7 KB 一个、每拍全量重读也没成本，6 秒足够。
+const DSH_SCAN_SECS: i64 = 6;
+
+/// 跟随 DSH。判定逻辑在 `dsh::classify`，这里只把结论转成事件。
+fn track_dsh(model: &mut Model, store: &mut Store, track: &mut Option<DshTrack>) -> DoubaoOutcome {
+    let at = now();
+    if let Some(t) = track.as_ref() {
+        if at.saturating_sub(t.scanned_at) < DSH_SCAN_SECS {
+            return DoubaoOutcome::default();
+        }
+    }
+    let sessions = ai_desktop_pet::dsh::recent_sessions(at, 24 * 3600);
+    let grace = store.idle_grace().max(60);
+    let mut keys = track.as_ref().map(|t| t.keys.clone()).unwrap_or_default();
+    let mut out = DoubaoOutcome::default();
+
+    // 左下角：取最近写的会话的上下文占比，预览读 state.json，所以一变就落盘。
+    if let Some(s) = sessions.first() {
+        if s.tokens > 0 {
+            model.dsh_tokens = Some(s.tokens);
+        }
+        if s.ctx_used != model.dsh_ctx_used {
+            model.dsh_ctx_used = s.ctx_used;
+            out.changed = true;
+        }
+        if s.ctx_size != model.dsh_ctx_size {
+            model.dsh_ctx_size = s.ctx_size;
+            out.changed = true;
+        }
+    }
+
+    for (i, session) in sessions.iter().enumerate() {
+        let Some((status, detail)) = ai_desktop_pet::dsh::classify(session, at, grace) else {
+            continue;
+        };
+        let detail = match ai_desktop_pet::dsh::activity(session) {
+            Some(a) if status == Status::Working && !a.is_empty() => format!("{a} · {detail}"),
+            _ => detail,
+        };
+        let summary = if status == Status::Done {
+            ai_desktop_pet::dsh::last_assistant_text(session)
+                .map(|s| ai_desktop_pet::workbuddy::plain_text(&s))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let key = format!("{:?}|{}|{}", status, detail, !summary.is_empty());
+        keys.insert(session.id.clone(), key.clone());
+        if track
+            .as_ref()
+            .and_then(|t| t.keys.get(&session.id))
+            .is_some_and(|prev| *prev == key)
+        {
+            continue;
+        }
+        let title = if session.title.trim().is_empty() {
+            if session.cwd.trim().is_empty() {
+                "DSH".to_string()
+            } else {
+                session.cwd.clone()
+            }
+        } else {
+            session.title.clone()
+        };
+        let ev = TaskEvent {
+            task_id: format!("dsh-{}", session.id),
+            thread_id: Some(session.id.clone()),
+            seq: at.max(1) as u64 * 1000 + i as u64 + 1,
+            status,
+            title: title.clone(),
+            detail: detail.clone(),
+            agent: "dsh".into(),
+            summary,
+        };
+        if model.apply(ev, "dsh", at).unwrap_or(false) {
+            let tail = if detail.is_empty() {
+                String::new()
+            } else {
+                format!("（{detail}）")
+            };
+            println!("[dsh] {}：{title}{tail}", status.label());
+            out.changed = true;
+            if matches!(status, Status::Waiting | Status::Done | Status::Error | Status::Interrupted)
+            {
+                if let Some(task) = latest_task_of(model, "dsh", &session.id, status) {
+                    out.notify.push(task);
+                }
+            }
+        }
+    }
+
+    *track = Some(DshTrack { keys, scanned_at: at });
+    if out.changed {
+        store.model = model.clone();
+        if let Err(e) = save_store(store) {
+            eprintln!("配置保存失败: {e}");
+        }
+    }
+    out
+}
+
+/// DSH 最近还在跑：优先认进程（桌面端 `DeepSeek Harness.exe`，CLI / Web 是 `dsh`），
+/// 认不到再看投影缓存是否 90 秒内被写过。
+fn dsh_running() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("tasklist")
+            .args(["/NH", "/FO", "CSV"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if text.lines().any(|l| {
+                let l = l.trim_start();
+                l.starts_with("\"deepseek harness.exe\"") || l.starts_with("\"dsh.exe\"")
+            }) {
+                return true;
+            }
+        }
+    }
+    ai_desktop_pet::dsh::recently_active(90)
+}
+
+/// `dsh status`：打印这次读缓存得到的东西，用来核对屏幕判定对不对。
+fn cmd_dsh(args: &Args) -> Result<()> {
+    let mode = args.get("arg0").unwrap_or("status");
+    if !matches!(mode, "status" | "sessions") {
+        anyhow::bail!("未知 dsh 子命令 {mode}，可用 status");
+    }
+    let at = now();
+    match ai_desktop_pet::dsh::sessions_dir() {
+        Some(p) => println!("缓存目录：{}", p.display()),
+        None => println!("缓存目录：找不到（没装 DSH，或 DSH_HOME / ~/.dsh 不在默认位置）"),
+    }
+    let sessions = ai_desktop_pet::dsh::recent_sessions(at, 24 * 3600);
+    println!("最近 24 小时：{} 个会话", sessions.len());
+    for s in &sessions {
+        let name = if s.title.trim().is_empty() { &s.cwd } else { &s.title };
+        match ai_desktop_pet::dsh::classify(s, at, 24 * 3600) {
+            Some((status, detail)) => {
+                let tail = if detail.is_empty() { String::new() } else { format!("（{detail}）") };
+                println!("  {}：{name}{tail}  [{}]", status.label(), s.id);
+            }
+            None => println!("  （跳过）：{name}  [{}]", s.id),
+        }
+        if let Some(a) = ai_desktop_pet::dsh::activity(s) {
+            println!("      手里：{a}");
+        }
+    }
+    println!("进程 / 缓存 90 秒内有动静：{}", if dsh_running() { "是" } else { "否" });
+    Ok(())
+}
+
 /// 取某个豆包会话最新的那条指定状态记录（响铃/提醒要用它的 id 算指纹）。
 fn latest_task(model: &Model, session: &str, status: Status) -> Option<Task> {
     latest_task_of(model, "doubao", session, status)
@@ -3383,6 +3545,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     // 豆包前台跟随的「上次记录」，`(会话名, 时间)`，用于 60 秒限流。
     let mut doubao_track: Option<DoubaoTrack> = None;
     let mut opencode_track: Option<OpencodeTrack> = None;
+    let mut dsh_track: Option<DshTrack> = None;
     let mut scan_tick = tokio::time::interval(Duration::from_secs(2));
     scan_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -3409,7 +3572,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let outcome = loop {
         tokio::select! {
             _ = scan_tick.tick() => {
-                if watch && !workbuddy_running() && !doubao_running() && !opencode_running() {
+                if watch && !workbuddy_running() && !doubao_running() && !opencode_running() && !dsh_running() {
                     println!("WorkBuddy 与豆包工作都已退出：正常断开设备，回到待命。");
                     break Ok(());
                 }
@@ -3445,10 +3608,11 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 let scanned = scan_and_report(&mut model, &mut watcher, &mut store, &dev, true).await;
                 let doubao = track_doubao(&mut model, &mut store, &mut doubao_track);
                 let opencode = track_opencode(&mut model, &mut store, &mut opencode_track);
-                let _changed = scanned || doubao.changed || opencode.changed;
-                // 需要用户知道的事（等你确认 / 刚跑完）也响一声：三只 Agent 走同一个
+                let dsh = track_dsh(&mut model, &mut store, &mut dsh_track);
+                let _changed = scanned || doubao.changed || opencode.changed || dsh.changed;
+                // 需要用户知道的事（等你确认 / 刚跑完）也响一声：四只 Agent 走同一个
                 // announce，音量、开关、指纹去重全一致。
-                for task in doubao.notify.into_iter().chain(opencode.notify) {
+                for task in doubao.notify.into_iter().chain(opencode.notify).chain(dsh.notify) {
                     announce(&dev, &model, &mut store, &task).await;
                 }
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
@@ -3818,6 +3982,7 @@ async fn wait_for_task(
     watcher: &mut Watcher,
     doubao_track: &mut Option<DoubaoTrack>,
     opencode_track: &mut Option<OpencodeTrack>,
+    dsh_track: &mut Option<DshTrack>,
 ) -> Result<bool> {
     // 刚交还设备时，豆包那一段的「正在生成」已经收尾，重新从干净状态起步。
     // 留着旧 generating 会让待命第一拍补出一条「生成结束」，凭空多一条记录，
@@ -3828,7 +3993,7 @@ async fn wait_for_task(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if !workbuddy_running() && !doubao_running() && !opencode_running() {
+        if !workbuddy_running() && !doubao_running() && !opencode_running() && !dsh_running() {
             println!("WorkBuddy 已退出：结束待命。");
             return Ok(false);
         }
@@ -3842,10 +4007,12 @@ async fn wait_for_task(
         // 待命期间没有设备可响铃，完成事件只用于判定要不要占用设备。
         let doubao = track_doubao(&mut model, store, doubao_track);
         let opencode = track_opencode(&mut model, store, opencode_track);
+        let dsh = track_dsh(&mut model, store, dsh_track);
         let doubao_changed = doubao.changed || !doubao.notify.is_empty();
         let opencode_changed = opencode.changed || !opencode.notify.is_empty();
+        let dsh_changed = dsh.changed || !dsh.notify.is_empty();
         store.model = model;
-        if changed || doubao_changed || opencode_changed {
+        if changed || doubao_changed || opencode_changed || dsh_changed {
             if let Err(e) = save_store(store) {
                 eprintln!("配置保存失败: {e}");
             }
@@ -3884,7 +4051,7 @@ async fn wait_for_task(
             // 待命期间出现就该把设备抢回来。WorkBuddy 的 waiting 仍只走 fresh，
             // 否则「释放→立刻又被等待记录抢回」那个循环会重演。
             let asking = store.model.tasks.iter().any(|t| {
-                matches!(t.source.as_str(), "doubao" | "opencode")
+                matches!(t.source.as_str(), "doubao" | "opencode" | "dsh")
                     && t.status() == Status::Waiting
                     && store.released_at.is_none_or(|r| t.updated_at >= r)
             });
@@ -4046,14 +4213,15 @@ async fn cmd_watch(args: &Args) -> Result<()> {
     // 否则刚交还设备再重连时，第一拍会把整棵树的节点数当成「正在生成」。
     let mut doubao_track: Option<DoubaoTrack> = None;
     let mut opencode_track: Option<OpencodeTrack> = None;
+    let mut dsh_track: Option<DshTrack> = None;
     loop {
         // 只开豆包、没开 WorkBuddy 时也要跟：它是同一块屏上的另一只宠物。
-        if !workbuddy_running() && !doubao_running() && !opencode_running() {
+        if !workbuddy_running() && !doubao_running() && !opencode_running() && !dsh_running() {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
         println!("检测到 WorkBuddy，进入待命（只读会话，不占用设备）。");
-        if !wait_for_task(&mut store, &mut watcher, &mut doubao_track, &mut opencode_track).await? {
+        if !wait_for_task(&mut store, &mut watcher, &mut doubao_track, &mut opencode_track, &mut dsh_track).await? {
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }
@@ -4213,6 +4381,7 @@ async fn main() {
         "voice" | "say" => cmd_voice(&args),
         "doubao" => cmd_doubao(&args),
         "opencode" => cmd_opencode(&args),
+        "dsh" => cmd_dsh(&args),
         "web" | "admin" => {
             let port = args
                 .get("port")

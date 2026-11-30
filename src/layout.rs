@@ -561,25 +561,30 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
     // 左下角该显示用量而不是「前台 · xxx」。只有两只 Agent 同屏才报前台。
     let showing = lines.iter().take(3).filter(|l| !l.idle).count();
     let front = lines.iter().find(|l| !l.idle).or_else(|| lines.first());
-    let opencode_front = front.is_some_and(|l| l.source == "opencode");
+    let front_source = front.map(|l| l.source.as_str()).unwrap_or("");
+    // opencode 与 DSH 都把「这一页上下文用了多少」明写在本地库 / 缓存里，
+    // 前台是它们时左下角换成那个百分比——用户正看着这只，比「前台是谁」更有用，
+    // 也和它们自己界面上显示的口径一致。
+    let ctx = match front_source {
+        "opencode" => opencode_ctx_label(model),
+        "dsh" => dsh_ctx_label(model),
+        _ => None,
+    };
     if showing >= 2 {
-        // 前台是 opencode 时，左下角换成它界面里那个 Context / %used——
-        // 用户正看着这只，比「前台是谁」更有用，也和 opencode 自己显示的一致。
-        if opencode_front {
-            if let Some(label) = opencode_ctx_label(model) {
-                text(e, &label, 16, 292, 11, 170);
-                return;
-            }
+        if let Some(label) = ctx {
+            text(e, &label, 16, 292, 11, 170);
+            return;
         }
         let name = lines.first().map(|l| l.name.as_str()).unwrap_or("—");
         text(e, &format!("前台 · {name}"), 16, 292, 11, 160);
         return;
     }
     if model.settings.fields.context {
-        let label = if opencode_front {
-            opencode_ctx_label(model)
-        } else {
-            token_label(model)
+        // 这两只只认自己的数：退到 `token_label` 会读成 WorkBuddy 的上下文，
+        // 屏幕上就成了一串对不上的数。
+        let label = match front_source {
+            "opencode" | "dsh" => ctx,
+            _ => token_label(model),
         };
         if let Some(label) = label {
             text(e, &label, 16, 292, 11, 170);
@@ -617,8 +622,17 @@ fn format_tokens(used: u32) -> String {
 /// opencode 左下角：和它界面右侧一致的「92.2K (9%)」口径。
 /// 分子是当前会话输入 token，分母是模型窗口大小，都不含 cache read。
 fn opencode_ctx_label(model: &Model) -> Option<String> {
-    let used = model.opencode_ctx_used?;
-    let size = model.opencode_ctx_size?;
+    ctx_label(model.opencode_ctx_used?, model.opencode_ctx_size?)
+}
+
+/// DSH 左下角：`contextPressure` 里的「这一页上下文 / 模型窗口」，
+/// 和 DSH 自己界面上那个占比同一口径。
+fn dsh_ctx_label(model: &Model) -> Option<String> {
+    ctx_label(model.dsh_ctx_used?, model.dsh_ctx_size?)
+}
+
+/// `92222 / 1048576` → `已用 92.2K (9%)`。
+fn ctx_label(used: u32, size: u32) -> Option<String> {
     if size == 0 {
         return None;
     }

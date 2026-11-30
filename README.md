@@ -1,28 +1,30 @@
 # AI桌宠（ai-desktop-pet）
 
-**把 WorkBuddy、豆包工作、opencode 的实时状态放到桌角那块墨水屏上——三只宠物同屏，抬头就知道谁在干活、谁做完了。**
+**把 WorkBuddy、豆包工作、opencode、DeepSeek Harness（DSH）的实时状态放到桌角那块墨水屏上——多只宠物同屏，抬头就知道谁在干活、谁做完了。**
 
 Windows 本机小工具，只读本机会话文件、豆包界面读数与 opencode 本地会话库，局域网直连设备。不上传数据，不写系统目录，不需要账号。
 豆包状态优先按界面读数自动跟随（计时按钮、阶段文案、确认卡），也可以由脚本/Web 后台显式推送；
-opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；全程不碰豆包加密数据库。
+opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DSH 只读本地会话投影缓存，桌面端与 CLI 都跟；
+全程不碰豆包加密数据库。
 
 `Windows 10 / 11 x64` · `v0.7.0` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
-  <img src="docs/three-agents.png" width="460" alt="三只 Agent 同屏">
+  <img src="docs/three-agents.png" width="460" alt="三只 Agent 同屏示例（DSH 同规则上屏）">
 </p>
 
-<p align="center"><sub>三只同时跑：opencode 排最上，豆包、WorkBuddy 在下；本地渲染 400×300，不是设备截图</sub></p>
+<p align="center"><sub>三只同时跑的示例：opencode 排最上，豆包、WorkBuddy 在下；DSH 也按同一套排序规则上屏。本地渲染 400×300，不是设备截图</sub></p>
 
-- **三 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。
+- **四 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode、DSH 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。超过三只同时活跃时屏幕上最多三行，其余折叠为「另有 N 个 Agent」。
 - **Web 管理后台**——浏览器里对着缩略图给每只宠物挑皮肤，还能改名字、状态文案和显示字段，不用敲命令。
 - **闲置自动退场**：某个 Agent 十分钟没动静就从同屏撤掉，把版面还给还在干活的那只。
-- **八套造型，每只 Agent 一套形象**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵），
-  豆包的小豆，opencode 的小码（照着它的应用图标画的方块码灵）。造型有归属，后台按宠物只列它能用的那套。
+- **九套造型，每只 Agent 一套形象**——WorkBuddy 的六只猫（像素喵 / 金算喵 / 暴富喵 / 星际喵 / 镜头喵 / 拿铁喵），
+  豆包的小豆，opencode 的小码（照着它的应用图标画的方块码灵），DSH 的小鲸鱼（尾鳍当脚、白肚皮、头顶喷水柱）。
+  造型有归属，后台按宠物只列它能用的那套。
 - **按住确认键说话，再按一次发送**——两次确认：先粘进输入框，再回车发出，全程不碰键盘。音频不出本机。
 - **完成后翻页看总结**——WorkBuddy 与 opencode 的最后一轮结论都能推到设备，↑↓ 翻页读完，不用切回电脑。
 - **状态自己会跟**——正在工作、等你确认、任务完成、空闲待命，不用切窗口，也不用刷手机。
-- **三只 Agent 都会叫**——任务完成是三连音、需要你确认是两声短嘀；三只 Agent 共用同一套音量与开关，同一张卡只响一次。
+- **四只 Agent 都会叫**——任务完成是三连音、需要你确认是两声短嘀；四只 Agent 共用同一套音量与开关，同一张卡只响一次。
 
 ---
 
@@ -31,9 +33,9 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；全程不碰�
 - [快速开始](#快速开始) — 装一次就能跑，含验收清单
 - [语音输入](#语音输入) — 按住确认键说话，再按一次发送
 - [任务总结](#任务总结) — 完成后翻页看 AI 的结论
-- [三 Agent 同屏](#三-agent-同屏)
+- [四 Agent 同屏](#四-agent-同屏)
 - [Web 管理后台](#web-管理后台)
-- [八套造型](#八套造型)
+- [九套造型](#九套造型)
 - [设备按键](#设备按键)
 - [命令速查](#命令速查)
 - [屏幕什么时候亮](#屏幕什么时候亮) — 设备占用规则
@@ -44,9 +46,9 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；全程不碰�
 - [数据与卸载](#数据与卸载)
 - [开发](#开发)
 
-## 三 Agent 同屏
+## 四 Agent 同屏
 
-v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第三只：CLI 与桌面端都跟，打开哪个都能上屏，不再轮播、不分页。
+v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第三只；DSH 是第四只：只读本地会话投影缓存，桌面端与 CLI 一起跟，同样不轮播、不分页。
 
 - **排序只有一条规则**：哪个 Agent 有任务在跑（正在工作 / 等你处理），它就排上面；和 OS 窗口焦点无关。另一只已经结束的 Agent 立即让位，不占行。
 - **豆包只认界面上看得见的那个会话**：豆包多个会话共用一棵可访问性树，切走后只剩侧边栏一行名字，读不到状态。这类记录会标成「后台运行 · 未确认」，最多保留 30 分钟，不会替一个看不见的会话继续声称「正在工作」。
@@ -56,7 +58,7 @@ v0.6.0 起 WorkBuddy 与豆包工作同屏；v0.6.19 起 **opencode** 成为第�
 - **极端情况也全显示**：同一 Agent 的 2-3 个任务逐行显示，靠行高压缩腾地方，不靠翻页藏任务。
 - **按行数缩放**：只剩一只 Agent 时用最初的「AI 工作搭子」单任务版式（大标题、状态、
   任务标题加粗、当前实施状态，右侧 4 倍点阵宠物）；两只及以上用错开布局（宠物左右错开、细分隔线、
-  运行摘要）；三只同时跑时行高只剩 60 来像素，宠物自动降到 1 倍点阵、标题降一号字，
+  运行摘要）；多只同时跑时行高只剩 60 来像素，宠物自动降到 1 倍点阵、标题降一号字，
   谁也不叠谁。顶栏底栏共用同一套最新样式。
 - **当前实施状态**：工作态读工具调用，显示「正在执行命令 / 修改文件 …」等具体内容；
   一行写不下最多折两行，文字宽度收在宠物左侧，不会被形象盖住。左下角是该会话的
@@ -128,14 +130,34 @@ opencode（CLI 与桌面端）把会话写在 `%USERPROFILE%\.local\share\openco
 
 **桌面端**与 CLI 共用同一份本地库；如果哪天发现桌面端另写一份数据，`opencode status` 里会显示库路径与最新会话，届时按同一套判定另加一路即可。
 
+### DSH 状态怎么来
+
+DeepSeek Harness 把每个会话的当前状态写在 `~/.dsh/storages/session_projcache/sessions/<会话 id>.json`（投影缓存，约 7 KB）。
+程序每 6 秒读一次这份 JSON，只读、不写 DSH 任何目录；不读压缩的事件日志，也不需要 DSH 在前台。
+
+- **在不在干活**：`approvalState.turnOpen` / `turnBoundary` 表示这一轮还开着；配合
+  `sessionStats.openStep`、`pendingCalls` 和缓存写入时间判断是真的在跑，还是崩溃后残留的「永远开着」。
+  两种都不成立时标「状态待确认」，不替它撒谎。
+- **要不要你出手**：`userQuestions` 里有活跃提问 → 「等你处理」；待命期间看到这一档会主动占用设备并响铃。
+- **在干什么**：把 pendingCalls / openStep 翻成「正在执行 2 个工具」「等待模型响应」「生成回复中」；
+  这一行最多两行、不会盖住宠物。
+- **左下角百分比**：`contextPressure.surfaceTokens / contextWindow`，和 DSH 自己界面上的占比同口径。
+- **完成总结**：取 `turnOutline` 里最近一轮的助手正文，跟 WorkBuddy / opencode 共用清理与翻页逻辑。
+
+支持用 `DSH_HOME` 指向另一套安装目录。诊断命令：
+
+```powershell
+.\ai-desktop-pet.exe dsh status     # 缓存目录、最近 24 小时会话判定、进程/缓存是否活跃
+```
+
 ## Web 管理后台
 
 守护进程内嵌一个只监听 `127.0.0.1:18765` 的本地服务，**不新增进程、不开控制台窗口**。
 打开 <http://127.0.0.1:18765/> 即可：
 
 - **屏幕预览**：左边实时画出设备当前那一帧，改设置立刻跟着变——所见即所得，不用来回推设备。
-- **Agent 外观**：三只宠物各选皮肤（直接看缩略图挑）、改显示名称、单独开关。每只 Agent 只列自己那套：
-  六只猫归 WorkBuddy，小豆归豆包，小码归 opencode。
+- **Agent 外观**：四只宠物各选皮肤（直接看缩略图挑）、改显示名称、单独开关。每只 Agent 只列自己那套：
+  六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，小鲸鱼归 DSH。
 - **显示字段**：花絮短语、上下文与 token、看总结提示，各自开关（进度条开关已移除）。
 - **状态文案**：正在工作 / 等你处理 / 完成 / 打断等状态改成你自己的说法。
 - **其他**：跟随开关、动画、提示音、音量、闲置退场分钟数、总结开关。
@@ -315,7 +337,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
 .\ai-desktop-pet.exe summary show   # 本地预览当前任务的总结分页，调版式用
 ```
 
-## 八套造型
+## 九套造型
 
 <table>
   <tr>
@@ -331,7 +353,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
   <tr>
     <td align="center"><img src="docs/skin-doubao.png" width="270" alt="小豆"><br><b>小豆</b> <code>doubao</code><br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
     <td align="center"><img src="docs/skin-opencode.png" width="270" alt="小码"><br><b>小码</b> <code>opencode</code><br>黑方块 · 白框 · 屏幕里跑着 <code>&gt;</code> 与光标</td>
-    <td></td>
+    <td align="center"><b>小鲸鱼</b> <code>whale</code><br>尾鳍当脚 · 白肚皮 · 头顶喷水柱（DSH 专属）</td>
   </tr>
 </table>
 
@@ -340,16 +362,18 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
 `opencode`「小码」照的是 opencode 的应用图标——黑色圆角方块、两像素粗的白框、框内一块黑屏，
 胸口缩印同款白框，表情（`>` 与光标、问号、勾、×）都跑在屏幕里，不加头顶状态符。
 v0.6.20 把白框与胸标加粗到两像素、机械臂加到三行，屏幕里补了底部代码行、完成星光、
-出错汗滴，胸口那颗像素当状态指示灯——三只同屏缩到 1 倍点阵时轮廓才不散。*
+出错汗滴，胸口那颗像素当状态指示灯——多只同屏缩到 1 倍点阵时轮廓才不散。
+`whale`「小鲸鱼」是 DSH 专属：分叉尾鳍当脚、中灰身体压一块白肚皮，干活和完成时头顶喷一道水柱，
+等待时收住；眼睛是深色，头顶仍画通用状态符。*
 
 **造型规则：一只 Agent 一套自己的形象，不复用别人的。** 新接一只 Agent 时，先找它已有的官方
 标识/应用图标/人物形象，照那个画，不凭空加耳朵、天线或道具——加装饰就会读成「又一只猫」，
-反而认不出是谁。六只猫归 WorkBuddy、小豆归豆包、小码归 opencode，`fits()` 在代码里守住这条线：
-Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set opencode` 会被拒。
+反而认不出是谁。六只猫归 WorkBuddy、小豆归豆包、小码归 opencode、小鲸鱼归 DSH，`fits()` 在代码里守住这条线：
+Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set opencode` / `skin set whale` 会被拒。
 
 *图中均为 `preview` 的本地渲染（原尺寸 400×300，多为 `--demo working` 的演示数据），不是设备截图。
 设备上长按上/下键在**六只猫之间**循环切换并立即存盘，也可以用 `skin set` 指定；豆包与 opencode
-的造型在 Web 后台改，长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` 都会被拒。*
+的造型在 Web 后台改，长按不会把 WorkBuddy 换成别的形象，`skin set doubao` / `skin set opencode` / `skin set whale` 都会被拒。*
 
 ## 设备按键
 
@@ -359,7 +383,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 | --- | --- |
 | 短按 上 / 下 | 诊断用翻任务（同屏后日常不需要）；**总结页里翻页**；语音确认页里换目标会话 |
 | 短按 确认 | 回首页并恢复自动跟随；**总结页里退出**；语音确认页里粘贴，**已粘贴时再按一次发送** |
-| **长按 上 / 下** | 换 WorkBuddy 宠物造型（六只猫循环，立即存盘）；豆包与 opencode 的造型请在 Web 后台改 |
+| **长按 上 / 下** | 换 WorkBuddy 宠物造型（六只猫循环，立即存盘）；豆包、opencode 与 DSH 的造型请在 Web 后台改 |
 | **长按 确认** | 开始录音，松开结束（固件行为） |
 
 任务交还设备后按键到不了程序，属正常。屏幕上正显示「待办通知」时，长按确认会被固件解释成
@@ -378,6 +402,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 | `doubao push --session <id> --status <状态> [--title 标题]` | 推一条豆包状态（working/done/interrupted…） |
 | `doubao status` | 看豆包推送队列、界面快照与会话识别结果 |
 | `opencode status` | 看 opencode 库路径、最近 24 小时会话的判定与待批权限 |
+| `dsh status` | 看 DSH 缓存目录、最近 24 小时会话判定与是否活跃 |
 | `preview --demo-multi` | 本地渲染多 Agent 同屏预览 |
 | `skin list` / `skin set <id>` / `skin current` | 查看 / 切换 WorkBuddy 造型（守护下一帧生效） |
 | `summary on` / `off` / `show` | 开关「完成后翻页看总结」；`show` 预览分页结果 |
@@ -401,7 +426,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 
 | 阶段 | 守护在做什么 | 设备 |
 | --- | --- | --- |
-| 三只 Agent 都没开 | 每 5 秒看一眼进程/窗口，不碰设备 | 完全空闲 |
+| 四只 Agent 都没开 | 每 5 秒看一眼进程/窗口/缓存，不碰设备 | 完全空闲 |
 | 待命（已开、无任务） | 只读会话文件 + 读豆包界面 + 读 opencode 库推断状态，**不连接** | 完全空闲，停在最后一帧 |
 | 有任务在跑 | 连接、推送、翻页、响铃 | 被占用 |
 | 等你确认 / 等你回答 | 保持连接，画面停在等待页，响一次提示音 | 被占用（直到处理完） |
@@ -431,6 +456,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 | 豆包界面（UIA） | 计时按钮（`已处理…` / `共用时…`）、阶段文案、确认卡的「允许/拒绝」按钮、窗口标题里的会话名；**不抓对话正文**，**不碰加密的 `messages.db`** |
 | 本机豆包推送（CLI / Web 后台写 `doubao-inbox.json`） | 你显式提供的会话名、状态、标题 |
 | `~/.local/share/opencode/opencode.db`（只读） | `session_v2` 的标题/目录/开始与结束时间/结果、`permission` 未处理的权限请求、`session_message` 的 token 统计与最后一条助手正文、`session_part` 的工具名与命令/路径首段（只作一行摘要）；**不读工具输出与完整对话** |
+| `~/.dsh/storages/session_projcache/sessions/*.json`（只读） | 会话标题、目录、提问与最近一句回复（总结用）、轮次与工具状态、活跃提问数、`contextPressure` 用量；**不读压缩事件日志、不写 DSH 目录**。可用 `DSH_HOME` 改路径 |
 
 **正文例外只有两处**，都只服务于屏幕展示：
 
@@ -605,12 +631,14 @@ cargo build --release
 - 会话状态推导在 `src/workbuddy.rs`，只读 `~/.workbuddy` 下的元数据。
 - 豆包自动跟随在 `src/main.rs::track_doubao`（界面读数、确认卡判定、后台未确认收尾）
   与 `src/uia.rs`（快照采集）；纯推送适配器在 `src/doubao.rs`，不碰加密数据库。
+- DSH 读缓存判定在 `src/dsh.rs`（`recent_sessions` / `parse_session` / `classify` / `activity`，纯函数带单测）；
+  主循环的 6 秒采样与状态指纹在 `main.rs::track_dsh`，进程判定在 `dsh_running`。
 - opencode 读库判定在 `src/opencode.rs`（`recent_sessions` / `pending_permissions` / `classify`，
   纯函数带单测）；`context_used` 取最后一条助手消息的 token 口径，`last_activity` 取最近工具调用，
   `last_assistant_text` 取总结正文；主循环里的 10 秒采样、状态指纹与进程存活判定在
   `main.rs::track_opencode` / `opencode_running`。
 - Web 后台在 `src/web.rs`（零第三方 HTTP 依赖、内嵌守护、只绑 127.0.0.1），页面样式与交互在
-  `src/web_page.html`（两列按键说明、深浅主题、三只 Agent 分色）。
+  `src/web_page.html`（两列按键说明、深浅主题、四只 Agent 分色）。
 - 语音链路在 `src/voice.rs`，转写进程脚本见 `scripts/asr_worker.py`。
 - 发版：改 `Cargo.toml` 的 `version` 与 `description`，**同时改 README 里三处**（元信息行的
   `vX.Y.Z`、快速开始与完整部署里的下载文件名）→ 提交 → `git tag vX.Y.Z` →
@@ -630,13 +658,13 @@ cargo build --release
    source 列表与排序里加它。
 4. **布局**：`layout.rs` 三行档位已经压到 1 倍点阵；第四只起要重新量行高与字号。
 5. **造型**：`sprite.rs` 新增 `Skin` 变体，`fits` / `owner` 只放它自己；**照官方图标或既有
-   形象新画，不复用已有造型**（理由见[八套造型](#八套造型)）。
+   形象新画，不复用已有造型**（理由见[九套造型](#九套造型)）。
 6. **后台与接口**：`web_page.html` 的 `AGENTS`、`web.rs` 的 `/api/agents` 与
    `/api/skins` 的 `agents` 字段。
-7. **文档与版本**：README 的三 Agent 段与读什么表、USAGE 的状态来源与命令表、
+7. **文档与版本**：README 的多 Agent 段与读什么表、USAGE 的状态来源与命令表、
    `docs/CHANGELOG.md`，再升版本号。
 8. **测试**：判定单测、`every_skin_and_state_stays_within_element_budget`（元素上限 150）、
-   造型归属断言；三只同屏再用 `preview` 看一次有没有叠图。
+   造型归属断言；四只同屏再用 `preview` 看一次有没有叠图。
 
 ## 许可
 

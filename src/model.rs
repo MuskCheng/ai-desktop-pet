@@ -214,6 +214,9 @@ pub fn default_agent_profile(source: &str) -> AgentProfile {
         "doubao" => ("豆包工作", "doubao"),
         // opencode 有自己的一套形象（小码）：图标轮廓 + 终端屏，不再借猫。
         "opencode" => ("opencode", "opencode"),
+        // DSH 是目前唯一「自带形象」的第四个 Agent：一头小鲸鱼
+        // （墨水屏的灵感本来就是一页安静的水面，鲸鱼和小豆小码也不撞形）。
+        "dsh" => ("DSH", "whale"),
         other => (other, "pixel"),
     };
     AgentProfile {
@@ -298,6 +301,16 @@ pub struct Model {
     pub opencode_ctx_used: Option<u32>,
     #[serde(default)]
     pub opencode_ctx_size: Option<u32>,
+    /// DSH 当前会话累计消耗的 token（四项相加）。和上面三组分开存的原因一样：
+    /// 三个采样器各写各的，混用会互相清掉对方的数。
+    #[serde(default)]
+    pub dsh_tokens: Option<u32>,
+    /// DSH 的上下文占用：`contextPressure.surfaceTokens` / `contextWindow`。
+    /// 口径是「当前这一页上下文有多大」，不是整场累计，和 opencode 那个百分比同源。
+    #[serde(default)]
+    pub dsh_ctx_used: Option<u32>,
+    #[serde(default)]
+    pub dsh_ctx_size: Option<u32>,
     /// 底部花絮短语。优先用推送时刻从 WorkBuddy 界面读到的真花絮
     /// （见 `set_live_quip`）；读不到时退回内置短语池轮换。
     #[serde(default)]
@@ -745,7 +758,12 @@ impl Model {
     /// 关闭的 Agent 不出现在结果里，但任务仍留在模型中。
     pub fn agent_lines(&self, now: i64) -> Vec<AgentLine> {
         let visible = self.visible(now);
-        let mut sources: Vec<String> = vec!["workbuddy".into(), "doubao".into(), "opencode".into()];
+        let mut sources: Vec<String> = vec![
+            "workbuddy".into(),
+            "doubao".into(),
+            "opencode".into(),
+            "dsh".into(),
+        ];
         for t in &visible {
             if !sources.contains(&t.source) {
                 sources.push(t.source.clone());
@@ -861,7 +879,8 @@ impl Model {
                         "workbuddy" => 0u8,
                         "doubao" => 1,
                         "opencode" => 2,
-                        _ => 3,
+                        "dsh" => 3,
+                        _ => 4,
                     };
                     order(&a.source).cmp(&order(&b.source))
                 })

@@ -1,6 +1,6 @@
 # AI桌宠（ai-desktop-pet）— 使用说明
 
-[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode 三只 Agent 同屏。
+[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode、DSH 四只 Agent 同屏。
 
 **第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 改名 → `init` → 验收四行），
 装不上时看 [README 的前置条件与排错](README.md#前置条件与常见坑)。这份文档是完整命令与行为细节，供查阅。
@@ -15,7 +15,7 @@
 | ZECTRIX Hub 负责渲染/连接/音频 | 直接用 [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) 局域网直连 |
 | 读取 `~/.codex/sessions` 跟随 Codex | 读取 `~/.workbuddy` 跟随 **WorkBuddy**；豆包工作按界面读数自动跟随，也可显式推送；**opencode** 只读本地库，CLI 与桌面端一起跟 |
 | macOS aarch64 | Windows x64（本机验证） |
-| 单宠物轮播 | 三 Agent 同屏，在跑的在上，结束的让位；三只同时跑时宠物压到 1 倍点阵 |
+| 单宠物轮播 | 四 Agent 同屏，在跑的在上，结束的让位；多只同时跑时宠物压到 1 倍点阵 |
 | 无配置界面 | 内嵌 Web 管理后台（127.0.0.1:18765） |
 
 ## 状态来源（WorkBuddy）
@@ -28,12 +28,14 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 | `%USERPROFILE%\.workbuddy\logs\main.log` | `[TaskNotify] pending/completed`：提问与**权限确认卡**的权威信号 |
 | `%USERPROFILE%\.workbuddy\workbuddy.db` | `sessions`（侧边栏会话名）、`session_usage`（上下文占用） |
 
-豆包工作另走一条独立通道（详见 [三 Agent 同屏](#三-agent-同屏) 与
+豆包工作另走一条独立通道（详见 [四 Agent 同屏](#四-agent-同屏) 与
 [豆包状态来源](#豆包状态来源)）：自动跟随靠读豆包界面（计时按钮、阶段文案、确认卡按钮），
 另可显式推送会话名/状态/标题。界面读不到的后台会话标「未确认」并限时退场。
 **不读加密的 `messages.db`，不读对话正文。**
 opencode 只读本地会话库（`session_v2` / `permission` / `session_message` / `session_part`），判据见
 [opencode 状态来源](#opencode-状态来源)，CLI 与桌面端同跟，不读界面；只在总结与活动摘要两处读极短正文片段。
+DSH 只读本地投影缓存（会话 JSON），判据见 [DSH 状态来源](#dsh-状态来源)，桌面端与 CLI 同跟，
+不读事件日志、不写 DSH 目录；同样只在总结与活动摘要两处读极短正文片段。
 
 状态映射（只认明确记录，不做推测）：
 
@@ -44,13 +46,13 @@ opencode 只读本地会话库（`session_v2` / `permission` / `session_message`
 - 助手消息被中断 → `已停止`
 - 超过 15 分钟无更新 → `状态待确认`（绝不自动判成功）
 
-## 三 Agent 同屏
+## 四 Agent 同屏
 
 ### 画面规则
 
 - WorkBuddy、豆包工作与 opencode 同屏，**不轮播、不分页**。只剩一只时用「AI 工作搭子」
   单任务版式（大标题、状态、任务标题、当前实施状态）；两只及以上用错开布局；
-  三只同时跑时宠物降到 1 倍点阵、标题降一号字，行高压到 60 来像素仍不互相压。
+  多只同时跑时宠物降到 1 倍点阵、标题降一号字，行高压到 60 来像素仍不互相压。
 - **排序**：有任务在跑（`working` / `waiting`）的 Agent 在上；和 OS 窗口焦点无关。
   多个都在跑时按最近更新时间；都不跑时固定 WorkBuddy → 豆包 → opencode。
 - **结束的另一只立即让位**：只要有任意 Agent 在干活，已经完成的那个不占行。
@@ -135,6 +137,27 @@ opencode 的会话库就在本机，CLI 与桌面端写同一份：
 **桌面端**与 CLI 共用同一个库，因此不需要单独通道；若将来桌面端改成另写一份数据，
 按同一套判据加一路即可。
 
+### DSH 状态来源
+
+DSH（DeepSeek Harness）把每个会话的当前状态写在投影缓存里：
+`~/.dsh/storages/session_projcache/sessions/<会话 id>.json`（约 7 KB，DSH 来一条事件就重写一次）。
+程序每 6 秒读一次，只读 JSON，不读压缩事件日志、不写 DSH 任何目录。可用 `DSH_HOME` 指向另一套安装。
+
+| 判据 | 结论 | 屏幕文案 |
+| --- | --- | --- |
+| `userQuestions` 有活跃提问 | 等你处理（优先级最高） | `等待你的回答` |
+| `approvalState.turnOpen` / `turnBoundary` 成立，且有 `openStep` / `pendingCalls` 或缓存很新 | 正在工作 | `已处理 X 分` + 活动摘要 |
+| `turnOpen` 成立但缓存已旧、又没有在飞的调用 | 状态待确认 | `上一轮没有收尾` |
+| 一轮已收尾，`ending` 含 abort/cancel | 已打断 | `共用时 X 分` |
+| 一轮已收尾，`ending` 含 error/fail 或 `goal.failure` | 遇到问题 | `共用时 X 分` |
+| 一轮正常收尾 | 任务完成 | `共用时 X 分` + 总结 |
+
+- **活动摘要**：`pendingCalls` / `openStep` 翻成「正在执行 2 个工具」「等待模型响应」「生成回复中」。
+- **左下角**：`contextPressure.surfaceTokens / contextWindow`，与 DSH 界面占比同口径。
+- **总结**：取 `turnOutline` 最近一轮的助手正文，走 WorkBuddy 同一套清理与翻页。
+- **进程**：桌面端叫 `DeepSeek Harness.exe`，认不到时退回缓存 90 秒内有写入。
+- **诊断**：`dsh status` 打印缓存目录、最近 24 小时会话判定与是否活跃。
+
 ### 本地预览
 
 ```bat
@@ -166,7 +189,7 @@ ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 | 显示字段 | 花絮短语、上下文与 token、看总结提示，三个开关 |
 | 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
 | 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量、**闲置隐藏**（多久没动作就从同屏撤掉，0 = 不隐藏） |
-| 主题 | 深浅两套主题一键切换，偏好存在浏览器本地；页面分色标记三只 Agent |
+| 主题 | 深浅两套主题一键切换，偏好存在浏览器本地；页面分色标记四只 Agent |
 
 接口（均为本机）：
 
@@ -174,7 +197,7 @@ ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 | --- | --- | --- |
 | `GET` | `/api/config` | 读当前 Settings |
 | `POST` | `/api/config` | 局部更新配置（只提交要改的字段） |
-| `GET` | `/api/agents` | 看三只 Agent 的当前展示配置与字段开关 |
+| `GET` | `/api/agents` | 看四只 Agent 的当前展示配置与字段开关 |
 | `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent；`agents`：哪几只 Agent 能用） |
 | `GET` | `/screen.png` | 按 `state.json` 现画设备当前画面，用于后台预览 |
 | `POST` | `/api/doubao` | 推一条豆包状态（脚本集成用；后台不提供手动入口） |
@@ -212,6 +235,7 @@ ai-desktop-pet doubao push --session <id>         推一条豆包状态：--stat
                       --status <状态> [--title 标题]
 ai-desktop-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
 ai-desktop-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
+ai-desktop-pet dsh status                         看 DSH 缓存目录、24 小时内会话判定与是否活跃
 ai-desktop-pet preview --demo-multi               本地渲染三 Agent 同屏预览（三条虚构示例任务）
 ai-desktop-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
@@ -245,7 +269,7 @@ ai-desktop-pet forget                             删除本机状态缓存
 
 ## 换造型
 
-八套造型，一只 Agent 一套形象。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
+九套造型，一只 Agent 一套形象。WorkBuddy 的六只猫共用表情与状态符，只换帽子/服装/道具：`pixel` 像素喵（默认，针织帽 + 光剑圆盾）、
 `abacus` 金算喵（兜帽 + 算盘账本）、`fortune` 暴富喵（黑金外套 + 金条公文包）、
 `astro` 星际喵（白色宇航服 + 猫爪旗）、`lens` 镜头喵（毛线帽 + 条纹衫背带裤 + 旁轴相机）、
 `latte` 拿铁喵（针织帽 + 围巾马甲 + 一杯手冲）；`doubao` 小豆（齐肩棕发 + 小芽发夹 + 黑外套与绿领带）是豆包专属；
@@ -260,14 +284,17 @@ ai-desktop-pet forget                             删除本机状态缓存
 
 v0.6.0 起豆包有独立造型「小豆」（`doubao`）：照官方形象画的拟人助手——齐肩棕发、
 小芽发夹、黑色连帽外套、白衬衫领口与绿领带、百褶裙和黑白球鞋。CLI 与设备按键只改 WorkBuddy 的皮肤；
-给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。三套皮肤（WorkBuddy 的六只猫、
-豆包、opencode）互不影响，也都不会被对方的操作覆盖。
+给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。四套皮肤（WorkBuddy 的六只猫、
+豆包、opencode、DSH）互不影响，也都不会被对方的操作覆盖。
 
 v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、不加装饰，直接按它的应用图标
 （黑方块 + 白框 + 深色屏）画；状态全靠屏幕里的符号表达——工作时 `>` 与闪动的光标、
 等待时问号、完成时一个勾、被打断时熄成一条线。同样在 Web 后台 → Agent 外观 → opencode 里选。
 v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、完成星光、出错汗滴和胸口指示灯，
-三只同屏缩到 1 倍点阵时轮廓也不再丢。
+多只同屏缩到 1 倍点阵时轮廓也不再丢。
+
+DSH 有独立造型「小鲸鱼」（`whale`）：尾鳍当脚、中灰身体配白肚皮，干活和完成时头顶喷水柱，
+等待时收住。它不借用猫骨架，也不在设备长按循环里；换装走 Web 后台 → Agent 外观 → dsh。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。
@@ -284,7 +311,7 @@ v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、
 
 | 阶段 | 守护在做什么 | 设备 |
 |---|---|---|
-| 三只 Agent 都没开 | 每 5 秒看一眼进程/窗口/库，不碰设备 | 完全空闲 |
+| 四只 Agent 都没开 | 每 5 秒看一眼进程/窗口/缓存，不碰设备 | 完全空闲 |
 | 待命（已开、无任务） | 只读会话文件 + 采样豆包界面与 opencode 库推断状态，**不连接** | 完全空闲 |
 | 有任务在跑（工作） | 连接、推送、翻页、响铃 | 被占用 |
 | 等你确认 / 等你回答 | 保持连接，画面停在等待页，响一次提示音 | 被占用（直到处理完） |

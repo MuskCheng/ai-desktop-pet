@@ -2,6 +2,7 @@
 //! 新增 WorkBuddy 会话适配与本地光栅化，替代原项目的 Hub 渲染层。
 pub mod device;
 pub mod doubao;
+pub mod dsh;
 pub mod layout;
 pub mod model;
 pub mod opencode;
