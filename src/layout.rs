@@ -251,7 +251,10 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             // 之前多 Agent 版式能显示全部任务，solo 版式却只画第一条——
             // 用户在同一 Agent 开两个会话时只看到一个，功能倒退了。这里补齐。
             let rows = tasks.len().min(4);
-            let row_h = 30;
+            // 任务少时每条给足高度，执行命令内容折成两行；任务多时收紧，
+            // 优先保证都列出来（宁可每条少一行，也不能又丢掉第二条任务）。
+            let row_h = if rows <= 2 { 40 } else if rows == 3 { 34 } else { 30 };
+            let sub_max = if rows <= 3 { 2 } else { 1 };
             for (i, task) in tasks.iter().take(rows).enumerate() {
                 let y = 146 + i as i32 * row_h;
                 let status_mark = match task.status() {
@@ -280,8 +283,8 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                 } else {
                     task.event.detail.trim()
                 };
-                if !sub.is_empty() {
-                    text_dim(&mut e, &title_lines(sub, 28, 1).join(""), 36, y + 17, 11, 210);
+                for (j, line) in title_lines(sub, 28, sub_max).iter().enumerate() {
+                    text_dim(&mut e, line, 36, y + 17 + j as i32 * 13, 11, 210);
                 }
             }
             // 有任务在等待时给一句明确指引。
@@ -462,35 +465,38 @@ fn agent_row(
     if idle {
         // 空闲行不画任务，只留名字、状态和一只最小的宠物。
     } else if line.tasks.len() == 1 {
-        // 单任务：标题就是这一行的主角，19 号字，最多两行。
+        // 单任务：标题是主角，下面跟执行命令内容。两行标题 + 两行 detail
+        // 要一起塞进 121px 的双 Agent 行——之前标题占两行时 detail 被整行丢掉，
+        // 用户就看到「正在执行命令」后面空着。这里把标题上移、行距收紧腾出空间。
         let title = line
             .tasks
             .first()
             .map(|t| t.event.title.clone())
             .unwrap_or_else(|| line.title.clone());
         let title_size = if tight { 15 } else { 19 };
-        let title_y = top + if tight { 40 } else { 58 };
-        let title_step = if tight { 19 } else { 25 };
+        let title_y = top + if tight { 38 } else if h >= 170 { 58 } else { 42 };
+        let title_step = if tight { 19 } else if h >= 170 { 25 } else { 22 };
         let units = (text_w * 2 / title_size).max(6) as usize;
         let rows = title_lines(&title, units, if tight { 1 } else { 2 });
         for (i, t) in rows.iter().enumerate() {
             text_bold(e, t, 16, title_y + i as i32 * title_step, title_size, text_w);
         }
-        // 标题下面补一行运行摘要（「正在阅读文件」/「正在处理任务」）。
-        // 多 Agent 时每行只有两三行字的高度，这块留白正好放它——
-        // 比把标题重复放大有用，也省得屏幕下半截空着一大片。
+        // 执行内容（「正在执行命令 xxx」）：一行放不下就折成两行，显示更多信息。
         let detail = line
             .tasks
             .first()
             .map(|t| t.event.detail.trim())
             .filter(|d| !d.is_empty())
             .unwrap_or("");
-        if !detail.is_empty() && h >= 100 {
-            let dy = title_y + rows.len() as i32 * title_step + 1;
-            if dy + 14 < y + h - 2 {
-                let du = (text_w * 2 / 12).max(8) as usize;
-                let d = title_lines(detail, du, 1).join("");
-                text_dim(e, &d, 16, dy, 12, text_w);
+        if !detail.is_empty() {
+            let dy = title_y + rows.len() as i32 * title_step + 2;
+            let du = (text_w * 2 / 12).max(8) as usize;
+            let drows = title_lines(detail, du, if tight { 1 } else { 2 });
+            for (i, d) in drows.iter().enumerate() {
+                let yy = dy + i as i32 * 14;
+                if yy + 12 < y + h - 1 {
+                    text_dim(e, d, 16, yy, 12, text_w);
+                }
             }
         }
         if needs_action && h >= 104 {
@@ -503,34 +509,46 @@ fn agent_row(
             if let Some(t) = &line.last_terminal {
                 let units = (text_w * 2 / 16).max(6) as usize;
                 let rows = title_lines(&t.event.title, units, if tight { 1 } else { 2 });
-                let ty = top + if tight { 40 } else { 56 };
-                let step = if tight { 19 } else { 22 };
+                let ty = top + if tight { 38 } else if h >= 170 { 56 } else { 44 };
+                let step = if tight { 19 } else { 21 };
                 for (i, s) in rows.iter().enumerate() {
                     text(e, s, 16, ty + i as i32 * step, if tight { 15 } else { 16 }, text_w);
                 }
                 let detail = t.event.detail.trim();
-                if !detail.is_empty() && h >= 100 {
-                    let dy = ty + rows.len() as i32 * step + 1;
-                    if dy + 14 < y + h - 2 {
-                        let du = (text_w * 2 / 12).max(8) as usize;
-                        text_dim(e, &title_lines(detail, du, 1).join(""), 16, dy, 12, text_w);
+                if !detail.is_empty() {
+                    let dy = ty + rows.len() as i32 * step + 2;
+                    let du = (text_w * 2 / 12).max(8) as usize;
+                    for (i, d) in title_lines(detail, du, if tight { 1 } else { 2 }).iter().enumerate() {
+                        let yy = dy + i as i32 * 14;
+                        if yy + 12 < y + h - 1 {
+                            text_dim(e, d, 16, yy, 12, text_w);
+                        }
                     }
                 }
             }
         } else {
-            // 多任务：一行一条，字号降一档但仍然比旧版大。
-            // 后台未确认的那条要明说：否则读不着的会话看起来和眼前这条一样「在跑」。
-            let rows = (((h - if tight { 44 } else { 62 }) / 21).clamp(1, 3)) as usize;
-            let lead = top + if tight { 38 } else { 56 };
+            // 同一 Agent 多任务：每条占两行——上行标题、下行执行命令内容。
+            // 之前只画标题，命令细节全丢了；这里按行高算能放几条，宁可少列
+            // 一条也要把每条的信息显示完整。后台未确认的依旧明说。
+            let row_h = 34;
+            let rows = (((h - if tight { 42 } else { 52 }) / row_h).clamp(1, 3)) as usize;
+            let lead = top + if tight { 36 } else { 44 };
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
-                let units = (text_w * 2 / 15).max(6) as usize;
+                let y0 = lead + i as i32 * row_h;
+                let units = (text_w * 2 / 14).max(6) as usize;
                 let t = title_lines(&task.event.title, units, 1).join("");
                 let mark = if task.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
                     "（后台）"
                 } else {
                     ""
                 };
-                text(e, &format!("· {t}{mark}"), 16, lead + i as i32 * 21, 15, text_w);
+                text(e, &format!("· {t}{mark}"), 16, y0, 14, text_w);
+                let sub = task.event.detail.trim();
+                if !sub.is_empty() {
+                    let du = (text_w * 2 / 11).max(8) as usize;
+                    let d = title_lines(sub, du, 1).join("");
+                    text_dim(e, &d, 16, y0 + 16, 11, text_w);
+                }
             }
         }
     }
@@ -1327,6 +1345,36 @@ mod tests {
         assert_eq!(lines[0].source, "workbuddy", "有任务在跑的 Agent 要排上面");
     }
 
+    /// 双 Agent 时标题占两行也不能把执行命令内容挤掉；长命令要折成两行。
+    /// 用户遇到的现象：WorkBuddy 单显时有「正在执行命令 xx」，同屏时只剩
+    /// 「正在执行命令」空壳——根因是标题两行后 detail 起点越过行底被整行跳过。
+    #[test]
+    fn dual_agent_long_title_keeps_two_line_detail() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        // 标题足够长，确保折成两行。
+        m.apply(crate::model::Event {
+            task_id: "wb-long".into(), thread_id: Some("wb-long-chat".into()), seq: 1,
+            status: Status::Working,
+            title: "整理知识库索引并生成一份完整的归档报告".into(),
+            detail: "正在执行命令 Remove-Item C:\\Users\\CXF\\AppData\\Local\\Temp\\build\\cache".into(),
+            agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", now).unwrap();
+        m.apply(crate::model::Event {
+            task_id: "db-long".into(), thread_id: Some("db-long-chat".into()), seq: 1,
+            status: Status::Working, title: "整理阅读笔记".into(),
+            detail: "正在读取文档".into(), agent: "豆包工作".into(), summary: String::new(),
+        }, "doubao", now).unwrap();
+        let v = draw(&m, now, 0);
+        let s = v.to_string();
+        assert!(s.contains("WorkBuddy") && s.contains("豆包工作"), "两只同屏");
+        // detail 的关键片段必须上屏，不能只剩空壳。
+        assert!(s.contains("正在执行命令"), "detail 要在：{s}");
+        assert!(s.contains("Remove-Item"), "长命令内容不能被整行丢弃：{s}");
+        // 元素仍在预算内。
+        assert!(v["elements"].as_array().unwrap().len() <= ELEMENT_BUDGET);
+    }
+
     /// 一只在跑、另一只已经结束：结束的那只不占行，只留在跑的。
     #[test]
     fn finished_agent_hides_when_another_is_working() {
@@ -1374,3 +1422,4 @@ mod tests {
         }
     }
 }
+
