@@ -1,6 +1,6 @@
 # AI桌宠（ai-desktop-pet）— 使用说明
 
-[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode、DSH 四只 Agent 同屏。
+[ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode、DeepSeek Harness 四只 Agent 同屏。
 
 **第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 改名 → `init` → 验收四行），
 装不上时看 [README 的前置条件与排错](README.md#前置条件与常见坑)。这份文档是完整命令与行为细节，供查阅。
@@ -34,8 +34,8 @@ WorkBuddy 只读三处本机数据，全部只取元数据，**不读取、不�
 **不读加密的 `messages.db`，不读对话正文。**
 opencode 只读本地会话库（`session_v2` / `permission` / `session_message` / `session_part`），判据见
 [opencode 状态来源](#opencode-状态来源)，CLI 与桌面端同跟，不读界面；只在总结与活动摘要两处读极短正文片段。
-DSH 只读本地投影缓存（会话 JSON），判据见 [DSH 状态来源](#dsh-状态来源)，桌面端与 CLI 同跟，
-不读事件日志、不写 DSH 目录；同样只在总结与活动摘要两处读极短正文片段。
+DeepSeek Harness 只读本地投影缓存（会话 JSON），判据见 [DeepSeek Harness 状态来源](#dsh-状态来源)，桌面端与 CLI 同跟，
+不读事件日志、不写 DeepSeek Harness 目录；同样只在总结与活动摘要两处读极短正文片段。
 
 状态映射（只认明确记录，不做推测）：
 
@@ -137,11 +137,11 @@ opencode 的会话库就在本机，CLI 与桌面端写同一份：
 **桌面端**与 CLI 共用同一个库，因此不需要单独通道；若将来桌面端改成另写一份数据，
 按同一套判据加一路即可。
 
-### DSH 状态来源
+### DeepSeek Harness 状态来源
 
-DSH（DeepSeek Harness）把每个会话的当前状态写在投影缓存里：
-`~/.dsh/storages/session_projcache/sessions/<会话 id>.json`（约 7 KB，DSH 来一条事件就重写一次）。
-程序每 6 秒读一次，只读 JSON，不读压缩事件日志、不写 DSH 任何目录。可用 `DSH_HOME` 指向另一套安装。
+DeepSeek Harness（DeepSeek Harness）把每个会话的当前状态写在投影缓存里：
+`~/.dsh/storages/session_projcache/sessions/<会话 id>.json`（约 7 KB，DeepSeek Harness 来一条事件就重写一次）。
+程序每 6 秒读一次，只读 JSON，不读压缩事件日志、不写 DeepSeek Harness 任何目录。可用 `DSH_HOME` 指向另一套安装。
 
 | 判据 | 结论 | 屏幕文案 |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ DSH（DeepSeek Harness）把每个会话的当前状态写在投影缓存里：
 | 一轮正常收尾 | 任务完成 | `共用时 X 分` + 总结 |
 
 - **活动摘要**：`pendingCalls` / `openStep` 翻成「正在执行 2 个工具」「等待模型响应」「生成回复中」。
-- **左下角**：`contextPressure.surfaceTokens / contextWindow`，与 DSH 界面占比同口径。
+- **左下角**：`contextPressure.surfaceTokens / contextWindow`，与 DeepSeek Harness 界面占比同口径。
 - **总结**：取 `turnOutline` 最近一轮的助手正文，走 WorkBuddy 同一套清理与翻页。
 - **进程**：桌面端叫 `DeepSeek Harness.exe`，认不到时退回缓存 90 秒内有写入。
 - **诊断**：`dsh status` 打印缓存目录、最近 24 小时会话判定与是否活跃。
@@ -235,7 +235,7 @@ ai-desktop-pet doubao push --session <id>         推一条豆包状态：--stat
                       --status <状态> [--title 标题]
 ai-desktop-pet doubao status                      看豆包推送队列、界面快照与会话识别结果
 ai-desktop-pet opencode status                    看 opencode 库路径、24 小时内会话判定与待批权限
-ai-desktop-pet dsh status                         看 DSH 缓存目录、24 小时内会话判定与是否活跃
+ai-desktop-pet dsh status                         看 DeepSeek Harness 缓存目录、24 小时内会话判定与是否活跃
 ai-desktop-pet preview --demo-multi               本地渲染三 Agent 同屏预览（三条虚构示例任务）
 ai-desktop-pet summary on|off|show                任务完成后翻页看总结（默认开）；off 不读正文
                                                  show 重新扫一次会话并打印分页结果
@@ -285,7 +285,7 @@ ai-desktop-pet forget                             删除本机状态缓存
 v0.6.0 起豆包有独立造型「小豆」（`doubao`）：照官方形象画的拟人助手——齐肩棕发、
 小芽发夹、黑色连帽外套、白衬衫领口与绿领带、百褶裙和黑白球鞋。CLI 与设备按键只改 WorkBuddy 的皮肤；
 给豆包换装请打开 Web 后台 → Agent 外观 → doubao → 皮肤。四套皮肤（WorkBuddy 的六只猫、
-豆包、opencode、DSH）互不影响，也都不会被对方的操作覆盖。
+豆包、opencode、DeepSeek Harness）互不影响，也都不会被对方的操作覆盖。
 
 v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、不加装饰，直接按它的应用图标
 （黑方块 + 白框 + 深色屏）画；状态全靠屏幕里的符号表达——工作时 `>` 与闪动的光标、
@@ -293,8 +293,9 @@ v0.6.19 起 opencode 有独立造型「小码」（`opencode`）：不借猫、�
 v0.6.20 把白框与胸标加粗到两像素，屏幕里补了底部代码行、完成星光、出错汗滴和胸口指示灯，
 多只同屏缩到 1 倍点阵时轮廓也不再丢。
 
-DSH 有独立造型「小鲸鱼」（`whale`）：尾鳍当脚、中灰身体配白肚皮，干活和完成时头顶喷水柱，
-等待时收住。它不借用猫骨架，也不在设备长按循环里；换装走 Web 后台 → Agent 外观 → dsh。
+DeepSeek Harness 有独立造型「小鲸鱼」（`whale`）：灰蓝长发女仆，白围裙上画鲸鱼标志，
+裙后露出分叉鲸尾；干活和完成时呆毛喷水柱，等待时收住。它不借用猫骨架，也不在设备长按循环里；
+换装走 Web 后台 → Agent 外观 → dsh。
 
 想临时试看而不改设置：`preview --demo working --skin fortune --out .\fortune.png`，
 `push` / `run` 同样接受 `--skin`。

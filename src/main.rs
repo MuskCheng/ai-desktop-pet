@@ -2260,7 +2260,7 @@ fn track_dsh(model: &mut Model, store: &mut Store, track: &mut Option<DshTrack>)
         }
         let title = if session.title.trim().is_empty() {
             if session.cwd.trim().is_empty() {
-                "DSH".to_string()
+                "DeepSeek Harness".to_string()
             } else {
                 session.cwd.clone()
             }
@@ -2337,7 +2337,7 @@ fn cmd_dsh(args: &Args) -> Result<()> {
     let at = now();
     match ai_desktop_pet::dsh::sessions_dir() {
         Some(p) => println!("缓存目录：{}", p.display()),
-        None => println!("缓存目录：找不到（没装 DSH，或 DSH_HOME / ~/.dsh 不在默认位置）"),
+        None => println!("缓存目录：找不到（没装 DeepSeek Harness，或 DSH_HOME / ~/.dsh 不在默认位置）"),
     }
     let sessions = ai_desktop_pet::dsh::recent_sessions(at, 24 * 3600);
     println!("最近 24 小时：{} 个会话", sessions.len());

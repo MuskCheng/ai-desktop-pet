@@ -216,7 +216,7 @@ pub fn default_agent_profile(source: &str) -> AgentProfile {
         "opencode" => ("opencode", "opencode"),
         // DSH 是目前唯一「自带形象」的第四个 Agent：一头小鲸鱼
         // （墨水屏的灵感本来就是一页安静的水面，鲸鱼和小豆小码也不撞形）。
-        "dsh" => ("DSH", "whale"),
+        "dsh" => ("DeepSeek Harness", "whale"),
         other => (other, "pixel"),
     };
     AgentProfile {

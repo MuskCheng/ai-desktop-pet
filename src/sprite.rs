@@ -86,7 +86,7 @@ impl Skin {
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
             Skin::Doubao => "",
             Skin::Opencode => "",
-            Skin::Whale => "尾鳍当脚 · 白肚皮 · 头顶喷一道水柱",
+            Skin::Whale => "蓝发女仆 · 白围裙鲸鱼 · 鲸尾与喷水柱",
         }
     }
 
@@ -635,20 +635,26 @@ fn body_opencode(g: &mut Grid) {
 /// 中灰本体在白底上本来就偏淡，少了深色外圈，同屏缩到 1 倍点阵就散架。
 /// 白肚皮压在头部以下，既交代了鲸鱼的分色，也给嘴巴留出一块压得住黑线的底。
 fn body_whale(g: &mut Grid) {
-    // 尾鳍先落：两片叶子从身体背后伸出来，中间留一道缺口，才看得出是「分叉的尾鳍」。
-    // 画在身体之前，身体一盖就只剩两侧的叶尖——那正是鲸鱼尾巴的样子。
-    g.ellipse(7, 36, 6, 3, DEEP);
-    g.ellipse(23, 36, 6, 3, DEEP);
+    // 鲸鱼尾：先画，裙摆盖住根部，只留两侧叶尖和中缝。
+    g.ellipse(6, 36, 6, 3, DEEP);
+    g.ellipse(24, 36, 6, 3, DEEP);
 
-    // 身体：深灰外圈 + 中灰本体，比头略扁，坐在尾鳍上。
-    g.ellipse(15, 22, 12, 13, DEEP);
-    g.ellipse(15, 22, 11, 12, METAL);
+    // 蓝发轮廓（深灰描边）+ 主体（中灰），整体比脸深一档。
+    g.ellipse(15, 19, 11, 12, DEEP);
+    g.ellipse(15, 19, 10, 11, METAL);
 
-    // 白肚皮：只盖下半身，上缘停在眼睛下面一格，别把眼睛也洗白。
-    g.ellipse(15, 28, 9, 6, LIGHT);
+    // 女仆裙与大白围裙。
+    g.poly(&[(9, 24), (21, 24), (23, 35), (7, 35)], DEEP);
+    g.poly(&[(10, 26), (20, 26), (21, 33), (9, 33)], WHITE);
+    // 围裙上的鲸鱼标志：侧身 + 上翘尾鳍，一眼能认出 DeepSeek 的鲸。
+    g.ellipse(14, 29, 2, 1, DEEP);
+    g.set(18, 28, DEEP);
+    // 裙摆荷叶边。
+    g.rect(7, 34, 23, 35, LIGHT);
 
-    // 喷水孔：头顶正中一道深灰短横，水柱从这里出去。
-    g.rect(14, 11, 15, 11, DEEP);
+    // 深蓝小皮鞋。
+    g.rect(11, 36, 14, 38, BLACK);
+    g.rect(16, 36, 19, 38, BLACK);
 }
 
 /// 小鲸鱼的脸：中灰身体上的黑眼睛，白肚皮上一条黑嘴线。
@@ -657,70 +663,64 @@ fn body_whale(g: &mut Grid) {
 /// 情绪全靠这一对眼睛，2 像素的眼睛在 4 倍点阵下就只剩两个黑点。
 /// 嘴巴固定画在白肚皮上——压在中灰身体上只剩 55 的对比度，缩一半就看不见了。
 fn face_whale(g: &mut Grid, state: Status, phase: usize) {
-    // 3 像素宽、起点 8 / 20：以身体中线 x=15 左右对称；2×2 降采样时
-    // 每只眼正好占住一格半，缩到同屏尺寸也不会退化成一只眼。
-    let (lx, rx) = (8, 20);
-    let top = 17;
+    // 大圆脸：浅色皮肤盖在蓝发上，留 y=15..19 给眼睛。
+    g.ellipse(15, 17, 8, 7, LIGHT);
+
+    let lx = 10;
+    let rx = 17;
+    let top = 15;
     match state {
         Status::Working => {
             if phase == 5 {
-                // 眨眼：压成一条横线。整块消失的那一版看着像瞬间瞎了。
-                g.rect(lx, top + 1, lx + 2, top + 1, BLACK);
-                g.rect(rx, top + 1, rx + 2, top + 1, BLACK);
+                g.rect(lx, top + 1, lx + 3, top + 1, BLACK);
+                g.rect(rx, top + 1, rx + 3, top + 1, BLACK);
             } else {
+                // 大眼睛：黑描边 + 深蓝瞳 + 两格高光，缩到 1 倍点阵仍是一对蓝眼。
                 for ex in [lx, rx] {
-                    g.rect(ex, top, ex + 2, top + 2, BLACK);
-                    // 上缘一点高光：全黑方块在 90×120 下是两颗铆钉，抠掉一格才有「在看」。
-                    g.set(ex + 2, top, LIGHT);
+                    g.rect(ex, top, ex + 3, top + 3, BLACK);
+                    g.rect(ex, top + 1, ex + 2, top + 3, DEEP);
+                    g.rect(ex + 2, top, ex + 3, top + 1, WHITE);
                 }
             }
-            // 干活时嘴抿成一条短线：鲸鱼「认真」的样子就靠这点收敛。
-            g.rect(13, 26, 17, 26, BLACK);
+            g.rect(14, 21, 16, 21, BLACK);
         }
         Status::Waiting => {
-            // 一只眼睁着、一只压成一条线：歪着头等你回话。
-            g.rect(lx, top, lx + 2, top + 2, BLACK);
-            g.set(lx + 2, top, LIGHT);
-            g.rect(rx, top + 1, rx + 2, top + 1, BLACK);
-            // 小方嘴：像「哦？」地张着。
-            g.rect(14, 26, 15, 27, BLACK);
+            g.rect(lx, top, lx + 3, top + 3, BLACK);
+            g.rect(lx, top + 1, lx + 2, top + 3, DEEP);
+            g.rect(lx + 2, top, lx + 3, top + 1, WHITE);
+            g.rect(rx, top + 1, rx + 3, top + 1, BLACK);
+            g.rect(14, 21, 15, 22, BLACK);
         }
         Status::Done => {
-            // 星星眼：横竖各一笔。比 `^ ^` 更亮，2×2 降采样后仍占得住。
+            // 星星眼：横竖各一笔。
             for cx in [lx + 1, rx + 1] {
                 g.set(cx, top, BLACK);
                 g.rect(cx - 1, top + 1, cx + 1, top + 1, BLACK);
                 g.set(cx, top + 2, BLACK);
             }
-            // 张口笑：一条长横线，两端各抬一格做嘴角。
-            g.rect(11, 26, 19, 26, BLACK);
-            g.set(10, 25, BLACK);
-            g.set(20, 25, BLACK);
+            g.rect(13, 21, 17, 21, BLACK);
         }
         Status::Error => {
-            // × 眼。
             for ex in [lx, rx] {
                 g.set(ex, top, BLACK);
-                g.set(ex + 2, top, BLACK);
+                g.set(ex + 3, top, BLACK);
                 g.set(ex + 1, top + 1, BLACK);
-                g.set(ex, top + 2, BLACK);
                 g.set(ex + 2, top + 2, BLACK);
+                g.set(ex, top + 3, BLACK);
+                g.set(ex + 3, top + 3, BLACK);
             }
-            // 撇嘴：中间压到下一行，两端留在上一行。
-            g.rect(12, 27, 18, 27, BLACK);
-            g.set(11, 26, BLACK);
-            g.set(19, 26, BLACK);
+            g.rect(13, 22, 17, 22, BLACK);
+            g.set(12, 21, BLACK);
+            g.set(18, 21, BLACK);
         }
         Status::Stopped | Status::Interrupted => {
-            // 闭眼一条横线；停止与打断共用疲惫表情。
-            g.rect(lx, top + 1, lx + 2, top + 1, BLACK);
-            g.rect(rx, top + 1, rx + 2, top + 1, BLACK);
-            g.rect(13, 26, 17, 26, BLACK);
+            g.rect(lx, top + 1, lx + 3, top + 1, BLACK);
+            g.rect(rx, top + 1, rx + 3, top + 1, BLACK);
+            g.rect(14, 21, 16, 21, BLACK);
         }
         Status::Unknown => {
-            // 半睁：只画下面两行，像在辨认你是谁。
-            g.rect(lx, top + 1, lx + 2, top + 2, BLACK);
-            g.rect(rx, top + 1, rx + 2, top + 2, BLACK);
+            g.rect(lx, top + 2, lx + 3, top + 3, BLACK);
+            g.rect(rx, top + 2, rx + 3, top + 3, BLACK);
         }
     }
 }
@@ -731,34 +731,41 @@ fn face_whale(g: &mut Grid, state: Status, phase: usize) {
 /// 水柱是这只角色最像「鲸鱼」的动作，顺手也当了工作指示——只在干活和完成时喷，
 /// 其余状态只留喷水孔（状态符另有头顶的 `badge`）。
 fn arms_whale(g: &mut Grid, state: Status, phase: usize, lift: i32) {
-    // lift 是 ±4 量级的像素位移，除以 2 才不至于让鳍跳出去。
-    let y = (25 + lift / 2).clamp(21, 29);
-    for cx in [3, 27] {
-        g.ellipse(cx, y, 3, 5, DEEP);
-        g.ellipse(cx, y, 2, 4, METAL);
+    // 刘海压在额头，下缘停在 y=14，正好不挡眼睛。
+    g.ellipse(15, 10, 9, 3, DEEP);
+
+    // 白色女仆头箍：一道白边加两片荷叶，发顶立刻和猫耳区分开。
+    g.rect(7, 7, 23, 8, WHITE);
+    // 呆毛环兼水柱出口，用矩形省元素。
+    g.rect(13, 1, 17, 3, DEEP);
+    g.rect(14, 1, 16, 2, WHITE);
+
+    // 侧边蝴蝶结：两块矩形足够读出「结」，省下多边形预算。
+    g.rect(22, 10, 27, 12, WHITE);
+    g.rect(24, 10, 25, 12, DEEP);
+
+    // 鲸鱼鳍：横向小鳍，内衬浅色，不做尖耳朵。
+    g.poly(&[(3, 14), (1, 17), (8, 16)], DEEP);
+    g.poly(&[(27, 14), (29, 17), (22, 16)], DEEP);
+
+    // 两只袖口：深蓝袖子 + 白荷叶边，随拍轻摆。
+    let y = (27 + lift / 2).clamp(23, 30);
+    for cx in [7, 23] {
+        g.rect(cx - 2, y - 2, cx + 2, y + 2, DEEP);
+        g.rect(cx - 1, y - 1, cx + 1, y, WHITE);
     }
 
-    // 水柱：2 像素宽的一根，从喷水孔上沿（y=9）往上冒，顶端散成水滴。
-    // 用中灰（CLOTH）而不是浅灰：白底上的浅灰等于没画。
-    let (h, burst) = match state {
-        Status::Working => ([2, 4, 5, 4, 3, 5][phase % 6], false),
-        Status::Done => (7, true),
-        _ => (0, false),
+    // 水柱只在干活 / 完成时喷，顶端散开；中灰在白底上才看得见。
+    let h = match state {
+        Status::Working => [2, 4, 5, 4, 3, 5][phase % 6],
+        Status::Done => 7,
+        _ => 0,
     };
     if h == 0 {
         return;
     }
-    let top = 9 - h;
-    g.rect(14, top, 15, 9, CLOTH);
-    g.set(13, top + 2, CLOTH);
-    g.set(16, top + 1, CLOTH);
-    if burst {
-        // 完成时朝两侧炸开：左右各溅一颗，比单纯喷得更高更像「喷了一下」。
-        g.set(11, top + 4, CLOTH);
-        g.set(18, top + 3, CLOTH);
-        g.set(12, top, CLOTH);
-        g.set(17, top, CLOTH);
-    }
+    let top = 6 - h;
+    g.rect(14, top, 15, 6, CLOTH);
 }
 
 /// 豆包这张脸：浅色皮肤上的深色大眼睛。
@@ -1550,35 +1557,40 @@ mod tests {
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
     }
 
-    /// 小鲸鱼靠三件事认出来：分叉的尾鳍、白肚皮、头顶那道水柱。
-    /// 这条断言防的是「以后有人把它并回猫骨架」——那就不再是鲸鱼了。
+    /// 一眼要认得出是 DeepSeek：灰蓝长发女仆 + 白围裙上的鲸 + 分叉鲸尾 + 侧蝴蝶结 + 呆毛水柱。
     #[test]
     fn whale_is_a_whale_not_a_cat() {
         let mut g = Grid::new();
         paint(&mut g, Skin::Whale, Status::Working, 0);
-        // 尾鳍当脚：身体下沿（y=35）之后两侧还露着叶尖，中间必须留缺口。
-        assert_eq!(g.get(4, 37), Some(DEEP), "尾鳍左叶应露在身体外");
-        assert_eq!(g.get(25, 37), Some(DEEP), "尾鳍右叶应露在身体外");
+        // 鲸鱼尾：裙摆之后两侧露叶尖，中间留缺口。
+        assert_eq!(g.get(4, 37), Some(DEEP), "尾鳍左叶应露在裙外");
+        assert_eq!(g.get(25, 37), Some(DEEP), "尾鳍右叶应露在裙外");
         assert_eq!(g.get(15, 38), None, "尾鳍中间要留缺口");
-        // 白肚皮压在中灰身体上，眼睛因此必须是深色。
-        assert_eq!(g.get(15, 30), Some(LIGHT), "肚皮应为浅色");
-        assert_eq!(g.get(9, 18), Some(BLACK), "左眼应为黑");
-        assert_eq!(g.get(21, 18), Some(BLACK), "右眼应为黑");
-        assert_ne!(g.get(14, 16), Some(BLACK), "身体不该有猫的黑面罩");
-        // 水柱只在干活 / 完成时喷；等待态头顶必须是干净的。
-        assert_eq!(g.get(14, 7), Some(CLOTH), "工作态应喷水柱");
+        // 灰蓝长发 + 白荷叶头箍 + 侧蝴蝶结。
+        assert_eq!(g.get(5, 20), Some(METAL), "长发应为灰蓝色");
+        assert_eq!(g.get(10, 7), Some(WHITE), "女仆头箍应是白荷叶边");
+        assert_eq!(g.get(24, 11), Some(DEEP), "侧蝴蝶结应有蓝结心");
+        // 浅色脸上的一对蓝眼睛，不是黑面罩。
+        assert_eq!(g.get(15, 20), Some(LIGHT), "脸部应为浅色皮肤");
+        assert_eq!(g.get(10, 15), Some(BLACK), "左眼描边");
+        assert_eq!(g.get(10, 16), Some(DEEP), "左眼蓝瞳");
+        assert_eq!(g.get(12, 15), Some(WHITE), "眼里要有高光");
+        assert_ne!(g.get(15, 12), Some(BLACK), "不该有猫的黑面罩");
+        // 白围裙上的鲸鱼标志。
+        assert_eq!(g.get(11, 29), Some(WHITE), "围裙应为白");
+        assert_eq!(g.get(15, 29), Some(DEEP), "围裙上应有鲸鱼标志");
+        // 水柱只在干活 / 完成时喷；等待态干净。
+        assert_eq!(g.get(14, 6), Some(CLOTH), "工作态应喷水柱");
         let mut wait = Grid::new();
         paint(&mut wait, Skin::Whale, Status::Waiting, 0);
-        assert_eq!(wait.get(14, 7), None, "等待态不喷水柱");
-        // 头顶状态符照常画：鲸鱼的头是圆的，不像小码整块黑屏那样压不得。
+        assert_ne!(wait.get(14, 3), Some(CLOTH), "等待态不喷水柱");
         assert_eq!(g.get(23, 1), Some(CLOTH), "工作态应有头顶状态符");
-        // 完成态：水柱炸开、星星眼、张口笑。
+        // 完成态：水柱更高、星星眼、张口笑。
         let mut done = Grid::new();
         paint(&mut done, Skin::Whale, Status::Done, 0);
-        assert_eq!(done.get(14, 2), Some(CLOTH), "完成态水柱应更高");
-        assert_eq!(done.get(10, 25), Some(BLACK), "完成态左嘴角应在 y=25");
-        assert_eq!(done.get(20, 25), Some(BLACK), "完成态右嘴角应在 y=25");
-        assert_eq!(done.get(9, 17), Some(BLACK), "完成态应为星星眼");
+        assert_eq!(done.get(14, 0), Some(CLOTH), "完成态水柱应更高");
+        assert_eq!(done.get(11, 15), Some(BLACK), "完成态星星眼");
+        assert_eq!(done.get(15, 21), Some(BLACK), "完成态张口笑");
     }
 
     /// 小码照的是 opencode 的图标：黑方块、两像素白框、框内黑屏。
