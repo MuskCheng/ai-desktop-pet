@@ -784,84 +784,113 @@ fn arms_whale(g: &mut Grid, state: Status, phase: usize, lift: i32) {
     g.rect(20, y, 23, y, WHITE);
 }
 
-/// dsh-TUI 的像素 logo：侧面跃起的蓝色小鲸鱼，白肚皮、分叉尾。
+/// dsh-TUI 官方像素鲸：精确复刻仓库 plugin-icon.svg。
 ///
-/// 参考仓库横幅：深蓝鲸身向左上腾起，圆头在左下、尾鳍在右上张开，
-/// 白肚皮是识别度最高的一块。画在 30×40 竖画布里，不放水柱——
-/// logo 里根本没有，画上去反而像另一只角色。
+/// 之前几版凭印象画，越画越像方砖——这次直接把官方 SVG 的 8×8 像素块
+/// 用射线法光栅化后按 1.3 倍映射到 30×40 点阵：横向鲸身、深蓝描边、
+/// 亮蓝身体、白肚横条、右端分叉双柱尾、左上三颗气泡，一眼能认出是那头鲸。
+/// 灰阶映射：描边 BLACK、身体 CLOTH、浅蓝/气泡 LIGHT、肚皮 WHITE。
 fn body_pixel_whale(g: &mut Grid) {
-    // dsh-TUI logo 的鲸：横向胖身体、圆头在左、白肚皮、尾鳍在右端向上分叉。
-    // 之前画成斜长锥形像海豚；这次身体保持水平，只让尾巴上翘。
-
-    // ── 尾鳍：身体右端 (x=23, y=25) 向上张开成 V，两叶错开。
-    g.poly(&[(21, 23), (27, 15), (25, 23)], DEEP);   // 上叶
-    g.poly(&[(22, 25), (28, 21), (24, 28)], DEEP);   // 下叶
-    g.set(26, 17, METAL);
-
-    // ── 鲸身：左大圆头 + 水平短胖身体，整体在 y=20..31 这条横带里。
-    g.ellipse(9, 25, 8, 6, DEEP);       // 头轮廓
-    g.ellipse(9, 25, 7, 5, METAL);      // 头主色
-    g.rect(12, 21, 22, 29, DEEP);       // 身体轮廓（矩形）
-    g.rect(12, 22, 21, 28, METAL);      // 身体主色
-    // 身体上缘收成弧形，别让它像个方块。
-    g.set(13, 21, METAL);
-    g.set(20, 21, METAL);
-
-    // ── 白肚皮：从下巴沿身体下方一条横带，logo 最亮的一块。
-    g.rect(5, 28, 20, 30, WHITE);
-    g.poly(&[(5, 27), (8, 30), (12, 30), (9, 27)], WHITE);
-
-    // ── 胸鳍：身下一小片，向右下斜伸。
-    g.poly(&[(13, 29), (17, 34), (11, 30)], DEEP);
+    // 41 rects
+    // BLACK (20)
+    g.rect(24, 13, 25, 15, BLACK);
+    g.rect(28, 13, 28, 15, BLACK);
+    g.rect(6, 16, 15, 16, BLACK);
+    g.rect(23, 16, 23, 18, BLACK);
+    g.rect(25, 16, 27, 18, BLACK);
+    g.rect(3, 17, 6, 18, BLACK);
+    g.rect(15, 17, 19, 18, BLACK);
+    g.rect(3, 19, 3, 19, BLACK);
+    g.rect(19, 19, 22, 19, BLACK);
+    g.rect(2, 20, 2, 25, BLACK);
+    g.rect(28, 21, 28, 23, BLACK);
+    g.rect(25, 24, 25, 27, BLACK);
+    g.rect(16, 25, 16, 27, BLACK);
+    g.rect(3, 26, 5, 27, BLACK);
+    g.rect(3, 28, 7, 28, BLACK);
+    g.rect(16, 28, 19, 28, BLACK);
+    g.rect(23, 28, 23, 28, BLACK);
+    g.rect(6, 29, 15, 29, BLACK);
+    g.rect(20, 29, 23, 29, BLACK);
+    g.rect(8, 30, 15, 30, BLACK);
+    // CLOTH (13)
+    g.rect(24, 16, 24, 18, CLOTH);
+    g.rect(28, 16, 28, 18, CLOTH);
+    g.rect(7, 17, 14, 18, CLOTH);
+    g.rect(4, 19, 18, 19, CLOTH);
+    g.rect(23, 19, 28, 19, CLOTH);
+    g.rect(3, 20, 28, 20, CLOTH);
+    g.rect(3, 21, 6, 23, CLOTH);
+    g.rect(8, 21, 27, 23, CLOTH);
+    g.rect(3, 24, 14, 24, CLOTH);
+    g.rect(16, 24, 24, 24, CLOTH);
+    g.rect(3, 25, 3, 25, CLOTH);
+    g.rect(17, 25, 24, 27, CLOTH);
+    g.rect(20, 28, 22, 28, CLOTH);
+    // LIGHT (6)
+    g.rect(2, 13, 2, 14, LIGHT);
+    g.rect(0, 15, 1, 15, LIGHT);
+    g.rect(4, 16, 5, 16, LIGHT);
+    g.rect(4, 25, 6, 25, LIGHT);
+    g.rect(6, 26, 9, 27, LIGHT);
+    g.rect(8, 28, 15, 28, LIGHT);
+    // WHITE (2)
+    g.rect(7, 25, 14, 25, WHITE);
+    g.rect(10, 26, 15, 27, WHITE);
 }
 
-/// 像素鲸的脸：头在左下，眼睛与嘴都集中在 x=6..12, y=22..29。
+/// 像素鲸的表情：官方是深蓝竖条眼（x=7,y=21..23 与 x=15,y=24）。
+/// 各状态只改眼睛和嘴角，身体轮廓保持官方造型不变。
 fn face_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
-    let ex = 8;
-    let ey = 23;
+    // 先用身体色盖住 body 里预留的眼位，再按状态画。
+    g.rect(7, 21, 7, 23, CLOTH);
+    g.rect(15, 24, 15, 24, CLOTH);
     match state {
         Status::Working => {
             if phase == 5 {
-                g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);   // 眨眼
+                g.rect(6, 22, 8, 22, BLACK);   // 眨眼
             } else {
-                g.rect(ex, ey, ex + 1, ey + 1, BLACK);        // 圆眼
-                g.set(ex + 1, ey, WHITE);                     // 高光
+                g.rect(7, 21, 7, 23, BLACK);   // 官方原样：竖条眼
+                g.rect(15, 24, 15, 24, BLACK);
             }
-            g.rect(5, 27, 8, 27, DEEP);                      // 微笑
+            g.set(19, 29, BLACK);              // 嘴角
         }
         Status::Waiting => {
-            g.rect(ex, ey, ex + 1, ey + 1, BLACK);
-            g.rect(5, 27, 6, 28, BLACK);                     // 噘嘴
+            g.rect(7, 21, 7, 23, BLACK);
+            g.rect(15, 24, 15, 24, BLACK);
+            g.rect(19, 28, 20, 28, BLACK);     // 噘嘴
+            g.set(20, 29, BLACK);
         }
         Status::Done => {
-            // 眯眼笑：两道弯。
-            g.rect(ex, ey, ex + 1, ey, BLACK);
-            g.rect(5, 27, 9, 27, BLACK);
-            g.set(5, 26, BLACK);
-            g.set(9, 26, BLACK);
+            g.rect(6, 22, 8, 22, BLACK);       // 眯眼笑
+            g.rect(14, 24, 16, 24, BLACK);
+            g.rect(18, 28, 20, 28, BLACK);
         }
         Status::Error => {
-            g.set(ex, ey, BLACK);
-            g.set(ex + 1, ey + 1, BLACK);
-            g.rect(5, 27, 9, 27, DEEP);
+            g.set(6, 21, BLACK); g.set(8, 21, BLACK);
+            g.set(7, 22, BLACK); g.set(7, 23, BLACK);
+            g.rect(14, 24, 16, 24, BLACK);
+            g.rect(18, 28, 20, 28, BLACK);
         }
         Status::Stopped | Status::Interrupted => {
-            g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);
-            g.rect(5, 27, 8, 27, DEEP);
+            g.rect(6, 22, 8, 22, BLACK);       // 闭眼
+            g.rect(14, 24, 16, 24, BLACK);
+            g.rect(19, 28, 19, 29, BLACK);
         }
         Status::Unknown => {
-            g.rect(ex, ey + 1, ex + 1, ey + 1, BLACK);
+            g.rect(7, 22, 7, 23, BLACK);
+            g.rect(15, 24, 15, 24, BLACK);
         }
     }
 }
 
-/// 像素鲸没有静态手臂：只用背鳍上的一点高光示意"摆尾"，
-/// 状态差异已经由眼睛表达，这里只保留一个极轻的动画点。
+/// 气泡轻微闪动：三颗喷水泡随拍错开亮度，做出"吐泡泡"的动感。
 fn arms_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
     if state == Status::Working {
-        // 背鳍高光随拍上下挪一格，做出游动感。
-        let y = 18 - (phase % 2) as i32;
-        g.set(16, y, LIGHT);
+        let p = phase % 3;
+        if p == 0 { g.set(2, 13, LIGHT); }
+        if p == 1 { g.set(0, 15, WHITE); }
+        if p == 2 { g.set(4, 16, LIGHT); }
     }
 }
 
@@ -1659,18 +1688,22 @@ mod tests {
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
     }
 
-    /// dsh-TUI 的像素鲸：侧面跃起、白肚皮、分叉尾，别画回女仆或猫骨架。
+    /// dsh-TUI 官方像素鲸：横向鲸身、白肚横条、深蓝竖条眼、右上分叉双柱尾。
+    /// 造型直接复刻 plugin-icon.svg，断言按官方点阵的关键位置。
     #[test]
     fn pixel_whale_matches_dsh_tui_logo() {
         let mut g = Grid::new();
         paint(&mut g, Skin::PixelWhale, Status::Working, 0);
-        // 鲸身中蓝、白肚皮、头部左侧圆眼。
-        assert_eq!(g.get(10, 25), Some(METAL), "鲸头应为中蓝灰");
-        assert_eq!(g.get(9, 29), Some(WHITE), "肚皮应为白");
-        assert_eq!(g.get(8, 23), Some(BLACK), "左眼应画在头部");
-        // 右上分叉尾鳍：整只鲸身上半部（y<20）的右侧应有深色尾叶。
-        let tail = (5..20).any(|y| (20..30).any(|x| g.get(x, y) == Some(DEEP)));
-        assert!(tail, "右上应有分叉尾鳍");
+        // 亮蓝鲸身、白肚横条、官方竖条眼。
+        assert_eq!(g.get(10, 20), Some(CLOTH), "鲸身应为亮蓝灰");
+        assert_eq!(g.get(10, 26), Some(WHITE), "白肚横条");
+        assert_eq!(g.get(7, 21), Some(BLACK), "官方竖条眼在 x=7");
+        // 右上分叉双柱尾：两柱之间有缺口。
+        assert_eq!(g.get(24, 14), Some(BLACK), "左尾柱");
+        assert_eq!(g.get(28, 14), Some(BLACK), "右尾柱");
+        assert_eq!(g.get(26, 14), None, "两尾柱之间应留缺口");
+        // 左上喷水泡。
+        assert_eq!(g.get(2, 13), Some(LIGHT), "左上应有气泡");
     }
 
     /// 一眼要认得出是 DeepSeek：蓝发女仆 + 白围裙上的鲸 + 分叉鲸尾 + 呆毛环。
