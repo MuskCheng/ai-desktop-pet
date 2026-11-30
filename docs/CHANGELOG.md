@@ -1,5 +1,15 @@
 # 更新日志
 
+## v0.7.6（2026-11-30）
+
+### 修复：Agent 名字完整显示，不被截断
+- 上一版把状态行的 Agent 名字限宽到 12 单位，长名字（如「DeepSeek Harness」）
+  会被截成半截。用户明确：名字要完整，任务标题才允许缩略。
+- 单 Agent / 多 Agent 两条路径都改成自适应字号：名字完整绘制，长名字降字号容纳状态词。
+- 名字与状态词间距加大（solo 18px / 多 Agent 16px），避免贴在一起。
+- 回归测试 agent_name_never_truncated_regardless_of_length。
+- 测试 128 lib + 16 bin 全绿。
+
 ## v0.7.5（2026-11-30）
 
 - 状态行：单 Agent 也带 Agent 名字（「WorkBuddy 正在工作」），与多 Agent 一致。

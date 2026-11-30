@@ -188,13 +188,20 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
     let working = state == Some(Status::Working);
 
     if let Some(line) = line {
-        // 状态行：名字 + 状态（「WorkBuddy 正在工作」），先回答「谁、怎么样」。
-        // 多 Agent 版名字与状态本来就是并排的，单 Agent 也统一成同样读法。
+        // 状态行：Agent 名字必须完整显示（不截断），状态词紧跟其后。
+        // 名字长就整体降字号来容纳，绝不把「DeepSeek Harness」这类截成半截。
         let label = line.label_text(&model.settings);
-        let name_part = one_line_title(&line.name, 12);
-        let name_w = approx_width(&name_part, 22);
-        text_bold(&mut e, &name_part, 16, 116, 22, name_w + 8);
-        text(&mut e, &label, 16 + name_w + 10, 116, 22, 238 - name_w - 10);
+        let label_size = 22;
+        let gap = 18;
+        let mut name_size = 22;
+        while name_size > 12
+            && approx_width(&line.name, name_size) + gap + approx_width(&label, label_size) > 238
+        {
+            name_size -= 1;
+        }
+        let name_w = approx_width(&line.name, name_size);
+        text_bold(&mut e, &line.name, 16, 116, name_size, name_w + 8);
+        text(&mut e, &label, 16 + name_w + gap, 116, label_size, 238 - name_w - gap);
 
         let tasks = &line.tasks;
         if tasks.len() <= 1 {
@@ -458,19 +465,20 @@ fn agent_row(
     // 这一档整体降一号字号、标题只留一行，名字也往下收一点。
     let tight = !idle && h < 96;
 
-    // 名字与状态同一行；状态紧跟在名字后面，别固定在一个跟名字无关的位置。
-    let name_size = if tight { 14 } else { 16 };
-    text(
-        e,
-        &line.name,
-        16,
-        top + if tight { 18 } else { 24 },
-        name_size,
-        150,
-    );
+    // 名字与状态同一行；Agent 名字完整显示不截断，长名字降字号来容纳状态词。
     let label = line.label_text(&model.settings);
+    let label_size = if tight { 12 } else { 14 };
+    let gap = if tight { 12 } else { 16 };
+    let mut name_size = if tight { 14 } else { 16 };
+    while name_size > 9
+        && approx_width(&line.name, name_size) + gap + approx_width(&label, label_size) > text_w - 8
+    {
+        name_size -= 1;
+    }
+    let name_w = approx_width(&line.name, name_size);
+    text(e, &line.name, 16, top + if tight { 18 } else { 24 }, name_size, name_w + 8);
     let needs_action = line.status == Status::Waiting;
-    let status_x = (16 + approx_width(&line.name, name_size) + 18).min(pet_x - 104);
+    let status_x = (16 + name_w + gap).min(pet_x - 104);
     let status_y = top + if tight { 19 } else { 24 };
     if needs_action {
         let (bx, by, bw, bh, sz, tx) = if tight {
@@ -481,7 +489,7 @@ fn agent_row(
         rect_r(e, bx, by, bw, bh, sz, Some(0));
         text_white(e, &label, status_x, by + bh - 6, tx, 92);
     } else {
-        text(e, &label, status_x, status_y, if tight { 12 } else { 14 }, 110);
+        text(e, &label, status_x, status_y, label_size, 110);
     }
 
     if idle {
@@ -1281,6 +1289,39 @@ mod tests {
         assert_eq!(title_els.len(), 1, "标题只能有一个元素（单行）：{s}");
         assert!(title_els[0]["content"].as_str().unwrap().ends_with("..."), "超长标题要 ... 截断");
         assert_eq!(title_els[0]["weight"], "bold", "单 Agent 标题要加粗");
+    }
+
+    /// Agent 名字必须完整显示，不能被截断成「DeepSeek Har…」。
+    /// 名字长就用小一号字，但内容必须一字不少；这是「完整 Agent 信息」的底线。
+    #[test]
+    fn agent_name_never_truncated_regardless_of_length() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        let long_name = "DeepSeek Harness";
+        // 把 workbuddy 的显示名改成长名字，验证 solo 与多 Agent 两条路径。
+        m.settings.agents.entry("workbuddy".into()).or_default().name = long_name.into();
+        m.apply(crate::model::Event {
+            task_id: "long-name".into(), thread_id: Some("long-name-chat".into()), seq: 1,
+            status: Status::Working, title: "整理知识库".into(),
+            detail: "正在读取文件".into(), agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", now).unwrap();
+        // 单 Agent（solo）
+        let v = draw(&m, now, 0);
+        let name_els: Vec<_> = v["elements"].as_array().unwrap().iter()
+            .filter(|el| el["content"].as_str() == Some(long_name)).collect();
+        assert_eq!(name_els.len(), 1, "solo 要完整画出长名字：{}", v.to_string());
+        assert!(name_els[0]["size"].as_i64().unwrap() < 22, "长名字应降字号以放下");
+
+        // 多 Agent：再加一只，仍要完整显示。
+        m.apply(crate::model::Event {
+            task_id: "db".into(), thread_id: Some("db-chat".into()), seq: 1,
+            status: Status::Working, title: "整理阅读笔记".into(),
+            detail: "正在读取".into(), agent: "豆包工作".into(), summary: String::new(),
+        }, "doubao", now).unwrap();
+        let v2 = draw(&m, now, 0);
+        let name_els2: Vec<_> = v2["elements"].as_array().unwrap().iter()
+            .filter(|el| el["content"].as_str() == Some(long_name)).collect();
+        assert_eq!(name_els2.len(), 1, "多 Agent 也要完整画出长名字：{}", v2.to_string());
     }
 
     #[test]
