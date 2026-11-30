@@ -191,6 +191,16 @@ ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 
 显示字段（在 Agent 与外观区）：花絮短语、上下文与 token、看总结提示；状态文案可覆盖七种状态；其他含跟随 / 动画 / 提示音 / 总结开关、音量、闲置隐藏。主题深浅切换，偏好存浏览器本地。
 
+### 微信读书图片卡片
+
+「设置 → 图片卡片定时推送」默认数据源为微信读书官方 API：
+
+- 在 `weread.qq.com/r/weread-skills` 获取 `wrk-` 开头的 API Key，填入「微信读书 Key」。
+- 程序每 `every_minutes` 分钟调 `POST https://i.weread.qq.com/api/agent/gateway`（`api_name=/readdata/detail`, `mode=weekly`, 带 `skill_version`）拉本周数据，本地生成 400×300 PNG 并推送。
+- 时长字段按**秒**处理：`totalReadTime` → 本周分钟，`readTimes` 分桶 → 一周柱状图，`readLongest` → 在读进度条，`compare` → 环比百分比。
+- 也可切换「本地 JSON 文件 / HTTP URL」用自定义数据，字段见推送中心图片卡片示例。
+- 推送中心点「微信读书实时数据」可立即拉取并生成，不必等定时任务。
+
 ### 极趣云开放 API
 
 在设置里填 API Key（`zt_...`）和设备 ID 后即可走云端通道；Key 只写本机 `state.json`，不进日志。API Key 在 cloud.zectrix.com → 开放 API → 创建。

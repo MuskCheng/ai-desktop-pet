@@ -371,6 +371,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
         <div class="form-row"><label>数据源 JSON</label><textarea id="card-data" rows="8" placeholder='{"todayMinutes":49,"weekMinutes":172,"books":[{"title":"三体","progress":62}]}'></textarea></div>
         <p class="pv-foot">
           <button onclick="renderCard()">生成</button>
+          <button class="ghost" onclick="loadLiveCard()">微信读书实时数据</button>
           <button class="ghost" onclick="loadDemoCard()">示例数据</button>
           <button onclick="pushCard()">推送到设备</button>
         </p>
@@ -428,12 +429,19 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
     <div id="cloud-devices" class="rows"></div>
   </section>
   <section class="card">
-    <h2>图片卡片定时推送<span class="tip">数据源为本地 JSON 文件或 http(s) URL，到点生成图片推到设备</span></h2>
+    <h2>图片卡片定时推送<span class="tip">默认走微信读书官方 API，也可自定义 JSON 文件 / URL</span></h2>
     <label class="check-row"><input type="checkbox" id="card-enabled"> 启用定时卡片</label>
-    <div class="form-row"><label>数据源</label><input id="card-source" placeholder="C:\path\reading.json 或 https://..."></div>
+    <div class="form-row"><label>数据源</label>
+      <select id="card-source-kind">
+        <option value="weread">微信读书 API（推荐）</option>
+        <option value="custom">本地 JSON 文件 / HTTP URL</option>
+      </select>
+    </div>
+    <div class="form-row" id="card-weread-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="wrk-..." autocomplete="off"></div>
+    <div class="form-row" id="card-custom-row" style="display:none"><label>数据源</label><input id="card-source" placeholder="C:\path\reading.json 或 https://..."></div>
     <div class="form-row"><label>间隔（分钟）</label><input id="card-every" type="number" min="1" max="1440" value="60"></div>
     <p class="pv-foot"><button class="ghost" onclick="saveCardSource()">保存</button></p>
-    <p class="hint">数据格式见推送中心「图片推送」的示例 JSON；字段：title / date / todayMinutes / weekMinutes / weekDays / readDays / streakPercent / books。</p>
+    <p class="hint">微信读书 Key 在 weread.qq.com/r/weread-skills 获取。自定义 JSON 字段见推送中心「图片推送」示例。</p>
   </section>
   <section class="card"><h2>关于</h2>
     <p class="hint">AI桌搭（ai-desktop-pet）· 四 Agent 同屏 · 局域网直连 + 极趣云开放 API 双通道推送。</p>
@@ -657,20 +665,37 @@ async function pushCard() {
 }
 
 
+
 /* ---------- 卡片定时数据源 ---------- */
+function cardSourceKind() { return document.getElementById('card-source-kind').value; }
+function syncCardSourceKind() {
+  const kind = cardSourceKind();
+  document.getElementById('card-weread-key-row').style.display = kind === 'weread' ? '' : 'none';
+  document.getElementById('card-custom-row').style.display = kind === 'custom' ? '' : 'none';
+}
+document.getElementById('card-source-kind').addEventListener('change', syncCardSourceKind);
 async function loadCardSource() {
   try {
     const r = await fetch('/api/cardsource');
     const s = await r.json();
     document.getElementById('card-enabled').checked = !!s.enabled;
-    document.getElementById('card-source').value = s.source || '';
+    const src = (s.source || '').trim().toLowerCase();
+    // 空数据源默认走微信读书；明确写了路径/URL 才是自定义。
+    const isCustom = src.startsWith('c:\\') || src.startsWith('/') || src.startsWith('http://') || src.startsWith('https://');
+    const kind = isCustom ? 'custom' : 'weread';
+    document.getElementById('card-source-kind').value = kind;
+    document.getElementById('card-source').value = isCustom ? (s.source || '') : '';
+    document.getElementById('card-weread-key').value = s.weread_key || '';
     document.getElementById('card-every').value = s.every_minutes || 60;
+    syncCardSourceKind();
   } catch (e) {}
 }
 async function saveCardSource() {
+  const kind = cardSourceKind();
   const body = {
     enabled: document.getElementById('card-enabled').checked,
-    source: document.getElementById('card-source').value,
+    source: kind === 'weread' ? 'weread' : document.getElementById('card-source').value,
+    weread_key: document.getElementById('card-weread-key').value,
     every_minutes: parseInt(document.getElementById('card-every').value) || 60,
   };
   try {
@@ -680,6 +705,18 @@ async function saveCardSource() {
     if (!j.ok) throw new Error(j.error || '保存失败');
     toast('卡片定时任务已保存');
   } catch (e) { toast('保存失败：' + (e.message||e), true); }
+}
+async function loadLiveCard() {
+  const msg = document.getElementById('card-msg');
+  msg.textContent = '正在从微信读书拉取…';
+  try {
+    const r = await fetch('/api/card/render', { method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({live:true}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '拉取失败');
+    document.getElementById('card-img').src = j.image;
+    msg.textContent = '已拉取微信读书实时数据并生成卡片';
+  } catch (e) { msg.textContent = '失败：' + (e.message||e); toast('拉取失败', true); }
 }
 
 /* ---------- 云端 API ---------- */

@@ -2,6 +2,11 @@
 
 ## v0.8.0（2026-11-30）
 
+### 微信读书卡片接入官方 API
+- 图片卡片默认走微信读书 Agent 网关（`i.weread.qq.com/api/agent/gateway`，Bearer `wrk-` Key），定时拉 `/readdata/detail` 的周数据。
+- 时长字段按秒处理（totalReadTime / readTimes 分桶），自动转成卡片需要的分钟；readLongest 映射为在读进度条；compare 映射为环比。
+- 设置页新增数据源选择（微信读书 API / 自定义 JSON 文件 URL）与 Key 配置；推送中心新增「微信读书实时数据」一键拉取生成。
+
 ### 大改版：AI桌搭 + 极趣云开放 API
 - Web 后台重排为四区：总览（设备镜像 + 连接状态 + Agent 摘要）、推送中心（标题正文 / 文本 / 当前画面、自动规则、页面管理、历史）、Agent 与外观、设置。
 - 新增云端 API 通道：极趣云 `open/v1` 列设备、推图片/文本/标题正文、删页面；API Key 只存本机 state.json。支持局域网 / 云端 / 双发三种通道。

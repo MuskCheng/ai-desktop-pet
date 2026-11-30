@@ -468,11 +468,24 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         // 功能性图片卡片：从数据源 JSON 渲染成 400×300 PNG。
         ("POST", "/api/card/render") => {
             let body: serde_json::Value = serde_json::from_str(&req.body).context("卡片 JSON 格式错误")?;
-            let data = body.get("data").cloned().unwrap_or_else(|| json!({}));
-            let reading = match crate::cards::ReadingData::from_value(&data) {
-                Ok(d) => d,
-                Err(e) => return text("application/json; charset=utf-8",
-                                      json!({"ok":false,"error":format!("{e}")}).to_string()),
+            // 传 live:true 时走微信读书 API 拉真实数据；否则用前端给的 JSON 预览。
+            let live = body.get("live").and_then(|v| v.as_bool()).unwrap_or(false);
+            let reading = if live {
+                let store = read_store(state_path)?;
+                let src: crate::cards::CardSource = store.get("card_source")
+                    .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+                match crate::cards::fetch_reading(&src) {
+                    Ok(d) => d,
+                    Err(e) => return text("application/json; charset=utf-8",
+                                          json!({"ok":false,"error":format!("{e}")}).to_string()),
+                }
+            } else {
+                let data = body.get("data").cloned().unwrap_or_else(|| json!({}));
+                match crate::cards::ReadingData::from_value(&data) {
+                    Ok(d) => d,
+                    Err(e) => return text("application/json; charset=utf-8",
+                                          json!({"ok":false,"error":format!("{e}")}).to_string()),
+                }
             };
             let fonts = match crate::raster::Fonts::load() {
                 Ok(f) => f,
@@ -552,6 +565,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
             if let Some(v) = patch.get("enabled") { src.enabled = v.as_bool().unwrap_or(src.enabled); }
             if let Some(v) = patch.get("source").and_then(|v| v.as_str()) { src.source = v.trim().into(); }
+            if let Some(v) = patch.get("weread_key").and_then(|v| v.as_str()) { src.weread_key = v.trim().into(); }
             if let Some(v) = patch.get("every_minutes") { src.every_minutes = v.as_u64().unwrap_or(0) as u32; }
             let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
             obj.insert("card_source".into(), serde_json::to_value(&src)?);

@@ -4027,17 +4027,10 @@ fn tick_card_source(store: &mut Store) {
     store.card_source.last_run = now_s;
     let _ = save_store(store);
 
-    let data = match ai_desktop_pet::cards::fetch_json(&src.source) {
+    let reading = match ai_desktop_pet::cards::fetch_reading(&src) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("[卡片] 拉取数据源失败：{e}");
-            return;
-        }
-    };
-    let reading = match ai_desktop_pet::cards::ReadingData::from_value(&data) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("[卡片] 解析数据失败：{e}");
+            eprintln!("[卡片] 拉取/解析数据失败：{e}");
             return;
         }
     };
