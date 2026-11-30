@@ -2,6 +2,10 @@
 
 ## v0.8.0（2026-11-30）
 
+### 卡片独立设置与样式
+- 每张卡片各自保存一套设置（API Key、样式、统计周期、更新频率、目标页），互不干扰；设置全部收在卡片面板内，不再显示 JSON 数据源和示例数据。
+- 新增四种样式：周概览、月度统计、偏好画像、读书排行；填完 Key 直接生成预览并推送。
+
 ### 微信读书卡片接入官方 API
 - 图片卡片默认走微信读书 Agent 网关（`i.weread.qq.com/api/agent/gateway`，Bearer `wrk-` Key），定时拉 `/readdata/detail` 的周数据。
 - 时长字段按秒处理（totalReadTime / readTimes 分桶），自动转成卡片需要的分钟；readLongest 映射为在读进度条；compare 映射为环比。

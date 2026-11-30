@@ -465,36 +465,62 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
             }
         }
-        // 功能性图片卡片：从数据源 JSON 渲染成 400×300 PNG。
-        ("POST", "/api/card/render") => {
+        // 单张卡片自己的设置：按 id 存在 state.json 的 cards 里。
+        ("GET", p) if p.starts_with("/api/cards?") => {
+            let kind = p.split_once('?').and_then(|(_, q)| q.strip_prefix("kind=")).unwrap_or("reading");
+            let store = read_store(state_path)?;
+            let settings: crate::cards::CardSettings = store.get("cards")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let cfg = settings.get(kind);
+            text("application/json; charset=utf-8", serde_json::to_string(&cfg)?)
+        }
+        ("POST", "/api/cards") => {
+            let patch: serde_json::Value = serde_json::from_str(&req.body).context("卡片设置 JSON 格式错误")?;
+            let kind = patch.get("id").and_then(|v| v.as_str()).unwrap_or("reading");
+            let mut store = read_store(state_path)?;
+            let mut settings: crate::cards::CardSettings = store.get("cards")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let mut cfg = settings.get(kind);
+            if let Some(v) = patch.get("enabled") { cfg.enabled = v.as_bool().unwrap_or(cfg.enabled); }
+            if let Some(v) = patch.get("source").and_then(|v| v.as_str()) { cfg.source = v.trim().into(); }
+            if let Some(v) = patch.get("weread_key").and_then(|v| v.as_str()) { cfg.weread_key = v.trim().into(); }
+            if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
+            if let Some(v) = patch.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
+            if let Some(v) = patch.get("every_minutes") { cfg.every_minutes = v.as_u64().unwrap_or(60) as u32; }
+            if let Some(v) = patch.get("page_id").and_then(|v| v.as_str()) { cfg.page_id = v.trim().into(); }
+            settings.set(kind, cfg);
+            let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
+            obj.insert("cards".into(), serde_json::to_value(&settings)?);
+            write_store(state_path, &store)?;
+            text("application/json; charset=utf-8", json!({"ok":true}).to_string())
+        }
+        ("POST", "/api/cards/render") => {
             let body: serde_json::Value = serde_json::from_str(&req.body).context("卡片 JSON 格式错误")?;
-            // 传 live:true 时走微信读书 API 拉真实数据；否则用前端给的 JSON 预览。
-            let live = body.get("live").and_then(|v| v.as_bool()).unwrap_or(false);
-            let reading = if live {
-                let store = read_store(state_path)?;
-                let src: crate::cards::CardSource = store.get("card_source")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-                match crate::cards::fetch_reading(&src) {
-                    Ok(d) => d,
-                    Err(e) => return text("application/json; charset=utf-8",
-                                          json!({"ok":false,"error":format!("{e}")}).to_string()),
-                }
-            } else {
-                let data = body.get("data").cloned().unwrap_or_else(|| json!({}));
-                match crate::cards::ReadingData::from_value(&data) {
-                    Ok(d) => d,
-                    Err(e) => return text("application/json; charset=utf-8",
-                                          json!({"ok":false,"error":format!("{e}")}).to_string()),
-                }
+            let kind = body.get("id").and_then(|v| v.as_str()).unwrap_or("reading");
+            let store = read_store(state_path)?;
+            let settings: crate::cards::CardSettings = store.get("cards")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let mut cfg = settings.get(kind);
+            // 用前端当前填写的值覆盖（不落盘），实现「填完 Key 直接生成」。
+            if let Some(v) = body.get("enabled") { cfg.enabled = v.as_bool().unwrap_or(cfg.enabled); }
+            if let Some(v) = body.get("source").and_then(|v| v.as_str()) { cfg.source = v.trim().into(); }
+            if let Some(v) = body.get("weread_key").and_then(|v| v.as_str()) { cfg.weread_key = v.trim().into(); }
+            if let Some(v) = body.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
+            if let Some(v) = body.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
+            if let Some(v) = body.get("page_id").and_then(|v| v.as_str()) { cfg.page_id = v.trim().into(); }
+            let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
+            let reading = match crate::cards::fetch_reading(&cfg, mode) {
+                Ok(d) => d,
+                Err(e) => return text("application/json; charset=utf-8",
+                                      json!({"ok":false,"error":format!("{e}")}).to_string()),
             };
             let fonts = match crate::raster::Fonts::load() {
                 Ok(f) => f,
                 Err(e) => return text("application/json; charset=utf-8",
                                       json!({"ok":false,"error":format!("{e}")}).to_string()),
             };
-            match crate::raster::to_png(&crate::cards::reading_scene(&reading), &fonts) {
+            match crate::raster::to_png(&crate::cards::reading_scene(&reading, &cfg.style), &fonts) {
                 Ok(bytes) => {
-                    // to_png 已返回 PNG 字节，直接回传 base64 给前端预览
                     let b64 = base64_encode(&bytes);
                     let data_url = format!("data:image/png;base64,{b64}");
                     text("application/json; charset=utf-8",
@@ -551,26 +577,6 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 Ok(()) => text("application/json; charset=utf-8", json!({"ok":true}).to_string()),
                 Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
             }
-        }
-        ("GET", "/api/cardsource") => {
-            let store = read_store(state_path)?;
-            let src: crate::cards::CardSource = store.get("card_source")
-                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-            text("application/json; charset=utf-8", serde_json::to_string(&src)?)
-        }
-        ("POST", "/api/cardsource") => {
-            let patch: serde_json::Value = serde_json::from_str(&req.body).context("卡片数据源 JSON 格式错误")?;
-            let mut store = read_store(state_path)?;
-            let mut src: crate::cards::CardSource = store.get("card_source")
-                .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-            if let Some(v) = patch.get("enabled") { src.enabled = v.as_bool().unwrap_or(src.enabled); }
-            if let Some(v) = patch.get("source").and_then(|v| v.as_str()) { src.source = v.trim().into(); }
-            if let Some(v) = patch.get("weread_key").and_then(|v| v.as_str()) { src.weread_key = v.trim().into(); }
-            if let Some(v) = patch.get("every_minutes") { src.every_minutes = v.as_u64().unwrap_or(0) as u32; }
-            let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
-            obj.insert("card_source".into(), serde_json::to_value(&src)?);
-            write_store(state_path, &store)?;
-            text("application/json; charset=utf-8", json!({"ok":true}).to_string())
         }
         ("GET", "/logo.png") => {
             Ok(("200 OK".into(), "image/png".into(), LOGO.to_vec()))

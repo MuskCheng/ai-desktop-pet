@@ -971,7 +971,7 @@ struct Store {
     cloud: ai_desktop_pet::cloud::CloudSettings,
     /// 图片卡片定时数据源（微信读书等）。
     #[serde(default)]
-    card_source: ai_desktop_pet::cards::CardSource,
+    cards: ai_desktop_pet::cards::CardSettings,
     /// 本次 save 是否要**显式**写入造型。守护内存里的 store 是启动时快照，
     /// 若整份回写会把 `skin set` 刚改的造型盖回去；只有 `skin set` 自己置 true。
     #[serde(skip)]
@@ -1054,7 +1054,7 @@ impl Default for Store {
             released_at: None,
             idle_grace: None,
             cloud: ai_desktop_pet::cloud::CloudSettings::default(),
-            card_source: ai_desktop_pet::cards::CardSource::default(),
+            cards: ai_desktop_pet::cards::CardSettings::default(),
             skin_explicit: false,
         }
     }
@@ -1141,7 +1141,7 @@ fn save_store(store: &Store) -> Result<()> {
         out.model.settings.fields = disk.model.settings.fields;
         // 云端配置由 Web 后台改，和展示配置一样以磁盘为准。
         out.cloud = disk.cloud;
-        out.card_source = disk.card_source;
+        out.cards = disk.cards;
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&out)?;
@@ -4012,56 +4012,67 @@ async fn cmd_run(args: &Args) -> Result<()> {
     outcome
 }
 
-/// 定时图片卡片：到点从数据源拉取微信读书等 JSON，本地渲染成 PNG，
-/// 再按当前通道推到设备。数据源可以是本地 JSON 文件或 http(s) URL。
+/// 定时图片卡片：遍历每张卡片各自的配置，到点拉取 → 本地渲染 → 推送。
+/// 各卡片互不干扰（API Key、样式、周期、频率、目标页都独立）。
 fn tick_card_source(store: &mut Store) {
-    let src = store.card_source.clone();
-    if !src.enabled || src.source.trim().is_empty() || src.every_minutes == 0 {
+    let settings = store.cards.clone();
+    if settings.cards.is_empty() {
         return;
     }
     let now_s = now();
-    if src.last_run > 0 && now_s.saturating_sub(src.last_run) < src.every_minutes as i64 * 60 {
-        return;
-    }
-    // 先记时间，失败也按周期重试，不会每拍都打数据源。
-    store.card_source.last_run = now_s;
-    let _ = save_store(store);
+    for (id, cfg) in &settings.cards {
+        if !cfg.enabled || cfg.every_minutes == 0 {
+            continue;
+        }
+        if cfg.last_run > 0 && now_s.saturating_sub(cfg.last_run) < cfg.every_minutes as i64 * 60 {
+            continue;
+        }
+        // 先记时间，失败也按周期重试。
+        if let Some(c) = store.cards.cards.get_mut(id) {
+            c.last_run = now_s;
+        }
+        let _ = save_store(store);
 
-    let reading = match ai_desktop_pet::cards::fetch_reading(&src) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("[卡片] 拉取/解析数据失败：{e}");
-            return;
+        let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
+        let style = if cfg.style.is_empty() { "week" } else { &cfg.style };
+        let reading = match ai_desktop_pet::cards::fetch_reading(cfg, mode) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("[卡片/{id}] 拉取/解析失败：{e}");
+                continue;
+            }
+        };
+        let fonts = match ai_desktop_pet::raster::Fonts::load() {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("[卡片/{id}] 加载字体失败：{e}");
+                continue;
+            }
+        };
+        let png = match ai_desktop_pet::raster::to_png(
+            &ai_desktop_pet::cards::reading_scene(&reading, style),
+            &fonts,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("[卡片/{id}] 渲染失败：{e}");
+                continue;
+            }
+        };
+        let path = data_dir().join("out").join(format!("card-{id}.png"));
+        if let Err(e) = std::fs::write(&path, png) {
+            eprintln!("[卡片/{id}] 写图片失败：{e}");
+            continue;
         }
-    };
-    let fonts = match ai_desktop_pet::raster::Fonts::load() {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("[卡片] 加载字体失败：{e}");
-            return;
+        if store.cloud.configured() {
+            let page = if cfg.page_id.is_empty() { None } else { Some(cfg.page_id.as_str()) };
+            match ai_desktop_pet::cloud::push_image(&store.cloud, &path, page) {
+                Ok((total, pushed)) => println!("[卡片/{id}] 已推送 {pushed}/{total} 页：{}", reading.title),
+                Err(e) => eprintln!("[卡片/{id}] 推送失败：{e}"),
+            }
+        } else {
+            println!("[卡片/{id}] 已生成 {}（配置云端 API 后自动推送）", path.display());
         }
-    };
-    let png = match ai_desktop_pet::raster::to_png(&ai_desktop_pet::cards::reading_scene(&reading), &fonts) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("[卡片] 渲染失败：{e}");
-            return;
-        }
-    };
-    let path = data_dir().join("out").join("card-latest.png");
-    if let Err(e) = std::fs::write(&path, png) {
-        eprintln!("[卡片] 写图片失败：{e}");
-        return;
-    }
-    // 云端通道：直接推图片；局域网通道交给下一次 push_if_changed（把卡片做成当前画面不现实），
-    // 因此这里只对配置了云端 API 的用户生效。
-    if store.cloud.configured() {
-        match ai_desktop_pet::cloud::push_image(&store.cloud, &path, Some(&store.cloud.page_id)) {
-            Ok((total, pushed)) => println!("[卡片] 已推送 {pushed}/{total} 页：{}", reading.title),
-            Err(e) => eprintln!("[卡片] 推送失败：{e}"),
-        }
-    } else {
-        println!("[卡片] 已生成 {}（配置云端 API 后自动推送）", path.display());
     }
 }
 

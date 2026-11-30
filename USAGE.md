@@ -198,8 +198,10 @@ ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 - 在 `weread.qq.com/r/weread-skills` 获取 `wrk-` 开头的 API Key，填入「微信读书 Key」。
 - 程序每 `every_minutes` 分钟调 `POST https://i.weread.qq.com/api/agent/gateway`（`api_name=/readdata/detail`, `mode=weekly`, 带 `skill_version`）拉本周数据，本地生成 400×300 PNG 并推送。
 - 时长字段按**秒**处理：`totalReadTime` → 本周分钟，`readTimes` 分桶 → 一周柱状图，`readLongest` → 在读进度条，`compare` → 环比百分比。
-- 也可切换「本地 JSON 文件 / HTTP URL」用自定义数据，字段见推送中心图片卡片示例。
-- 推送中心点「微信读书实时数据」可立即拉取并生成，不必等定时任务。
+- 每张卡片（微信读书、时钟待办）各自保存一套设置：API Key、样式、统计周期、更新频率、目标页，互不干扰；设置都收在卡片面板里。
+- 四种样式：**周概览**（今日/本周时长 + 一周柱状图 + 在读进度）、**月度统计**（累计/天数/日均/环比 + 日桶）、**偏好画像**（分类条形 + 偏好时段）、**读书排行**（书名 + 时长条）。
+- 选好样式、填完 Key 直接点「生成并预览」，再「推送到设备」；也可「保存设置」让定时任务按频率自动生成推送。
+- 也可切换「本地 JSON 文件 / HTTP URL」用自定义数据。
 
 ### 极趣云开放 API
 

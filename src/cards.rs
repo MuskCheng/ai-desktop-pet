@@ -32,6 +32,21 @@ pub struct ReadingData {
     pub books: Vec<(String, u32)>,
     #[serde(default)]
     pub date: String,
+    /// 读书排行：(书名, 阅读分钟数)。
+    #[serde(default)]
+    pub ranking: Vec<(String, u32)>,
+    /// 偏好分类：(分类名, 权重百分比)。
+    #[serde(default)]
+    pub categories: Vec<(String, u32)>,
+    /// 偏好时段文案。
+    #[serde(default)]
+    pub prefer_time_word: String,
+    /// 统计周期标题（本周 / 本月 / 今年）。
+    #[serde(default)]
+    pub period: String,
+    /// 自然日均分钟数。
+    #[serde(default)]
+    pub daily_avg_minutes: u32,
 }
 
 impl ReadingData {
@@ -78,6 +93,11 @@ impl ReadingData {
             streak_percent: pick_u32(&["streakPercent", "streak_percent", "streak"]),
             books,
             date: v.get("date").and_then(|x| x.as_str()).unwrap_or("").into(),
+            ranking: Vec::new(),
+            categories: Vec::new(),
+            prefer_time_word: String::new(),
+            period: String::new(),
+            daily_avg_minutes: 0,
         })
     }
 }
@@ -96,6 +116,14 @@ pub fn demo_reading() -> ReadingData {
             ("《置身事内：中国政府与经济发展》".into(), 24),
         ],
         date: "10-23 周五".into(),
+        ranking: vec![
+            ("三体Ⅲ·死神永生".into(), 120),
+            ("置身事内".into(), 52),
+        ],
+        categories: vec![("文学".into(), 80), ("历史".into(), 45), ("科技".into(), 30)],
+        prefer_time_word: "偏好夜间阅读".into(),
+        period: "本周".into(),
+        daily_avg_minutes: 25,
     }
 }
 
@@ -107,25 +135,57 @@ fn fmt_minutes(m: u32) -> String {
     }
 }
 
-/// 数据源配置：
-/// - `weread`：直接调微信读书 Agent 网关，填 API Key 即可（推荐）
-/// - 本地 JSON 文件路径或 http(s) URL：自定义数据源
+/// 单张卡片自己的设置。不同卡片各自一套，互不干扰。
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct CardSource {
+pub struct CardConfig {
     #[serde(default)]
     pub enabled: bool,
-    /// weread / 文件路径 / http(s) URL。
+    /// 数据源：weread / 文件路径 / http(s) URL。
     #[serde(default)]
     pub source: String,
-    /// 微信读书 API Key（wrk-...），仅 weread 模式需要。
+    /// 微信读书 API Key（wrk-...）。
     #[serde(default)]
     pub weread_key: String,
-    /// 定时分钟数（0 = 不定时，只在手动触发时更新）。
-    #[serde(default)]
+    /// 统计周期：weekly / monthly / annually。
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    /// 卡片样式：week / month / prefer / ranking。
+    #[serde(default = "default_style")]
+    pub style: String,
+    /// 更新频率（分钟）。
+    #[serde(default = "default_every")]
     pub every_minutes: u32,
-    /// 上次成功拉取的时间戳（秒），不写配置由运行时管理。
+    /// 目标页面编号（1–5），空为临时页。
+    #[serde(default)]
+    pub page_id: String,
+    /// 上次成功更新时间戳（秒），运行时管理。
     #[serde(default)]
     pub last_run: i64,
+}
+
+fn default_mode() -> String { "weekly".into() }
+fn default_style() -> String { "week".into() }
+fn default_every() -> u32 { 60 }
+
+/// 所有卡片的设置，按卡片 id 索引（如 "reading"、"clock"）。
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct CardSettings {
+    #[serde(default)]
+    pub cards: std::collections::BTreeMap<String, CardConfig>,
+}
+
+impl CardSettings {
+    pub fn get(&self, id: &str) -> CardConfig {
+        self.cards.get(id).cloned().unwrap_or_else(|| CardConfig {
+            mode: default_mode(),
+            style: default_style(),
+            every_minutes: default_every(),
+            ..Default::default()
+        })
+    }
+    pub fn set(&mut self, id: &str, cfg: CardConfig) {
+        self.cards.insert(id.to_string(), cfg);
+    }
 }
 
 pub const WEREAD_GATEWAY: &str = "https://i.weread.qq.com/api/agent/gateway";
@@ -199,6 +259,37 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
         .get("compare")
         .and_then(|x| x.as_f64())
         .unwrap_or(0.0);
+    let ranking: Vec<(String, u32)> = v
+        .get("readLongest")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|item| {
+                    let title = item
+                        .get("book")
+                        .and_then(|b| b.get("title"))
+                        .and_then(|t| t.as_str())
+                        .or_else(|| item.get("albumInfo").and_then(|b| b.get("name")).and_then(|n| n.as_str()))?;
+                    let mins = item.get("readTime").and_then(|x| x.as_u64()).unwrap_or(0) / 60;
+                    Some((title.to_string(), mins as u32))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let categories: Vec<(String, u32)> = v
+        .get("preferCategory")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| {
+                    let name = c.get("categoryTitle")?.as_str()?;
+                    let val = c.get("val").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    Some((name.to_string(), (val * 100.0).round() as u32))
+                })
+                .take(6)
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(ReadingData {
         title: "微信读书".into(),
         today_minutes: week_days.last().copied().unwrap_or(0),
@@ -208,11 +299,20 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
         streak_percent: (compare * 100.0).round().abs() as u32,
         books,
         date: String::new(),
+        ranking,
+        categories,
+        prefer_time_word: v
+            .get("preferTimeWord")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .into(),
+        period: String::new(),
+        daily_avg_minutes: seconds("dayAverageReadTime") / 60,
     })
 }
 
 /// 从数据源拉取 JSON 文本：weread 模式走官方 API，其余走文件/URL。
-pub fn fetch_json(source: &CardSource) -> Result<Value> {
+pub fn fetch_json(source: &CardConfig) -> Result<Value> {
     if source.source.trim().eq_ignore_ascii_case("weread") {
         if source.weread_key.trim().is_empty() {
             anyhow::bail!("未配置微信读书 API Key");
@@ -233,14 +333,28 @@ pub fn fetch_json(source: &CardSource) -> Result<Value> {
     serde_json::from_str(&raw).context("数据源不是合法 JSON")
 }
 
-/// 拉取并转换为卡片数据。
-pub fn fetch_reading(source: &CardSource) -> Result<ReadingData> {
-    let v = fetch_json(source)?;
-    if source.source.trim().eq_ignore_ascii_case("weread") {
-        reading_from_weread(&v)
+/// 拉取并转换为卡片数据。mode: weekly / monthly / annually。
+pub fn fetch_reading(source: &CardConfig, mode: &str) -> Result<ReadingData> {
+    let v = if source.source.trim().eq_ignore_ascii_case("weread") {
+        if source.weread_key.trim().is_empty() {
+            anyhow::bail!("未配置微信读书 API Key");
+        }
+        weread_call(&source.weread_key, "/readdata/detail", json!({"mode":mode}))?
     } else {
-        ReadingData::from_value(&v)
+        fetch_json(source)?
+    };
+    let mut d = if source.source.trim().eq_ignore_ascii_case("weread") {
+        reading_from_weread(&v)?
+    } else {
+        ReadingData::from_value(&v)?
+    };
+    d.period = match mode {
+        "monthly" => "本月",
+        "annually" => "今年",
+        _ => "本周",
     }
+    .into();
+    Ok(d)
 }
 
 #[cfg(test)]
@@ -275,13 +389,14 @@ mod tests {
     /// 未配置 key 时数据源应明确报错，而不是空跑。
     #[test]
     fn weread_requires_key() {
-        let src = CardSource { source: "weread".into(), ..Default::default() };
-        assert!(fetch_reading(&src).is_err());
+        let src = CardConfig { source: "weread".into(), ..Default::default() };
+        assert!(fetch_reading(&src, "weekly").is_err());
     }
 }
 
 /// 把阅读数据渲染成场景 JSON，交给 raster 画成 PNG。
-pub fn reading_scene(d: &ReadingData) -> Value {
+/// style: week（周概览）/ month（月度统计）/ prefer（偏好画像）/ ranking（读书排行）。
+pub fn reading_scene(d: &ReadingData, style: &str) -> Value {
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32) {
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
@@ -290,45 +405,98 @@ pub fn reading_scene(d: &ReadingData) -> Value {
     fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
         e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
     }
+    fn bar(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, pct: u32) {
+        rect(e, x, y, w, h, 220);
+        rect(e, x, y, (w * pct.min(100) as i32 / 100) as i32, h, 0);
+    }
 
     // 顶栏
+    let period = if d.period.is_empty() { "本周" } else { &d.period };
     text(&mut e, &d.title, 16, 28, 22, 250);
-    if !d.date.is_empty() {
-        text(&mut e, &d.date, 280, 25, 13, 104);
-    }
+    text(&mut e, period, 300, 26, 13, 84);
     rect(&mut e, 16, 36, 368, 0, 0);
 
-    // 今日 / 本周
-    text(&mut e, "今日", 16, 66, 14, 120);
-    text(&mut e, &fmt_minutes(d.today_minutes), 16, 106, 34, 200);
-    text(&mut e, "本周", 216, 66, 14, 120);
-    text(&mut e, &fmt_minutes(d.week_minutes), 216, 96, 22, 180);
-    text(&mut e, &format!("已读{}天", d.read_days), 216, 124, 14, 180);
-    text(&mut e, &format!("+{}%", d.streak_percent), 320, 124, 14, 64);
-
-    // 一周柱状图
-    let days: Vec<u32> = if d.week_days.is_empty() {
-        vec![0; 7]
-    } else {
-        d.week_days.iter().take(7).cloned().collect()
-    };
-    let max = days.iter().copied().max().unwrap_or(1).max(1);
-    let labels = ["一", "二", "三", "四", "五", "六", "日"];
-    for (i, m) in days.iter().enumerate() {
-        let x = 20 + i as i32 * 52;
-        text(&mut e, labels[i], x + 14, 168, 11, 24);
-        let h = if *m == 0 { 2 } else { (28 * *m / max).max(4) as i32 };
-        rect(&mut e, x + 8, 158 - h, 28, h, if i == 4 { 0 } else { 110 });
-    }
-
-    // 书目进度条
-    for (i, (name, pct)) in d.books.iter().take(2).enumerate() {
-        let y = 200 + i as i32 * 42;
-        text(&mut e, &format!("《{}》", name.trim_matches('《').trim_matches('》')), 16, y, 15, 300);
-        text(&mut e, &format!("{pct}%"), 340, y, 12, 44);
-        rect(&mut e, 16, y + 8, 368, 8, 220);
-        rect(&mut e, 16, y + 8, (368 * (*pct).min(100) / 100) as i32, 8, 0);
+    match style {
+        "month" => {
+            // 月度统计：总量、天数、日均、环比 + 日桶柱状图
+            text(&mut e, "累计", 16, 66, 14, 120);
+            text(&mut e, &fmt_minutes(d.week_minutes), 16, 108, 34, 360);
+            text(&mut e, &format!("已读 {} 天", d.read_days), 16, 138, 14, 160);
+            text(&mut e, &format!("日均 {}", fmt_minutes(d.daily_avg_minutes)), 180, 138, 14, 200);
+            if d.streak_percent > 0 {
+                let sign = if d.streak_percent > 0 { "+" } else { "-" };
+                text(&mut e, &format!("{}{}% 较上期", sign, d.streak_percent), 16, 162, 12, 200);
+            }
+            let days: Vec<u32> = d.week_days.iter().take(31).cloned().collect();
+            if !days.is_empty() {
+                let max = days.iter().copied().max().unwrap_or(1).max(1);
+                let n = days.len().min(15);
+                let step = if days.len() > 15 { 2 } else { 1 };
+                for i in 0..n {
+                    let m = days[i * step];
+                    let x = 16 + i as i32 * 24;
+                    let h = (50 * m / max).max(2) as i32;
+                    rect(&mut e, x, 240 - h, 18, h, if h > 0 { 90 } else { 200 });
+                }
+                text(&mut e, &format!("每日时长（{} 天）", days.len()), 16, 262, 11, 200);
+            }
+        }
+        "prefer" => {
+            // 偏好画像：分类条形 + 偏好时段文案
+            text(&mut e, "阅读偏好", 16, 66, 16, 200);
+            for (i, (name, pct)) in d.categories.iter().take(5).enumerate() {
+                let y = 92 + i as i32 * 32;
+                text(&mut e, name, 16, y, 13, 110);
+                bar(&mut e, 130, y - 12, 230, 10, *pct);
+                text(&mut e, &format!("{pct}%"), 368, y, 11, 16);
+            }
+            if !d.prefer_time_word.is_empty() {
+                rect(&mut e, 16, 264, 368, 22, 235);
+                text(&mut e, &d.prefer_time_word, 28, 280, 13, 340);
+            }
+        }
+        "ranking" => {
+            // 读书排行：书名 + 时长条
+            text(&mut e, "读得最多", 16, 66, 16, 200);
+            let list: Vec<(String, u32)> = if d.ranking.is_empty() { d.books.clone() } else { d.ranking.clone() };
+            let max = list.iter().map(|(_, m)| *m).max().unwrap_or(1).max(1);
+            for (i, (name, mins)) in list.iter().take(5).enumerate() {
+                let y = 96 + i as i32 * 36;
+                let clean = name.trim_matches('《').trim_matches('》');
+                text(&mut e, &format!("{}. {}", i + 1, clean), 16, y, 13, 280);
+                let pct = (mins * 100 / max) as u32;
+                bar(&mut e, 16, y + 6, 340, 8, pct);
+                text(&mut e, &fmt_minutes(*mins), 300, y, 11, 84);
+            }
+        }
+        _ => {
+            // 周概览（默认）：今日/本周 + 一周柱状图 + 在读进度
+            text(&mut e, "今日", 16, 66, 14, 120);
+            text(&mut e, &fmt_minutes(d.today_minutes), 16, 106, 34, 200);
+            text(&mut e, "本周", 216, 66, 14, 120);
+            text(&mut e, &fmt_minutes(d.week_minutes), 216, 96, 22, 180);
+            text(&mut e, &format!("已读{}天", d.read_days), 216, 124, 14, 180);
+            if d.streak_percent > 0 {
+                text(&mut e, &format!("+{}%", d.streak_percent), 320, 124, 14, 64);
+            }
+            let days: Vec<u32> = if d.week_days.is_empty() { vec![0; 7] } else { d.week_days.iter().take(7).cloned().collect() };
+            let max = days.iter().copied().max().unwrap_or(1).max(1);
+            let labels = ["一", "二", "三", "四", "五", "六", "日"];
+            for (i, m) in days.iter().enumerate() {
+                let x = 20 + i as i32 * 52;
+                text(&mut e, labels[i], x + 14, 168, 11, 24);
+                let h = if *m == 0 { 2 } else { (28 * *m / max).max(4) as i32 };
+                rect(&mut e, x + 8, 158 - h, 28, h, if i == 4 { 0 } else { 110 });
+            }
+            for (i, (name, pct)) in d.books.iter().take(2).enumerate() {
+                let y = 200 + i as i32 * 42;
+                text(&mut e, &format!("《{}》", name.trim_matches('《').trim_matches('》')), 16, y, 15, 300);
+                text(&mut e, &format!("{pct}%"), 340, y, 12, 44);
+                bar(&mut e, 16, y + 8, 368, 8, *pct);
+            }
+        }
     }
 
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
+
