@@ -966,6 +966,9 @@ struct Store {
     /// 否则写入合并时会把它当成默认值又让磁盘旧值盖回去。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     idle_grace: Option<u32>,
+    /// 极趣云开放 API 配置。API Key 只存本机 state.json，不写日志。
+    #[serde(default)]
+    cloud: ai_desktop_pet::cloud::CloudSettings,
     /// 本次 save 是否要**显式**写入造型。守护内存里的 store 是启动时快照，
     /// 若整份回写会把 `skin set` 刚改的造型盖回去；只有 `skin set` 自己置 true。
     #[serde(skip)]
@@ -1047,6 +1050,7 @@ impl Default for Store {
             announced_at: 0,
             released_at: None,
             idle_grace: None,
+            cloud: ai_desktop_pet::cloud::CloudSettings::default(),
             skin_explicit: false,
         }
     }
@@ -1131,6 +1135,8 @@ fn save_store(store: &Store) -> Result<()> {
         }
         out.model.settings.labels = disk.model.settings.labels;
         out.model.settings.fields = disk.model.settings.fields;
+        // 云端配置由 Web 后台改，和展示配置一样以磁盘为准。
+        out.cloud = disk.cloud;
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&out)?;
@@ -3631,6 +3637,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 // 需要用户知道的事（等你确认 / 刚跑完）也响一声：四只 Agent 走同一个
                 // announce，音量、开关、指纹去重全一致。
                 for task in doubao.notify.into_iter().chain(opencode.notify).chain(dsh.notify) {
+                    auto_cloud_push(&mut store, &task);
                     announce(&dev, &model, &mut store, &task).await;
                 }
                 // 总结页只在「仍是完成态、文本还在」时成立。任务被新轮次顶掉、
@@ -3998,6 +4005,43 @@ async fn cmd_run(args: &Args) -> Result<()> {
     outcome
 }
 
+/// 本地累积到「值得提醒」的状态后，按配置把摘要推到云端。
+/// 指纹进 `announced`（加 `cloud:` 前缀），同一状态只推一次。
+fn auto_cloud_push(store: &mut Store, task: &Task) {
+    let cfg = store.cloud.clone();
+    if !cfg.configured() {
+        return;
+    }
+    let want = match task.status() {
+        Status::Done => cfg.auto_push_done,
+        Status::Waiting => cfg.auto_push_waiting,
+        _ => false,
+    };
+    if !want {
+        return;
+    }
+    let fp = format!("cloud:{}|{}", task.event.task_id, task.event.status.key());
+    if store.announced.contains(&fp) {
+        return;
+    }
+    let title = format!("{} · {}", task.event.agent, task.label());
+    let mut body = format!("{}\n", task.event.title);
+    if !task.event.detail.is_empty() {
+        body.push_str(&task.event.detail);
+        body.push('\n');
+    }
+    if !task.event.summary.is_empty() {
+        body.push_str(task.event.summary.lines().next().unwrap_or(""));
+    }
+    match ai_desktop_pet::cloud::push_structured(&cfg, &title, &body, Some(&cfg.page_id)) {
+        Ok((total, pushed)) => println!("[云端] 自动推送 {pushed}/{total} 页：{title}"),
+        Err(e) => eprintln!("[云端] 自动推送失败：{e}"),
+    }
+    store.announced.push(fp);
+    store.announced_at = now();
+    let _ = save_store(store);
+}
+
 /// 待命：只读会话文件，不连设备，等到出现活跃任务（正在工作/等你处理）为止。
 /// 返回 `true` = 该去占用设备了；`false` = WorkBuddy 已退出，回外层重新等。
 /// 这里刻意不响铃、不推屏：设备还没连上，也还不该被占用。
@@ -4038,6 +4082,10 @@ async fn wait_for_task(
         let doubao_changed = doubao.changed || !doubao.notify.is_empty();
         let opencode_changed = opencode.changed || !opencode.notify.is_empty();
         let dsh_changed = dsh.changed || !dsh.notify.is_empty();
+        // 待命时设备没连、响不了铃，但云端照样能推，不漏掉「需要你出手」。
+        for task in doubao.notify.into_iter().chain(opencode.notify).chain(dsh.notify) {
+            auto_cloud_push(store, &task);
+        }
         store.model = model;
         if changed || doubao_changed || opencode_changed || dsh_changed {
             if let Err(e) = save_store(store) {

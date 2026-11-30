@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI桌宠 · 管理后台</title>
+<title>AI桌搭 · 管理后台</title>
 <script>/* 渲染前就定主题，避免闪一下白；?theme=dark/light 可临时覆盖 */
 try{
   var q=new URLSearchParams(location.search).get('theme');
@@ -86,7 +86,8 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
   /* 400×300 的原图必须按 4:3 顶住：width:100% 而不给 height:auto 时，
      <img width height> 属性里的 300px 会把画面压扁。 */
   aspect-ratio:4/3;box-shadow:0 0 0 1px var(--imgline),0 10px 24px var(--shadow)}
-.pv-foot{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--mid);font-size:11.5px}
+.pv-foot{display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--mid);font-size:11.5px;flex-wrap:wrap}
+.pv-foot button{white-space:nowrap;padding:7px 10px}
 .pv-foot span:first-child{background:var(--soft);border-radius:7px;padding:4px 8px}
 .pv-foot span:last-child{margin-left:auto}
 .pv-hint{margin:10px 0 0;color:var(--faint);font-size:11.5px;line-height:1.55}
@@ -176,6 +177,37 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 #mirror img{display:block;width:min(80vw,800px);height:auto;background:#fff;border:1px solid var(--imgline);border-radius:8px}
 #mirror .foot{display:flex;gap:8px;margin-top:12px}
 
+/* 四区导航 */
+.brand-img{width:74px;height:38px;flex:0 0 auto;border-radius:11px;background:var(--card);
+  border:1px solid var(--line);padding:6px;box-shadow:var(--shadow)}
+.brand-img img{width:100%;height:100%;object-fit:contain}
+nav.tabs{display:flex;gap:6px;margin:0 0 14px;flex:0 0 auto;border-bottom:1px solid var(--line)}
+nav.tabs button{border:0;background:transparent;color:var(--mid);border-radius:9px 9px 0 0;
+  padding:9px 16px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;
+  box-shadow:none;border-bottom:2px solid transparent}
+nav.tabs button:hover{background:var(--soft)}
+nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background:var(--soft)}
+.view{display:none;flex:1;min-height:0}
+.view.on{display:block}
+.view-grid{display:grid;grid-template-columns:clamp(360px,32vw,440px) minmax(0,1fr);gap:16px}
+.stack{display:grid;gap:16px;align-content:start}
+.form-row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center;margin:8px 0}
+.form-row label{color:var(--mid);font-size:12.5px}
+.form-row input,.form-row select{width:100%;border:1px solid var(--line);border-radius:9px;
+  padding:8px 10px;font:inherit;font-size:12.5px;color:inherit;background:var(--field);outline:none}
+.form-row input:focus,.form-row select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.check-row{display:flex;align-items:center;gap:9px;margin:9px 0;color:var(--mid);font-size:12.5px}
+.check-row input{width:16px;height:16px;accent-color:var(--accent)}
+.push-tabs{display:flex;gap:6px;margin-bottom:12px}
+.push-tabs button{flex:1}
+.status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.status-card{background:var(--soft);border:1px solid var(--line-soft);border-radius:12px;padding:12px}
+.status-card b{display:block;font-size:13px;margin-bottom:4px}
+.status-card span{color:var(--mid);font-size:11.5px}
+.history{font-size:11.5px;color:var(--mid);max-height:220px;overflow:auto}
+.history div{padding:6px 0;border-bottom:1px solid var(--line-soft)}
+.history div:last-child{border-bottom:0}
+
 @media (max-width:980px){
   html,body{height:auto;overflow:auto}
   body{background-attachment:fixed}
@@ -186,14 +218,23 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 </style></head><body>
 <div class="wrap">
 <header>
-  <div class="brand" aria-hidden="true">AI</div>
-  <h1>AI桌宠</h1>
+  <div class="brand-img" title="ZECTRIX 极趣"><img src="/logo.png" alt="ZECTRIX"></div>
+  <div>
+    <h1 style="display:flex;align-items:baseline;gap:10px">AI桌搭 <small style="font-size:11px;font-weight:500;color:var(--mid)">ai-desktop-pet</small></h1>
+  </div>
   <p class="sub">只监听 127.0.0.1 · 改动即时生效，不用重启</p>
   <div class="actions"><span id="stamp">—</span><button class="ghost icon" id="theme-btn" title="切换夜间模式" aria-label="切换夜间模式"></button></div>
 </header>
+<nav class="tabs">
+  <button class="on" data-view="overview">总览</button>
+  <button data-view="push">推送中心</button>
+  <button data-view="agents">Agent 与外观</button>
+  <button data-view="settings">设置</button>
+</nav>
 
-<main>
-  <div class="col side">
+<div id="view-overview" class="view on">
+<div class="view-grid">
+  <div class="stack">
   <section class="card preview">
     <div class="pv-head"><b>设备屏幕镜像</b><span class="live"><i></i>实时</span></div>
     <img id="shot" class="mirror-img" src="/screen.png" alt="设备屏幕镜像" width="400" height="300" onclick="openMirror()">
@@ -203,9 +244,18 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
       <button class="ghost" onclick="downloadMirror()">快照</button>
       <button class="ghost" onclick="openMirror()">放大</button>
     </div>
-    <p class="pv-hint">按 state.json 现画的设备画面，点图放大便于截图定位问题。改设置会自动保存并刷新。</p>
+    <p class="pv-hint">按 state.json 现画的设备画面，点图放大便于截图定位问题。</p>
   </section>
-
+  <section class="card">
+    <h2>连接状态</h2>
+    <div class="status-grid">
+      <div class="status-card"><b>本地服务</b><span id="st-lan">检测中…</span></div>
+      <div class="status-card"><b>云端 API</b><span id="st-cloud">未配置</span></div>
+      <div class="status-card"><b>推送通道</b><span id="st-channel">—</span></div>
+      <div class="status-card"><b>目标设备</b><span id="st-device">—</span></div>
+    </div>
+    <p class="hint">云端 API 在「设置」里配置 API Key 与设备。</p>
+  </section>
   <section class="card">
     <h2>设备上怎么操作</h2>
     <div class="keys">
@@ -214,27 +264,101 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
       <kbd>↑ / ↓</kbd><span>完成页翻看总结</span>
       <kbd>确认</kbd><span>退出总结 / 回到首页</span>
     </div>
-    <p class="hint">豆包、opencode 的造型在右侧 Agent 外观里改，设备按键不会动它们。</p>
   </section>
   </div>
-
-  <div class="col scroll">
-    <section class="card">
-      <h2>Agent 外观<span class="tip">每只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，鲸鱼娘归 DeepSeek Harness</span></h2>
-      <div id="agents"></div>
-    </section>
-
-    <div class="cols2">
-      <section class="card"><h2>显示字段</h2><div id="fields" class="rows"></div></section>
-      <section class="card"><h2>其他</h2><div id="other" class="rows"></div></section>
+  <div class="stack">
+  <section class="card">
+    <h2>当前 Agent 状态</h2>
+    <div id="agent-status" class="rows"></div>
+  </section>
+  <section class="card">
+    <h2>快速推送</h2>
+    <div class="push-tabs">
+      <button class="ghost" onclick="quickPush('screen')">推当前画面</button>
+      <button class="ghost" onclick="showView('push')">更多选项</button>
     </div>
+    <p class="hint">按当前通道（局域网 / 云端 / 双发）推送。</p>
+  </section>
+  </div>
+</div>
+</div>
 
-    <section class="card">
-      <h2>状态文案</h2>
-      <div id="labels" class="rows c2"></div>
+<div id="view-push" class="view">
+<div class="stack">
+  <section class="card">
+    <h2>立即推送<span class="tip">走当前配置的通道；云端需先在设置里配置</span></h2>
+    <div class="push-tabs">
+      <button class="on" data-kind="structured">标题+正文</button>
+      <button data-kind="text">纯文本</button>
+      <button data-kind="screen">当前画面</button>
+    </div>
+    <div id="push-structured">
+      <div class="form-row"><label>标题</label><input id="push-title" maxlength="200" placeholder="会议提醒"></div>
+      <div class="form-row"><label>正文</label><input id="push-body" maxlength="5000" placeholder="15:00 三楼会议室"></div>
+    </div>
+    <div id="push-text" style="display:none">
+      <div class="form-row"><label>文本</label><input id="push-text-input" maxlength="5000" placeholder="要推送的文字"></div>
+      <div class="form-row"><label>字号</label><input id="push-size" type="number" min="12" max="48" value="20"></div>
+    </div>
+    <div class="form-row"><label>页面编号</label><input id="push-page" placeholder="1-5，留空为临时页"></div>
+    <p class="pv-foot"><button onclick="doPush()">推送</button><button class="ghost" onclick="clearPush()">清空</button></p>
+    <p class="hint" id="push-result">—</p>
+  </section>
+  <div class="cols2">
+    <section class="card"><h2>自动推送规则</h2>
+      <label class="check-row"><input type="checkbox" id="auto-done"> 任务完成时推送摘要</label>
+      <label class="check-row"><input type="checkbox" id="auto-waiting"> 需要你操作时推送提醒</label>
+      <p class="hint">本地累积到触发条件才推；同一状态只推一次。</p>
+      <p class="pv-foot"><button class="ghost" onclick="saveAuto()">保存规则</button></p>
+    </section>
+    <section class="card"><h2>页面管理</h2>
+      <div class="form-row"><label>页面编号</label><input id="del-page" placeholder="1-5，留空删全部"></div>
+      <p class="pv-foot"><button class="ghost" onclick="deletePage()">删除页面</button></p>
+      <p class="hint">删除云端持久化的页面。</p>
     </section>
   </div>
-</main>
+  <section class="card"><h2>推送历史</h2><div id="push-history" class="history">暂无记录</div></section>
+</div>
+</div>
+
+<div id="view-agents" class="view">
+<div class="stack">
+  <section class="card">
+    <h2>Agent 外观<span class="tip">每只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，两套鲸鱼归 DeepSeek Harness</span></h2>
+    <div id="agents"></div>
+  </section>
+  <div class="cols2">
+    <section class="card"><h2>显示字段</h2><div id="fields" class="rows"></div></section>
+    <section class="card"><h2>其他</h2><div id="other" class="rows"></div></section>
+  </div>
+  <section class="card"><h2>状态文案</h2><div id="labels" class="rows c2"></div></section>
+</div>
+</div>
+
+<div id="view-settings" class="view">
+<div class="stack">
+  <section class="card">
+    <h2>极趣云开放 API<span class="tip">API Key 只存本机，不写日志、不上传</span></h2>
+    <div class="form-row"><label>API Key</label><input id="cloud-key" type="password" placeholder="zt_..." autocomplete="off"></div>
+    <div class="form-row"><label>设备 ID</label><input id="cloud-device" placeholder="AA:BB:CC:DD:EE:FF"></div>
+    <div class="form-row"><label>推送通道</label>
+      <select id="cloud-channel"><option value="lan">仅局域网 SDK</option><option value="cloud">仅云端 API</option><option value="both">双发（局域网 + 云端）</option></select>
+    </div>
+    <div class="form-row"><label>抖动算法</label><select id="cloud-dither"><option value="true">开启（默认）</option><option value="false">关闭（硬阈值）</option></select></div>
+    <div class="form-row"><label>默认页</label><input id="cloud-page" placeholder="1-5，留空临时页"></div>
+    <p class="pv-foot">
+      <button onclick="saveCloud()">保存</button>
+      <button class="ghost" onclick="loadCloudDevices()">拉取设备列表</button>
+    </p>
+    <p class="hint" id="cloud-msg">API Key 获取：cloud.zectrix.com → 开放 API → 创建 API Key</p>
+    <div id="cloud-devices" class="rows"></div>
+  </section>
+  <section class="card"><h2>关于</h2>
+    <p class="hint">AI桌搭（ai-desktop-pet）· 四 Agent 同屏 · 局域网直连 + 极趣云开放 API 双通道推送。</p>
+    <p class="hint">项目使用 <a href="https://www.zectrix.com/" target="_blank" rel="noopener">ZECTRIX 极趣</a> 官方 logo，设备能力由 zectrix-local-push-sdk 与开放 API 提供。</p>
+  </section>
+</div>
+</div>
 </div>
 <div id="toast"></div>
 <div id="mirror" onclick="if(event.target===this)closeMirror()">
@@ -326,6 +450,158 @@ function stampText() {
   return '画面更新于 ' + String(d.getHours()).padStart(2,'0') + ':' +
     String(d.getMinutes()).padStart(2,'0') + ':' + String(d.getSeconds()).padStart(2,'0');
 }
+
+
+/* ---------- 四区导航 ---------- */
+function showView(name) {
+  document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + name));
+  if (name === 'settings') loadCloud();
+  if (name === 'push') refreshStatus();
+}
+document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
+
+/* ---------- 云端 API ---------- */
+let cloudCfg = {};
+async function loadCloud() {
+  try {
+    const r = await fetch('/api/cloud');
+    cloudCfg = await r.json();
+    document.getElementById('cloud-key').value = cloudCfg.api_key || '';
+    document.getElementById('cloud-device').value = cloudCfg.device_id || '';
+    document.getElementById('cloud-channel').value = cloudCfg.channel || 'lan';
+    document.getElementById('cloud-dither').value = String(cloudCfg.dither !== false);
+    document.getElementById('cloud-page').value = cloudCfg.page_id || '';
+    document.getElementById('auto-done').checked = !!cloudCfg.auto_push_done;
+    document.getElementById('auto-waiting').checked = !!cloudCfg.auto_push_waiting;
+    refreshStatus();
+  } catch (e) { toast('读取云端配置失败：' + e, true); }
+}
+async function saveCloud() {
+  const body = {
+    api_key: document.getElementById('cloud-key').value,
+    device_id: document.getElementById('cloud-device').value,
+    channel: document.getElementById('cloud-channel').value,
+    dither: document.getElementById('cloud-dither').value === 'true',
+    page_id: document.getElementById('cloud-page').value,
+    auto_push_done: document.getElementById('auto-done').checked,
+    auto_push_waiting: document.getElementById('auto-waiting').checked,
+  };
+  try {
+    const r = await fetch('/api/cloud', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '保存失败');
+    await loadCloud();
+    toast('云端配置已保存');
+  } catch (e) { toast('保存失败：' + e, true); }
+}
+async function saveAuto() { await saveCloud(); }
+async function loadCloudDevices() {
+  const msg = document.getElementById('cloud-msg');
+  msg.textContent = '正在拉取设备…';
+  try {
+    // 先保存当前输入，保证用最新 key 拉取
+    await saveCloud();
+    const r = await fetch('/api/cloud/devices');
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '拉取失败');
+    const box = document.getElementById('cloud-devices');
+    box.innerHTML = '';
+    (j.devices || []).forEach(d => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<label>' + esc(d.alias || d.device_id) + '</label><span class="unit">' + esc(d.device_id) +
+        '</span><button class="ghost" onclick="pickDevice(\'' + esc(d.device_id) + '\')">选用</button>';
+      box.appendChild(row);
+    });
+    msg.textContent = '拉到 ' + (j.devices || []).length + ' 台设备';
+  } catch (e) { msg.textContent = '拉取失败：' + e; toast('拉取设备失败：' + e, true); }
+}
+function pickDevice(id) {
+  document.getElementById('cloud-device').value = id;
+  saveCloud();
+}
+
+/* ---------- 推送 ---------- */
+let pushKind = 'structured';
+document.querySelectorAll('.push-tabs button[data-kind]').forEach(b => b.addEventListener('click', () => {
+  pushKind = b.dataset.kind;
+  document.querySelectorAll('.push-tabs button[data-kind]').forEach(x => x.classList.toggle('on', x === b));
+  document.getElementById('push-structured').style.display = pushKind === 'structured' ? '' : 'none';
+  document.getElementById('push-text').style.display = pushKind === 'text' ? '' : 'none';
+}));
+function pushBody() {
+  const page = document.getElementById('push-page').value.trim();
+  if (pushKind === 'structured') return { kind:'structured', title:document.getElementById('push-title').value, body:document.getElementById('push-body').value, page_id:page };
+  if (pushKind === 'text') return { kind:'text', text:document.getElementById('push-text-input').value, font_size:parseInt(document.getElementById('push-size').value)||20, page_id:page };
+  return { kind:'screen', page_id:page };
+}
+async function doPush() {
+  const msg = document.getElementById('push-result');
+  msg.textContent = '推送中…';
+  try {
+    const r = await fetch('/api/cloud/push', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(pushBody()) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '推送失败');
+    msg.textContent = '已推送 ' + j.pushedPages + '/' + j.totalPages + ' 页';
+    addHistory(pushKind + ' · ' + msg.textContent);
+    toast('推送成功');
+  } catch (e) { msg.textContent = '失败：' + e; toast('推送失败：' + e, true); }
+}
+async function quickPush(kind) {
+  showView('push');
+  pushKind = kind;
+  document.querySelectorAll('.push-tabs button[data-kind]').forEach(x => x.classList.toggle('on', x.dataset.kind === kind));
+  document.getElementById('push-structured').style.display = kind === 'structured' ? '' : 'none';
+  document.getElementById('push-text').style.display = kind === 'text' ? '' : 'none';
+  await doPush();
+}
+function clearPush() {
+  ['push-title','push-body','push-text-input','push-page'].forEach(id => { const e = document.getElementById(id); if (e) e.value=''; });
+  document.getElementById('push-result').textContent = '—';
+}
+async function deletePage() {
+  const p = document.getElementById('del-page').value.trim();
+  try {
+    const r = await fetch('/api/cloud/page', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({page_id:p}) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '删除失败');
+    toast('已删除页面');
+  } catch (e) { toast('删除失败：' + e, true); }
+}
+function addHistory(text) {
+  const box = document.getElementById('push-history');
+  if (box.textContent.trim() === '暂无记录') box.innerHTML = '';
+  const d = document.createElement('div');
+  d.textContent = new Date().toLocaleTimeString() + ' · ' + text;
+  box.insertBefore(d, box.firstChild);
+  while (box.children.length > 30) box.removeChild(box.lastChild);
+}
+
+/* ---------- 状态 ---------- */
+async function refreshStatus() {
+  try {
+    const r = await fetch('/health');
+    document.getElementById('st-lan').textContent = r.ok ? '后台在线' : '离线';
+  } catch (e) { document.getElementById('st-lan').textContent = '离线'; }
+  const c = cloudCfg.api_key ? (cloudCfg.device_id ? '已配置' : '缺设备 ID') : '未配置';
+  document.getElementById('st-cloud').textContent = c;
+  document.getElementById('st-channel').textContent = (cloudCfg.channel || 'lan').toUpperCase();
+  document.getElementById('st-device').textContent = cloudCfg.device_id || '—';
+  try {
+    const a = await fetch('/api/agents');
+    const j = await a.json();
+    const box = document.getElementById('agent-status');
+    box.innerHTML = '';
+    Object.entries(j.agents || {}).forEach(([k, v]) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML = '<label>' + esc(v.name) + '</label><span class="unit">' + esc(k) + (v.enabled ? ' · 显示' : ' · 隐藏') + '</span>';
+      box.appendChild(row);
+    });
+  } catch (e) {}
+}
+
 
 /* 某只 Agent 能选的造型：后端按 fits() 给出 agents 清单，
    豆包只有小豆，WorkBuddy 与 opencode 是其余六套。 */
@@ -448,6 +724,7 @@ async function boot() {
   setTheme(document.documentElement.dataset.theme || 'light');
   document.getElementById('theme-btn').onclick = () =>
     setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  await loadCloud();
   const [c, s] = await Promise.all([
     fetch('/api/config').then(r => r.json()),
     fetch('/api/skins').then(r => r.json())

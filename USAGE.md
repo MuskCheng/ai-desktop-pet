@@ -1,4 +1,4 @@
-# AI桌宠（ai-desktop-pet）— 使用说明
+# AI桌搭（ai-desktop-pet）— 使用说明
 
 [ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode、DeepSeek Harness 四只 Agent 同屏。
 
@@ -180,16 +180,25 @@ ai-desktop-pet web --port 18766        :: 换端口
 ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 ```
 
-浏览器打开 `http://127.0.0.1:18765/`，可自定义：
+浏览器打开 `http://127.0.0.1:18765/`，页面分四区（顶栏使用 ZECTRIX 官方 logo）：
 
-| 分组 | 内容 |
+| 分区 | 内容 |
 | --- | --- |
-| 设备屏幕镜像 | 左侧按 `state.json` 每秒重画设备当前那一帧（400×300）；可暂停、下载快照、点击放大定位问题；下方附设备按键说明 |
-| Agent 外观 | 每只宠物独立选皮肤、改名称、单独开关显示。皮肤带缩略图，且**按归属过滤**：WorkBuddy 只能选六只猫（`pixel`/`abacus`/`fortune`/`astro`/`lens`/`latte`），豆包只能选 `doubao`，opencode 只能选 `opencode` |
-| 显示字段 | 花絮短语、上下文与 token、看总结提示，三个开关 |
-| 状态文案 | 七种状态的屏上文字改成自己的说法（最多 20 字） |
-| 其他 | 跟随 / 动画 / 提示音 / 总结开关、音量、**闲置隐藏**（多久没动作就从同屏撤掉，0 = 不隐藏） |
-| 主题 | 深浅两套主题一键切换，偏好存在浏览器本地；页面分色标记四只 Agent |
+| 总览 | 设备屏幕镜像（每秒刷新、暂停、快照、放大）、本地服务 / 云端 API / 通道 / 目标设备状态、四只 Agent 摘要、快速推当前画面 |
+| 推送中心 | 标题+正文 / 纯文本 / 当前画面三种即时推送；自动推送规则（完成 / 等你处理）；页面管理（pageId 1–5 或全部删除）；最近 30 条推送历史 |
+| Agent 与外观 | 每只宠物独立选皮肤、改名称、单独开关显示。皮肤带缩略图，且**按归属过滤**：WorkBuddy 六只猫，豆包 `doubao`，opencode `opencode`，DeepSeek Harness 两套鲸鱼 |
+| 设置 | 极趣云 API Key / 设备 ID / 通道（lan / cloud / both）/ 抖动 / 默认页 / 自动推送开关；可从云端拉取设备列表直接选用 |
+
+显示字段（在 Agent 与外观区）：花絮短语、上下文与 token、看总结提示；状态文案可覆盖七种状态；其他含跟随 / 动画 / 提示音 / 总结开关、音量、闲置隐藏。主题深浅切换，偏好存浏览器本地。
+
+### 极趣云开放 API
+
+在设置里填 API Key（`zt_...`）和设备 ID 后即可走云端通道；Key 只写本机 `state.json`，不进日志。API Key 在 cloud.zectrix.com → 开放 API → 创建。
+
+- **通道**：`lan` 仅局域网 SDK、`cloud` 仅云端、`both` 双发。
+- **即时推送**：推送中心填标题正文 / 文本 / 选当前画面；pageId 1–5 会持久化到设备。
+- **自动推送**：任务完成、需要你操作时把摘要推到云端；用 `announced` 指纹去重，同一状态只推一次。
+- **接口**：`/api/cloud`（GET/POST 配置）、`/api/cloud/devices`（列设备）、`/api/cloud/push`（POST 推送）、`/api/cloud/page`（POST 删页面）。
 
 接口（均为本机）：
 
@@ -201,6 +210,11 @@ ai-desktop-pet watch --web-port 0      :: 守护里关闭后台
 | `GET` | `/api/skins` | 全部造型（含 `owner`：属于哪个 Agent；`agents`：哪几只 Agent 能用） |
 | `GET` | `/screen.png` | 按 `state.json` 现画设备当前画面，用于后台预览 |
 | `POST` | `/api/doubao` | 推一条豆包状态（脚本集成用；后台不提供手动入口） |
+| `GET` / `POST` | `/api/cloud` | 读 / 写极趣云配置（本机 state.json） |
+| `GET` | `/api/cloud/devices` | 从云端拉取设备列表 |
+| `POST` | `/api/cloud/push` | 云端推送（kind: structured / text / screen） |
+| `POST` | `/api/cloud/page` | 删除云端页面 |
+| `GET` | `/logo.png` | ZECTRIX 官方 logo |
 | `GET` | `/api/health` | 健康检查 |
 
 配置写进 `state.json`，守护每帧读回（见 `main.rs::disk_settings`），**无需重启**。

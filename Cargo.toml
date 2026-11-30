@@ -1,9 +1,9 @@
 [package]
 name = "ai-desktop-pet"
-version = "0.7.7"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
-description = "ai-desktop-pet：ZECTRIX Note 4 像素宠物，WorkBuddy、豆包工作与 opencode 三 Agent 同屏跟随，内嵌 Web 管理后台，经 zectrix-sdk 局域网直连推送"
+description = "AI桌搭（ai-desktop-pet）：ZECTRIX Note 4 像素宠物，WorkBuddy / 豆包工作 / opencode / DeepSeek Harness 四 Agent 同屏，内嵌 Web 管理后台，局域网直连 + 极趣云开放 API 双通道推送"
 repository = "https://github.com/MuskCheng/ai-desktop-pet"
 readme = "README.md"
 keywords = ["zectrix", "eink", "workbuddy", "pet"]
@@ -20,6 +20,8 @@ fontdue = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # 只读 WorkBuddy 的 ~/.workbuddy/workbuddy.db（session_usage.used/size）取上下文占用
 rusqlite = { version = "0.32", features = ["bundled"] }
+# 云端开放 API：列设备、推送图片/文本。用 rustls 避免依赖系统 OpenSSL。
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "multipart"] }
 
 # 推送时刻从 WorkBuddy 窗口读「准备中」那行花絮（UI Automation）。
 # 该文案只在渲染进程内存里，磁盘上没有副本，只能走界面读。

@@ -317,6 +317,101 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             text("application/json; charset=utf-8",
                  json!({"agents": agents, "fields": settings.fields, "labels": settings.labels}).to_string())
         }
+        ("GET", "/api/cloud") => {
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            text("application/json; charset=utf-8", serde_json::to_string(&cloud)?)
+        }
+        ("POST", "/api/cloud") => {
+            let patch: serde_json::Value = serde_json::from_str(&req.body).context("云端配置 JSON 格式错误")?;
+            let mut store = read_store(state_path)?;
+            let mut cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            if let Some(v) = patch.get("api_key").and_then(|v| v.as_str()) { cloud.api_key = v.trim().into(); }
+            if let Some(v) = patch.get("device_id").and_then(|v| v.as_str()) { cloud.device_id = v.trim().into(); }
+            if let Some(v) = patch.get("dither") { cloud.dither = v.as_bool().unwrap_or(cloud.dither); }
+            if let Some(v) = patch.get("page_id").and_then(|v| v.as_str()) { cloud.page_id = v.trim().into(); }
+            if let Some(v) = patch.get("channel").and_then(|v| v.as_str()) { cloud.channel = v.trim().into(); }
+            if let Some(v) = patch.get("auto_push_done") { cloud.auto_push_done = v.as_bool().unwrap_or(cloud.auto_push_done); }
+            if let Some(v) = patch.get("auto_push_waiting") { cloud.auto_push_waiting = v.as_bool().unwrap_or(cloud.auto_push_waiting); }
+            let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
+            obj.insert("cloud".into(), serde_json::to_value(&cloud)?);
+            write_store(state_path, &store)?;
+            text("application/json; charset=utf-8",
+                 json!({"ok": true, "message": "云端配置已保存到本机"}).to_string())
+        }
+        ("GET", "/api/cloud/devices") => {
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            match crate::cloud::devices(&cloud) {
+                Ok(list) => text("application/json; charset=utf-8",
+                                 json!({"ok": true, "devices": list}).to_string()),
+                Err(e) => text("application/json; charset=utf-8",
+                               json!({"ok": false, "error": format!("{e}")}).to_string()),
+            }
+        }
+        ("POST", "/api/cloud/push") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("推送 JSON 格式错误")?;
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let page = body.get("page_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            let kind = body.get("kind").and_then(|v| v.as_str()).unwrap_or("structured");
+            let result = match kind {
+                "text" => {
+                    let t = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                    let size = body.get("font_size").and_then(|v| v.as_u64()).unwrap_or(20).min(255) as u8;
+                    crate::cloud::push_text(&cloud, t, size, page)
+                }
+                "screen" => {
+                    // 把当前预览画面推成图片
+                    match screen_png(state_path) {
+                        Ok(bytes) => {
+                            let p = data_dir.join("out").join("cloud-push.png");
+                            let _ = std::fs::create_dir_all(p.parent().unwrap());
+                            if let Err(e) = std::fs::write(&p, bytes) {
+                                Err(anyhow::anyhow!("写临时图片失败：{e}"))
+                            } else {
+                                crate::cloud::push_image(&cloud, &p, page)
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+                _ => {
+                    let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                    let text_body = body.get("body").and_then(|v| v.as_str()).unwrap_or("");
+                    crate::cloud::push_structured(&cloud, title, text_body, page)
+                }
+            };
+            match result {
+                Ok((total, pushed)) => text("application/json; charset=utf-8",
+                    json!({"ok": true, "totalPages": total, "pushedPages": pushed}).to_string()),
+                Err(e) => text("application/json; charset=utf-8",
+                    json!({"ok": false, "error": format!("{e}")}).to_string()),
+            }
+        }
+        ("POST", "/api/cloud/page") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("页面 JSON 格式错误")?;
+            let store = read_store(state_path)?;
+            let cloud: crate::cloud::CloudSettings = store.get("cloud")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let page = body.get("page_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+            match crate::cloud::delete_page(&cloud, page) {
+                Ok(()) => text("application/json; charset=utf-8", json!({"ok":true}).to_string()),
+                Err(e) => text("application/json; charset=utf-8", json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
+        ("GET", "/logo.png") => {
+            Ok(("200 OK".into(), "image/png".into(), LOGO.to_vec()))
+        }
         ("GET", "/api/health") => {
             text("application/json; charset=utf-8", json!({"ok": true}).to_string())
         }
@@ -368,6 +463,7 @@ pub async fn serve(port: u16, state_path: PathBuf, data_dir: PathBuf) -> Result<
 /// 页面单独放在 `web_page.html`，编译期嵌进二进制——省得在 Rust 字符串里
 /// 维护一大段 HTML/CSS/JS，改版式不用碰引号转义。
 pub const PAGE: &str = include_str!("web_page.html");
+const LOGO: &[u8] = include_bytes!("../docs/zectrix-logo-horizontal.png");
 
 #[cfg(test)]
 mod tests {
