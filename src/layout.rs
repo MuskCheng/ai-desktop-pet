@@ -62,14 +62,13 @@ fn title_lines(value: &str, width: usize, max: usize) -> Vec<String> {
 
 /// 标题只占一行：能显示多少显示多少，放不下的直接 `...` 打断，绝不折行。
 /// 折行会把第二行字挤进 detail 区、破坏整块布局——用户宁可看半截标题加省略号。
-fn one_line_title(value: &str, width: usize) -> String {
+fn one_line_title(value: &str, size: i32, bold: bool, max_px: i32) -> String {
+    let budget = max_px - char_width('.', size, bold) * 3;
     let mut out = String::new();
-    let mut used = 0.0;
-    let w = width as f32;
+    let mut used = 0;
     for ch in value.chars() {
-        let cw = if ch.is_ascii() { 0.6 } else { 2.0 };
-        // 预留三个点的位置（ASCII 点按 0.6 估，共 1.8），超了就停。
-        if used + cw > w - 1.8 {
+        let cw = char_width(ch, size, bold);
+        if used + cw > budget {
             break;
         }
         out.push(ch);
@@ -79,6 +78,46 @@ fn one_line_title(value: &str, width: usize) -> String {
         out.push_str("...");
     }
     out
+}
+
+/// 单个字符的像素宽度估算。
+///
+/// 字体只在 raster 里加载，layout 拿不到字形的真实 advance，只能用标定出来的
+/// 比例：雅黑粗体 ASCII 约 0.70 个字号、常规 ASCII 约 0.62、全宽字符按 1.0。
+/// **宁可估宽**——估窄了会让 raster 按 width_limit 把最后一个字的笔画裁掉，
+/// 屏幕上看就是「WorkBuddy」后面粘了半个括号。
+fn char_width(ch: char, size: i32, bold: bool) -> i32 {
+    if ch.is_ascii() {
+        size * if bold { 70 } else { 62 } / 100
+    } else if ch.is_ascii_whitespace() {
+        size / 4
+    } else {
+        size
+    }
+}
+
+fn text_width(s: &str, size: i32, bold: bool) -> i32 {
+    s.chars().map(|c| char_width(c, size, bold)).sum()
+}
+
+/// 「名字 + 间距 + 状态」要一起塞进 `max_w` 时的字号。
+///
+/// 从 `max_size` 逐级往下降，直到整行放得下；名字绝不截断，靠降字号容纳。
+/// 真降到 `min_size` 还放不下（超长名字 + 长状态），就返回 `min_size`，
+/// 由调用方按整行宽度绘制，让名字先占满、状态自然溢出——总比把名字截半截强。
+fn fit_status_size(
+    name: &str,
+    label: &str,
+    max_w: i32,
+    gap: i32,
+    max_size: i32,
+    min_size: i32,
+) -> i32 {
+    let mut size = max_size;
+    while size > min_size && text_width(name, size, true) + gap + text_width(label, size, false) > max_w {
+        size -= 1;
+    }
+    size
 }
 
 /// 千分位格式化：2023.15 → "2,023.15"（与设置页显示一致）。
@@ -189,19 +228,18 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
 
     if let Some(line) = line {
         // 状态行：Agent 名字必须完整显示（不截断），状态词紧跟其后。
-        // 名字长就整体降字号来容纳，绝不把「DeepSeek Harness」这类截成半截。
+        // 名字长就把整行降字号（名字与状态同字号），一直降到放得下为止——
+        // 之前只按名字宽度降、又按估窄的宽度定 name 的 width_limit，
+        // raster 就把最后一个字裁掉了，屏幕上看是「WorkBuddy)」这种残字。
         let label = line.label_text(&model.settings);
-        let label_size = 22;
         let gap = 18;
-        let mut name_size = 22;
-        while name_size > 12
-            && approx_width(&line.name, name_size) + gap + approx_width(&label, label_size) > 238
-        {
-            name_size -= 1;
-        }
-        let name_w = approx_width(&line.name, name_size);
-        text_bold(&mut e, &line.name, 16, 116, name_size, name_w + 8);
-        text(&mut e, &label, 16 + name_w + gap, 116, label_size, 238 - name_w - gap);
+        // 右边界留给宠物：宠物从 x=254 起，两侧各留 8px 喘气。
+        let avail = 230;
+        let size = fit_status_size(&line.name, &label, avail, gap, 22, 9);
+        let name_w = text_width(&line.name, size, true);
+        text_bold(&mut e, &line.name, 16, 116, size, name_w + 12);
+        let label_x = 16 + name_w + gap;
+        text(&mut e, &label, label_x, 116, size, (16 + avail - label_x).max(24));
 
         let tasks = &line.tasks;
         if tasks.len() <= 1 {
@@ -211,7 +249,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                 .map(|t| t.event.title.clone())
                 .unwrap_or_else(|| line.title.clone());
             // 标题始终加粗；只显示一行，放不下用 ... 打断，不折行挤占下方布局。
-            let title = one_line_title(&title, 26);
+            let title = one_line_title(&title, 18, true, 224);
             text_bold(&mut e, &title, 16, 146, 18, 224);
 
             // AskUserQuestion 的题干：说清确认什么，设备上不列选项（按不动）。
@@ -294,7 +332,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                     _ => "·",
                 };
                 text(&mut e, status_mark, 16, y, 14, 16);
-                let title = one_line_title(&task.event.title, 26);
+                let title = one_line_title(&task.event.title, 16, true, 210);
                 text_bold(&mut e, &title, 36, y, 16, 210);
 
                 // 摘要：工作态取活动明细，完成态取总结首句，等待态取题干。
@@ -406,16 +444,6 @@ fn render_multi_inner(
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
 
-/// 粗略估算一行字的像素宽度，只用来把同一行里的下一段文字摆到名字后面。
-/// 真宽由光栅器算，这里差几个像素无所谓——它只决定 x 起点，不参与换行。
-fn approx_width(s: &str, size: i32) -> i32 {
-    s.chars()
-        // 实测微软雅黑在 16px 下 ASCII 半角约 0.62 个字号宽，按 0.55 估会
-        // 把状态词压到名字尾巴上。
-        .map(|c| if c.is_ascii() { size * 31 / 50 } else { size })
-        .sum()
-}
-
 /// 一行 Agent：左边文字、右边宠物。
 ///
 /// 第一行（前台）的宠物贴右边、按 3 倍点阵画；第二行整体左移 28 像素，
@@ -465,18 +493,18 @@ fn agent_row(
     // 这一档整体降一号字号、标题只留一行，名字也往下收一点。
     let tight = !idle && h < 96;
 
-    // 名字与状态同一行；Agent 名字完整显示不截断，长名字降字号来容纳状态词。
+    // 名字与状态同一行：名字完整显示不截断，放不下就把整行降字号。
     let label = line.label_text(&model.settings);
-    let label_size = if tight { 12 } else { 14 };
-    let gap = if tight { 12 } else { 16 };
-    let mut name_size = if tight { 14 } else { 16 };
-    while name_size > 9
-        && approx_width(&line.name, name_size) + gap + approx_width(&label, label_size) > text_w - 8
+    let gap = if tight { 10 } else { 14 };
+    let max_size = if tight { 14 } else { 16 };
+    let mut size = max_size;
+    while size > 9
+        && text_width(&line.name, size, false) + gap + text_width(&label, size, false) > text_w - 6
     {
-        name_size -= 1;
+        size -= 1;
     }
-    let name_w = approx_width(&line.name, name_size);
-    text(e, &line.name, 16, top + if tight { 18 } else { 24 }, name_size, name_w + 8);
+    let name_w = text_width(&line.name, size, false);
+    text(e, &line.name, 16, top + if tight { 18 } else { 24 }, size, name_w + 10);
     let needs_action = line.status == Status::Waiting;
     let status_x = (16 + name_w + gap).min(pet_x - 104);
     let status_y = top + if tight { 19 } else { 24 };
@@ -489,7 +517,14 @@ fn agent_row(
         rect_r(e, bx, by, bw, bh, sz, Some(0));
         text_white(e, &label, status_x, by + bh - 6, tx, 92);
     } else {
-        text(e, &label, status_x, status_y, label_size, 110);
+        text(
+            e,
+            &label,
+            status_x,
+            status_y,
+            size,
+            (16 + text_w - status_x).max(24),
+        );
     }
 
     if idle {
@@ -506,9 +541,8 @@ fn agent_row(
         let title_size = if tight { 15 } else { 19 };
         let title_y = top + if tight { 38 } else if h >= 170 { 58 } else { 42 };
         let title_step = if tight { 19 } else if h >= 170 { 25 } else { 22 };
-        let units = (text_w * 2 / title_size).max(6) as usize;
         // 标题只占一行：放不下直接 ... 截断，绝不折行挤掉下方 detail。
-        let title = one_line_title(&title, units);
+        let title = one_line_title(&title, title_size, true, text_w);
         text_bold(e, &title, 16, title_y, title_size, text_w);
         // 执行内容（「正在执行命令 xxx」）：一行放不下就折成两行，显示更多信息。
         let detail = line
@@ -536,11 +570,11 @@ fn agent_row(
             // 刚完成的行：任务名与用时还得留着，否则整条只剩一个「任务完成」，
             // 用户回头看一眼屏幕根本不知道做完了什么。
             if let Some(t) = &line.last_terminal {
-                let units = (text_w * 2 / 16).max(6) as usize;
-                let title = one_line_title(&t.event.title, units);
+                let tsize = if tight { 15 } else { 16 };
+                let title = one_line_title(&t.event.title, tsize, true, text_w);
                 let ty = top + if tight { 38 } else if h >= 170 { 56 } else { 44 };
                 let step = if tight { 19 } else { 21 };
-                text_bold(e, &title, 16, ty, if tight { 15 } else { 16 }, text_w);
+                text_bold(e, &title, 16, ty, tsize, text_w);
                 let detail = t.event.detail.trim();
                 if !detail.is_empty() {
                     let dy = ty + step + 2;
@@ -562,13 +596,14 @@ fn agent_row(
             let lead = top + if tight { 36 } else { 44 };
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
                 let y0 = lead + i as i32 * row_h;
-                let units = (text_w * 2 / 14).max(6) as usize;
-                let t = one_line_title(&task.event.title, units);
                 let mark = if task.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
                     "（后台）"
                 } else {
                     ""
                 };
+                // 前缀「· 」和后缀「（后台）」也占宽度，标题的预算得先扣掉。
+                let budget = text_w - text_width("· ", 14, false) - text_width(mark, 14, false);
+                let t = one_line_title(&task.event.title, 14, false, budget);
                 text(e, &format!("· {t}{mark}"), 16, y0, 14, text_w);
                 let sub = task.event.detail.trim();
                 if !sub.is_empty() {
@@ -1514,6 +1549,7 @@ mod tests {
         }
     }
 }
+
 
 
 

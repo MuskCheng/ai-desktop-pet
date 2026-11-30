@@ -1,6 +1,6 @@
 [package]
 name = "ai-desktop-pet"
-version = "0.7.6"
+version = "0.7.7"
 edition = "2021"
 license = "MIT"
 description = "ai-desktop-pet：ZECTRIX Note 4 像素宠物，WorkBuddy、豆包工作与 opencode 三 Agent 同屏跟随，内嵌 Web 管理后台，经 zectrix-sdk 局域网直连推送"
