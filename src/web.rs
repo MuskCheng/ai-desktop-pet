@@ -108,18 +108,21 @@ fn fonts() -> Result<&'static crate::raster::Fonts> {
 ///
 /// 后台选皮肤时看图比看名字快得多；图现画的好处是永远和代码同步，
 /// 改了造型不用记得去更新截图。
-fn skin_png(id: &str) -> Result<Vec<u8>> {
-    if let Some(bytes) = skin_cache().lock().unwrap().get(id) {
+fn skin_png(id: &str, status: Option<Status>) -> Result<Vec<u8>> {
+    let state = status.unwrap_or(Status::Working);
+    // 缓存 key 带状态：同一造型的不同表情各存一份，互不覆盖。
+    let key = format!("{id}:{}", state.key());
+    if let Some(bytes) = skin_cache().lock().unwrap().get(&key) {
         return Ok(bytes.clone());
     }
     let skin = crate::sprite::Skin::parse(id)
         .with_context(|| format!("没有这个造型：{id}"))?;
     let mut elements = vec![];
-    crate::sprite::draw(&mut elements, 8, 6, 5, skin, Some(Status::Working), 0);
+    crate::sprite::draw(&mut elements, 8, 6, 5, skin, Some(state), 0);
     let scene = json!({"canvas": {"w": 400, "h": 300}, "elements": elements});
     let pixels = crate::raster::render(&scene, fonts()?);
     let bytes = crate::raster::crop_png(&pixels, 0, 0, 166, 216)?;
-    skin_cache().lock().unwrap().insert(id.to_string(), bytes.clone());
+    skin_cache().lock().unwrap().insert(key, bytes.clone());
     Ok(bytes)
 }
 
@@ -233,10 +236,14 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("GET", "/") | ("GET", "/index.html") => {
             Ok(("200 OK".into(), "text/html; charset=utf-8".into(), PAGE.as_bytes().to_vec()))
         }
-        // 造型缩略图：/skin/doubao.png
+        // 造型缩略图：/skin/doubao.png，可带 ?status=done 看不同表情。
         ("GET", p) if p.starts_with("/skin/") && p.ends_with(".png") => {
             let id = &p["/skin/".len()..p.len() - 4];
-            match skin_png(id) {
+            // 从原始 path（未去掉 query）里取 status；非法值当 Working。
+            let status = req.path.split_once('?')
+                .and_then(|(_, q)| q.split('&').find(|kv| kv.starts_with("status=")))
+                .and_then(|kv| Status::parse(&kv["status=".len()..]));
+            match skin_png(id, status) {
                 Ok(bytes) => Ok(("200 OK".into(), "image/png".into(), bytes)),
                 Err(e) => Ok(("404 Not Found".into(), "text/plain; charset=utf-8".into(),
                              format!("{e}").into_bytes())),
@@ -446,7 +453,7 @@ mod tests {
 
     #[test]
     fn skin_thumbnail_is_a_png() {
-        let png = skin_png("doubao").expect("造型缩略图应能生成");
+        let png = skin_png("doubao", None).expect("造型缩略图应能生成");
         assert!(png.starts_with(b"\x89PNG"), "缩略图必须是 PNG");
         assert!(png.len() > 500, "缩略图不应为空图");
     }
