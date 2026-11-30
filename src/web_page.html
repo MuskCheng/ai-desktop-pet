@@ -161,6 +161,21 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 #toast.on{opacity:1;transform:none}
 #toast.err{background:#a3271d;color:#fff}
 
+/* 设备屏幕镜像：点图放大，便于截图定位问题 */
+.mirror-img{width:100%;height:auto;display:block;border-radius:11px;background:#fff;
+  aspect-ratio:4/3;box-shadow:0 0 0 1px var(--imgline),0 10px 24px var(--shadow);
+  cursor:zoom-in}
+#mirror{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:center;
+  justify-content:center;z-index:20;padding:28px;backdrop-filter:blur(4px)}
+#mirror.on{display:flex}
+#mirror .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;
+  padding:16px;box-shadow:0 24px 60px rgba(0,0,0,.4)}
+#mirror .head{display:flex;align-items:center;gap:12px;margin-bottom:12px;color:var(--mid);font-size:12px}
+#mirror .head b{color:var(--ink);font-size:14px}
+#mirror .head span{margin-left:auto;font-variant-numeric:tabular-nums}
+#mirror img{display:block;width:min(80vw,800px);height:auto;background:#fff;border:1px solid var(--imgline);border-radius:8px}
+#mirror .foot{display:flex;gap:8px;margin-top:12px}
+
 @media (max-width:980px){
   html,body{height:auto;overflow:auto}
   body{background-attachment:fixed}
@@ -180,10 +195,15 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 <main>
   <div class="col side">
   <section class="card preview">
-    <div class="pv-head"><b>屏幕预览</b><span class="live"><i></i>实时</span></div>
-    <img id="shot" src="/screen.png" alt="设备屏幕预览" width="400" height="300">
-    <div class="pv-foot"><span>400 × 300 · 灰度</span><button class="ghost" onclick="refresh(true)">刷新</button></div>
-    <p class="pv-hint">这就是设备此刻会画的画面。改下面的设置会自动保存并刷新。</p>
+    <div class="pv-head"><b>设备屏幕镜像</b><span class="live"><i></i>实时</span></div>
+    <img id="shot" class="mirror-img" src="/screen.png" alt="设备屏幕镜像" width="400" height="300" onclick="openMirror()">
+    <div class="pv-foot"><span>400 × 300 · 灰度 · 每秒刷新</span>
+      <button class="ghost" onclick="refresh(true)">刷新</button>
+      <button class="ghost" onclick="toggleMirror()">暂停</button>
+      <button class="ghost" onclick="downloadMirror()">快照</button>
+      <button class="ghost" onclick="openMirror()">放大</button>
+    </div>
+    <p class="pv-hint">按 state.json 现画的设备画面，点图放大便于截图定位问题。改设置会自动保存并刷新。</p>
   </section>
 
   <section class="card">
@@ -217,6 +237,17 @@ kbd{white-space:nowrap;text-align:center;display:inline-block;border:1px solid v
 </main>
 </div>
 <div id="toast"></div>
+<div id="mirror" onclick="if(event.target===this)closeMirror()">
+  <div class="panel">
+    <div class="head"><b>设备屏幕镜像</b><span id="mirror-stamp">—</span></div>
+    <img id="mirror-img" src="/screen.png" alt="设备屏幕镜像放大">
+    <div class="foot">
+      <button class="ghost" onclick="refresh(true)">刷新</button>
+      <button class="ghost" onclick="downloadMirror()">下载快照</button>
+      <button onclick="closeMirror()">关闭</button>
+    </div>
+  </div>
+</div>
 <script>
 let cfg = {}, skins = [], timer = null;
 const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作'], ['opencode', 'opencode'], ['dsh', 'DeepSeek Harness']];
@@ -257,11 +288,38 @@ function toast(msg, bad) {
   t._h = setTimeout(() => t.className = '', 2200);
 }
 
-/* 预览：按 state.json 现画，加时间戳绕开缓存。 */
+/* 设备屏幕镜像：按 state.json 现画，加时间戳绕开缓存；主图与放大图一起更新。 */
+let mirrorPaused = false;
 function refresh(force) {
+  if (mirrorPaused && !force) return;
+  const url = '/screen.png?t=' + Date.now();
   const img = document.getElementById('shot');
-  img.src = '/screen.png?t=' + Date.now();
-  if (force) img.onload = () => { document.getElementById('stamp').textContent = stampText(); };
+  const big = document.getElementById('mirror-img');
+  if (img) img.src = url;
+  if (big) big.src = url;
+  if (force) {
+    document.getElementById('stamp').textContent = stampText();
+    document.getElementById('mirror-stamp').textContent = stampText();
+  }
+}
+function toggleMirror() {
+  mirrorPaused = !mirrorPaused;
+  const b = document.querySelectorAll('.pv-foot button')[1];
+  if (b) b.textContent = mirrorPaused ? '继续' : '暂停';
+  toast(mirrorPaused ? '镜像已暂停' : '镜像继续刷新');
+}
+function openMirror() {
+  document.getElementById('mirror').classList.add('on');
+  refresh(true);
+}
+function closeMirror() {
+  document.getElementById('mirror').classList.remove('on');
+}
+function downloadMirror() {
+  const a = document.createElement('a');
+  a.href = '/screen.png?t=' + Date.now();
+  a.download = 'ai-desktop-pet-' + new Date().toISOString().replace(/[:.]/g,'-') + '.png';
+  a.click();
 }
 function stampText() {
   const d = new Date();
@@ -400,10 +458,16 @@ async function boot() {
   document.querySelectorAll('#fields input,#labels input,#other input')
     .forEach(n => n.addEventListener('change', scheduleSave));
   const img = document.getElementById('shot');
-  img.addEventListener('load', () => { document.getElementById('stamp').textContent = stampText(); });
-  if (img.complete) document.getElementById('stamp').textContent = stampText();
-  // 任务状态自己会变，预览每 5 秒跟一次；页面在后台时不占资源。
-  setInterval(() => { if (!document.hidden) refresh(false); }, 5000);
+  img.addEventListener('load', () => {
+    document.getElementById('stamp').textContent = stampText();
+    document.getElementById('mirror-stamp').textContent = stampText();
+  });
+  if (img.complete) {
+    document.getElementById('stamp').textContent = stampText();
+    document.getElementById('mirror-stamp').textContent = stampText();
+  }
+  // 设备屏幕镜像每秒跟一次，页面在后台时不占资源。
+  setInterval(() => { if (!document.hidden) refresh(false); }, 1000);
 }
 boot();
 </script></body></html>

@@ -94,6 +94,33 @@ pub fn cli_path() -> PathBuf {
     PathBuf::from("opencode")
 }
 
+/// 会话当前用的模型，供语音投递的 CLI 沿用。
+/// CLI 有自己的默认模型（额度可能已用完），不指定就会用错模型报
+/// `Free usage limit reached`，而用户其实只是在当前会话里补一句话。
+pub fn session_model(session: &str) -> Option<String> {
+    let conn = open_db()?;
+    let raw: String = conn
+        .query_row(
+            "select coalesce(model,'') from session_v2 where id = ?1",
+            [session],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let id = v.get("id")?.as_str()?;
+    let provider = v
+        .get("providerID")
+        .and_then(|p| p.as_str())
+        .unwrap_or("opencode");
+    let variant = v.get("variant").and_then(|x| x.as_str()).unwrap_or("");
+    let model = if variant.is_empty() {
+        format!("{provider}/{id}")
+    } else {
+        format!("{provider}/{id}#{variant}")
+    };
+    Some(model)
+}
+
 /// 打开只读连接。直连失败（副本被锁死/权限不足）时复制一份再开。
 pub fn open_db() -> Option<rusqlite::Connection> {
     let src = db_path()?;

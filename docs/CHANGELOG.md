@@ -81,6 +81,8 @@
 
 ### 修复
 - opencode 语音投递在守护进程里报 `program not found`：计划任务启动的进程 PATH 没有 npm 全局目录。CLI 改为探测 `%APPDATA%\npm\node_modules\@opencode\cli\bin\opencode.exe` 等实体路径，找不到才退回 PATH。
+- CLI 是控制台程序，从守护进程启动会弹出黑色空窗口：加 `CREATE_NO_WINDOW` 隐藏；失败时同时读 stdout/stderr，不再只显示「发送失败：」没有原因。CLI 也改用电文会话自己的模型，不再用默认模型撞免费额度。
+- Web 后台的屏幕预览升级为设备屏幕镜像：每秒刷新、点击放大、暂停、下载快照，方便截图定位问题。
 
 ### opencode 语音输入
 - 语音候选目标扩展到 opencode 会话：识别文本第一次确认只锁定目标，第二次调用本地 `opencode run --session <会话 id> <文本>` 直接投递，不需要窗口在前台。WorkBuddy 仍走两步粘贴/回车，设备上的提示按来源区分。

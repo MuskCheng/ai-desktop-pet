@@ -2795,16 +2795,32 @@ async fn send_voice(target: Option<voice::Target>, text: String) -> Result<()> {
     if target.as_ref().is_some_and(|t| t.source == "opencode") {
         let t = target.unwrap();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let out = std::process::Command::new(ai_desktop_pet::opencode::cli_path())
-                .args(["run", "--session", &t.session, &text])
+            #[cfg(windows)]
+            use std::os::windows::process::CommandExt;
+            #[cfg(windows)]
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+            let model = ai_desktop_pet::opencode::session_model(&t.session);
+            let mut cmd = std::process::Command::new(ai_desktop_pet::opencode::cli_path());
+            // 守护进程从计划任务启动，CLI 是控制台程序：不加这个标志会弹出一个黑窗口。
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.args(["run", "--session", &t.session]);
+            // 用会话自己的模型，别让 CLI 的默认模型（额度可能已耗尽）接住这句话。
+            if let Some(m) = &model {
+                cmd.args(["--model", m]);
+            }
+            cmd.arg(&text)
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .output()?;
+                .stderr(std::process::Stdio::piped());
+            let out = cmd.output()?;
             if !out.status.success() {
-                anyhow::bail!(
-                    "opencode 发送失败：{}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
+                // CLI 的报错有时走 stderr，有时只写 stdout；两边都带上，
+                // 免得设备上只剩一句「opencode 发送失败：」没有原因。
+                let err = String::from_utf8_lossy(&out.stderr);
+                let out_text = String::from_utf8_lossy(&out.stdout);
+                let why = if err.trim().is_empty() { out_text } else { err };
+                anyhow::bail!("opencode 发送失败：{}", why.trim());
             }
             Ok(())
         })
