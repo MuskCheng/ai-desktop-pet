@@ -339,39 +339,28 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 20 -Encod
 
 ## 十套造型
 
+下面挑四套代表造型各展示一张（每类 Agent 一张）：
+
 <table>
   <tr>
-    <td align="center"><img src="docs/skin-pixel.png" width="270" alt="像素喵"><br><b>像素喵</b> <code>pixel</code>（默认）<br>针织尖帽 · 光剑与圆盾</td>
-    <td align="center"><img src="docs/skin-abacus.png" width="270" alt="金算喵"><br><b>金算喵</b> <code>abacus</code><br>连帽衫 · 算盘与账本</td>
-    <td align="center"><img src="docs/skin-fortune.png" width="270" alt="暴富喵"><br><b>暴富喵</b> <code>fortune</code><br>机能外套 · 大耳机 · 金条</td>
+    <td align="center"><img src="docs/skin-pixel.png" width="270" alt="像素喵"><br><b>像素喵</b> <code>pixel</code>（WorkBuddy 默认）<br>针织尖帽 · 光剑与圆盾</td>
+    <td align="center"><img src="docs/skin-doubao.png" width="270" alt="小豆"><br><b>小豆</b> <code>doubao</code>（豆包）<br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/skin-astro.png" width="270" alt="星际喵"><br><b>星际喵</b> <code>astro</code><br>宇航服 · 头盔 · 猫爪旗</td>
-    <td align="center"><img src="docs/skin-lens.png" width="270" alt="镜头喵"><br><b>镜头喵</b> <code>lens</code><br>毛线帽 · 条纹衫背带裤 · 旁轴相机</td>
-    <td align="center"><img src="docs/skin-latte.png" width="270" alt="拿铁喵"><br><b>拿铁喵</b> <code>latte</code><br>针织帽 · 围巾马甲 · 一杯手冲</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/skin-doubao.png" width="270" alt="小豆"><br><b>小豆</b> <code>doubao</code><br>齐肩棕发 · 小芽发夹 · 黑外套与绿领带</td>
     <td align="center"><img src="docs/skin-opencode.png" width="270" alt="小码"><br><b>小码</b> <code>opencode</code><br>黑方块 · 白框 · 屏幕里跑着 <code>&gt;</code> 与光标</td>
-    <td align="center"><b>小鲸鱼</b> <code>whale</code><br>蓝发女仆 · 白围裙鲸鱼标志 · 鲸尾与喷水柱（DeepSeek Harness 专属）</td>
-  </tr>
-  <tr>
-    <td align="center"><b>像素鲸</b> <code>pixel-whale</code><br>照 dsh-TUI 像素 logo 画的侧面跃起鲸鱼 · 白肚皮 · 分叉尾（DeepSeek Harness 专属）</td>
-    <td></td><td></td>
+    <td align="center"><img src="docs/skin-whale.png" width="270" alt="鲸鱼娘"><br><b>鲸鱼娘</b> <code>whale</code>（DeepSeek Harness）<br>蓝发女仆 · 白围裙鲸鱼 · 呆毛环与鲸尾</td>
   </tr>
 </table>
 
+**想看全部十套造型的图？** 都放在 [`docs/`](docs/) 文件夹里，文件名是 `skin-<造型id>.png`：
+六只猫 `pixel` / `abacus` / `fortune` / `astro` / `lens` / `latte`，加上 `doubao`、`opencode`、`whale`、`pixel-whale`。
+也可以在 Web 后台「Agent 外观」区直接点着看每只宠物的缩略图。
+
 *前六套是同一只机器猫的不同打扮（共用骨架与六种状态表情，只换帽子、服装与道具），属于 WorkBuddy；
 `doubao`「小豆」是照豆包官方形象画的拟人助手，单独一套脸（浅色皮肤上的深色眼睛）；
-`opencode`「小码」照的是 opencode 的应用图标——黑色圆角方块、两像素粗的白框、框内一块黑屏，
-胸口缩印同款白框，表情（`>` 与光标、问号、勾、×）都跑在屏幕里，不加头顶状态符。
-v0.6.20 把白框与胸标加粗到两像素、机械臂加到三行，屏幕里补了底部代码行、完成星光、
-出错汗滴，胸口那颗像素当状态指示灯——多只同屏缩到 1 倍点阵时轮廓才不散。
-`whale`「小鲸鱼」是 DeepSeek Harness 专属：灰蓝长发的女仆造型，白色头箍与侧蝴蝶结，
-白围裙上画着鲸鱼标志，裙后露出分叉鲸尾；干活和完成时呆毛喷一道水柱，等待时收住，
-眼睛是带高光的蓝瞳，头顶仍画通用状态符。
-`pixel-whale`「像素鲸」取自 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的像素 logo：一条侧面跃起的鲸鱼，
-中蓝身体、白肚皮、右上分叉尾，干活与完成时从头顶喷水，其他状态收住。两套都只分配给 DeepSeek Harness。*
+`opencode`「小码」照的是 opencode 的应用图标——黑色圆角方块、两像素粗的白框、框内一块黑屏。
+`whale`「鲸鱼娘」是 DeepSeek Harness 专属的蓝发女仆；`pixel-whale`「像素鲸」取自
+[dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 官方 logo 的横向像素鲸。两套都只分配给 DeepSeek Harness。*
 
 **造型规则：一只 Agent 一套自己的形象，不复用别人的。** 新接一只 Agent 时，先找它已有的官方
 标识/应用图标/人物形象，照那个画，不凭空加耳朵、天线或道具——加装饰就会读成「又一只猫」，

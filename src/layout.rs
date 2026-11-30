@@ -59,6 +59,28 @@ fn title_lines(value: &str, width: usize, max: usize) -> Vec<String> {
     }
     lines
 }
+
+/// 标题只占一行：能显示多少显示多少，放不下的直接 `...` 打断，绝不折行。
+/// 折行会把第二行字挤进 detail 区、破坏整块布局——用户宁可看半截标题加省略号。
+fn one_line_title(value: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0.0;
+    let w = width as f32;
+    for ch in value.chars() {
+        let cw = if ch.is_ascii() { 0.6 } else { 2.0 };
+        // 预留三个点的位置（ASCII 点按 0.6 估，共 1.8），超了就停。
+        if used + cw > w - 1.8 {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
+    if out.chars().count() < value.chars().count() {
+        out.push_str("...");
+    }
+    out
+}
+
 /// 千分位格式化：2023.15 → "2,023.15"（与设置页显示一致）。
 pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
     // 总结视图优先：用户按了上下键就是明确要看这一页，别再混进任务状态。
@@ -166,8 +188,13 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
     let working = state == Some(Status::Working);
 
     if let Some(line) = line {
-        // 状态：22 号粗体，先回答「现在怎么样」。
-        text(&mut e, &line.label_text(&model.settings), 16, 116, 22, 224);
+        // 状态行：名字 + 状态（「WorkBuddy 正在工作」），先回答「谁、怎么样」。
+        // 多 Agent 版名字与状态本来就是并排的，单 Agent 也统一成同样读法。
+        let label = line.label_text(&model.settings);
+        let name_part = one_line_title(&line.name, 12);
+        let name_w = approx_width(&name_part, 22);
+        text_bold(&mut e, &name_part, 16, 116, 22, name_w + 8);
+        text(&mut e, &label, 16 + name_w + 10, 116, 22, 238 - name_w - 10);
 
         let tasks = &line.tasks;
         if tasks.len() <= 1 {
@@ -176,14 +203,9 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             let title = task
                 .map(|t| t.event.title.clone())
                 .unwrap_or_else(|| line.title.clone());
-            let bold_title = task.is_some_and(|t| t.source == "opencode");
-            for (i, row) in title_lines(&title, 24, 3).iter().enumerate() {
-                if bold_title {
-                    text_bold(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
-                } else {
-                    text(&mut e, row, 16, 146 + i as i32 * 21, 18, 220);
-                }
-            }
+            // 标题始终加粗；只显示一行，放不下用 ... 打断，不折行挤占下方布局。
+            let title = one_line_title(&title, 26);
+            text_bold(&mut e, &title, 16, 146, 18, 224);
 
             // AskUserQuestion 的题干：说清确认什么，设备上不列选项（按不动）。
             let ask = task
@@ -265,8 +287,8 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                     _ => "·",
                 };
                 text(&mut e, status_mark, 16, y, 14, 16);
-                let title = title_lines(&task.event.title, 25, 1).join("");
-                text(&mut e, &title, 36, y, 16, 210);
+                let title = one_line_title(&task.event.title, 26);
+                text_bold(&mut e, &title, 36, y, 16, 210);
 
                 // 摘要：工作态取活动明细，完成态取总结首句，等待态取题干。
                 let sub = if task.status() == Status::Waiting {
@@ -477,10 +499,9 @@ fn agent_row(
         let title_y = top + if tight { 38 } else if h >= 170 { 58 } else { 42 };
         let title_step = if tight { 19 } else if h >= 170 { 25 } else { 22 };
         let units = (text_w * 2 / title_size).max(6) as usize;
-        let rows = title_lines(&title, units, if tight { 1 } else { 2 });
-        for (i, t) in rows.iter().enumerate() {
-            text_bold(e, t, 16, title_y + i as i32 * title_step, title_size, text_w);
-        }
+        // 标题只占一行：放不下直接 ... 截断，绝不折行挤掉下方 detail。
+        let title = one_line_title(&title, units);
+        text_bold(e, &title, 16, title_y, title_size, text_w);
         // 执行内容（「正在执行命令 xxx」）：一行放不下就折成两行，显示更多信息。
         let detail = line
             .tasks
@@ -489,7 +510,7 @@ fn agent_row(
             .filter(|d| !d.is_empty())
             .unwrap_or("");
         if !detail.is_empty() {
-            let dy = title_y + rows.len() as i32 * title_step + 2;
+            let dy = title_y + title_step + 2;
             let du = (text_w * 2 / 12).max(8) as usize;
             let drows = title_lines(detail, du, if tight { 1 } else { 2 });
             for (i, d) in drows.iter().enumerate() {
@@ -508,15 +529,13 @@ fn agent_row(
             // 用户回头看一眼屏幕根本不知道做完了什么。
             if let Some(t) = &line.last_terminal {
                 let units = (text_w * 2 / 16).max(6) as usize;
-                let rows = title_lines(&t.event.title, units, if tight { 1 } else { 2 });
+                let title = one_line_title(&t.event.title, units);
                 let ty = top + if tight { 38 } else if h >= 170 { 56 } else { 44 };
                 let step = if tight { 19 } else { 21 };
-                for (i, s) in rows.iter().enumerate() {
-                    text(e, s, 16, ty + i as i32 * step, if tight { 15 } else { 16 }, text_w);
-                }
+                text_bold(e, &title, 16, ty, if tight { 15 } else { 16 }, text_w);
                 let detail = t.event.detail.trim();
                 if !detail.is_empty() {
-                    let dy = ty + rows.len() as i32 * step + 2;
+                    let dy = ty + step + 2;
                     let du = (text_w * 2 / 12).max(8) as usize;
                     for (i, d) in title_lines(detail, du, if tight { 1 } else { 2 }).iter().enumerate() {
                         let yy = dy + i as i32 * 14;
@@ -536,7 +555,7 @@ fn agent_row(
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
                 let y0 = lead + i as i32 * row_h;
                 let units = (text_w * 2 / 14).max(6) as usize;
-                let t = title_lines(&task.event.title, units, 1).join("");
+                let t = one_line_title(&task.event.title, units);
                 let mark = if task.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
                     "（后台）"
                 } else {
@@ -1232,6 +1251,38 @@ mod tests {
         assert!(s.contains("共用时1分"), "完成行要留本次用时：{s}");
     }
 
+    /// 单 Agent 工作态：状态行要带名字（「WorkBuddy 正在工作」），
+    /// 标题加粗且只显示一行，超长直接 ... 截断、不折行挤占布局。
+    #[test]
+    fn solo_status_has_name_and_title_is_single_line() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(crate::model::Event {
+            task_id: "long-title".into(),
+            thread_id: Some("long-title-chat".into()), seq: 1,
+            status: Status::Working,
+            title: "这是一个非常非常长长长长长长长长长长长长长长长长长长长长长长长长长的任务标题".into(),
+            detail: "正在执行命令".into(), agent: "WorkBuddy".into(), summary: String::new(),
+        }, "workbuddy", now).unwrap();
+        let v = draw(&m, now, 0);
+        let s = v.to_string();
+        // 名字与状态都在屏上，且是同一行（y=116）。
+        assert!(s.contains("WorkBuddy"), "状态行要有 Agent 名字：{s}");
+        assert!(s.contains("正在工作"), "状态词要在：{s}");
+        let elems = v["elements"].as_array().unwrap();
+        let name_el = elems.iter().find(|el| el["content"].as_str() == Some("WorkBuddy"));
+        let status_el = elems.iter().find(|el| el["content"].as_str() == Some("正在工作"));
+        assert!(name_el.is_some() && status_el.is_some(), "名字与状态应分成两段绘制");
+        assert_eq!(name_el.unwrap()["y"], status_el.unwrap()["y"], "名字与状态同一行");
+        // 标题单行 + ... 截断：只出现一个标题元素，且带省略号。
+        let title_els: Vec<_> = elems.iter().filter(|el| {
+            el["content"].as_str().is_some_and(|c| c.contains("这是一个非常"))
+        }).collect();
+        assert_eq!(title_els.len(), 1, "标题只能有一个元素（单行）：{s}");
+        assert!(title_els[0]["content"].as_str().unwrap().ends_with("..."), "超长标题要 ... 截断");
+        assert_eq!(title_els[0]["weight"], "bold", "单 Agent 标题要加粗");
+    }
+
     #[test]
     fn waiting_shows_call_to_action() {
         let mut m = Model::default();
@@ -1422,4 +1473,7 @@ mod tests {
         }
     }
 }
+
+
+
 

@@ -1,5 +1,14 @@
 # 更新日志
 
+## v0.7.5（2026-11-30）
+
+- 状态行：单 Agent 也带 Agent 名字（「WorkBuddy 正在工作」），与多 Agent 一致。
+- 标题：单 Agent 始终加粗；所有标题只显示一行，放不下用 `...` 直接截断，
+  不折行、不挤占下方 detail 与整体布局（新增 `one_line_title`）。
+- README 造型展示精简为四类 Agent 各一张代表图，并引导到 `docs/` 看全部造型。
+- 新增回归测试 solo_status_has_name_and_title_is_single_line。
+- 测试 127 lib + 16 bin 全绿。
+
 ## v0.7.4（2026-11-30）
 
 ### 修复：执行命令内容在双 Agent 时被挤掉
