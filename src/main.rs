@@ -2795,7 +2795,7 @@ async fn send_voice(target: Option<voice::Target>, text: String) -> Result<()> {
     if target.as_ref().is_some_and(|t| t.source == "opencode") {
         let t = target.unwrap();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let out = std::process::Command::new("opencode")
+            let out = std::process::Command::new(ai_desktop_pet::opencode::cli_path())
                 .args(["run", "--session", &t.session, &text])
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())

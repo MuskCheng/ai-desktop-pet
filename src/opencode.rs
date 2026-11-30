@@ -60,6 +60,40 @@ pub fn db_path() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// opencode CLI 的实体路径。守护进程由计划任务启动，PATH 里往往没有 npm 全局目录，
+/// 直接 `Command::new("opencode")` 会报 program not found——所以先探几个常见安装位置，
+/// 找不到再退回 PATH（开发时手跑的情形）。
+pub fn cli_path() -> PathBuf {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        let root = PathBuf::from(&appdata).join("npm");
+        candidates.push(root.join("node_modules").join("@opencode").join("cli").join("bin").join("opencode.exe"));
+        candidates.push(root.join("opencode.cmd"));
+        candidates.push(root.join("opencode.exe"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(&local)
+                .join("Programs")
+                .join("@opencode")
+                .join("cli")
+                .join("bin")
+                .join("opencode.exe"),
+        );
+    }
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        let root = PathBuf::from(&home);
+        candidates.push(root.join(".local").join("bin").join("opencode.exe"));
+        candidates.push(root.join(".local").join("bin").join("opencode"));
+    }
+    for p in candidates {
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("opencode")
+}
+
 /// 打开只读连接。直连失败（副本被锁死/权限不足）时复制一份再开。
 pub fn open_db() -> Option<rusqlite::Connection> {
     let src = db_path()?;
@@ -487,6 +521,13 @@ mod tests {
         let (status, detail) = classify(&s, &p, T0 + 1180, 3600).unwrap();
         assert_eq!(status, Status::Waiting);
         assert!(detail.contains("rm -rf build"), "{detail}");
+    }
+
+    #[test]
+    fn cli_path_resolves_to_a_real_executable() {
+        // 守护进程的 PATH 里没有 npm 全局目录，这里必须能探到实体文件。
+        let p = cli_path();
+        assert!(p.is_file(), "opencode CLI 应解析到实体文件：{}", p.display());
     }
 
     #[test]
