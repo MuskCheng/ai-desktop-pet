@@ -156,6 +156,12 @@ DeepSeek Harness 把每个会话的当前状态写在 `~/.dsh/storages/session_p
 守护进程内嵌一个只监听 `127.0.0.1:18765` 的本地服务，**不新增进程、不开控制台窗口**。
 打开 <http://127.0.0.1:18765/> 即可：
 
+<p align="center">
+  <img src="docs/web-overview.png" width="680" alt="Web 后台总览页：设备屏幕镜像、当前 Agent 状态、功能概览、设备按键说明与连接状态">
+</p>
+
+<p align="center"><sub>总览页：左边是设备当前那一帧（每秒重画）、右边是 Agent 状态与快捷入口；截图为示例数据</sub></p>
+
 - **设备屏幕镜像**：左边按 `state.json` 每秒重画设备当前那一帧，改设置立刻跟着变；点图放大便于截图定位问题，也能暂停或下载快照。
 - **Agent 外观**：四只宠物各选皮肤（直接看缩略图挑）、改显示名称、单独开关。每只 Agent 只列自己那套：
   六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，两套鲸鱼归 DeepSeek Harness。
