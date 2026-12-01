@@ -378,29 +378,32 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
           <div class="card-settings" id="card-settings">
             <h3>卡片设置<span class="tip">每张卡片独立保存</span></h3>
             <label class="check-row"><input type="checkbox" id="card-enabled"> 定时自动更新</label>
-            <div class="form-row"><label>样式</label>
-              <select id="card-style" onchange="onCardStyleChange()">
-                <option value="week">周概览</option>
-                <option value="month">月度统计</option>
-                <option value="prefer">偏好画像</option>
-                <option value="ranking">读书排行</option>
-              </select>
+            <div id="card-reading-only">
+              <div class="form-row"><label>样式</label>
+                <select id="card-style" onchange="onCardStyleChange()">
+                  <option value="week">周概览</option>
+                  <option value="month">月度统计</option>
+                  <option value="prefer">偏好画像</option>
+                  <option value="ranking">读书排行</option>
+                </select>
+              </div>
+              <div class="form-row"><label>统计周期</label>
+                <select id="card-mode">
+                  <option value="weekly">本周</option>
+                  <option value="monthly">本月</option>
+                  <option value="annually">今年</option>
+                </select>
+              </div>
+              <div class="form-row" id="card-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="wrk-..." autocomplete="off"></div>
+              <div class="form-row" id="card-source-row" style="display:none"><label>数据源</label><input id="card-source" placeholder="JSON 文件或 http(s) URL"></div>
+              <div class="form-row"><label>数据源类型</label>
+                <select id="card-source-kind" onchange="onCardSourceChange()">
+                  <option value="weread">微信读书 API</option>
+                  <option value="custom">自定义 JSON / URL</option>
+                </select>
+              </div>
             </div>
-            <div class="form-row"><label>统计周期</label>
-              <select id="card-mode">
-                <option value="weekly">本周</option>
-                <option value="monthly">本月</option>
-                <option value="annually">今年</option>
-              </select>
-            </div>
-            <div class="form-row" id="card-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="wrk-..." autocomplete="off"></div>
-            <div class="form-row" id="card-source-row" style="display:none"><label>数据源</label><input id="card-source" placeholder="JSON 文件或 http(s) URL"></div>
-            <div class="form-row"><label>数据源类型</label>
-              <select id="card-source-kind" onchange="onCardSourceChange()">
-                <option value="weread">微信读书 API</option>
-                <option value="custom">自定义 JSON / URL</option>
-              </select>
-            </div>
+            <p class="hint" id="card-clock-tip" style="display:none">按本机当前时间生成大字时钟与今日待办；待办内容来自云端 API。不需要微信读书 Key。</p>
             <div class="form-row"><label>更新频率（分钟）</label><input id="card-every" type="number" min="5" max="1440" value="60" style="width:90px;flex:0 0 auto"></div>
             <div class="form-row"><label>目标页</label><input id="card-page" placeholder="1-5，留空临时页"></div>
             <p class="pv-foot">
@@ -408,7 +411,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
               <button class="ghost" onclick="saveCardSettings()">保存设置</button>
               <button onclick="pushCard()">推送到设备</button>
             </p>
-            <p class="hint">Key 在 weread.qq.com/r/weread-skills 获取；只存本机，不写日志。</p>
+            <p class="hint" id="card-key-tip">Key 在 weread.qq.com/r/weread-skills 获取；只存本机，不写日志。</p>
           </div>
         </div>
       </div>
@@ -652,27 +655,37 @@ function onCardStyleChange() {
   const s = document.getElementById('card-style').value;
   const mode = s === 'month' ? 'monthly' : 'weekly';
   document.getElementById('card-mode').value = mode;
+  // 示例内容随样式变化：切换样式后立即重新生成预览。
+  if (document.getElementById('card-preview').style.display !== 'none') generateCard();
 }
 
 async function openCardCard(kind) {
   cardKind = kind;
+  const isReading = kind === 'reading';
   document.getElementById('card-preview').style.display = '';
-  document.getElementById('card-title').textContent = kind === 'reading' ? '微信读书卡片' : '时钟与待办卡片';
+  document.getElementById('card-title').textContent = isReading ? '微信读书卡片' : '时钟与待办卡片';
+  document.getElementById('card-reading-only').style.display = isReading ? '' : 'none';
+  document.getElementById('card-clock-tip').style.display = isReading ? 'none' : '';
+  document.getElementById('card-key-tip').style.display = isReading ? '' : 'none';
   await loadCardSettings();
   await generateCard();
 }
 function closeCard() { document.getElementById('card-preview').style.display = 'none'; }
 
 function readCardSettings() {
+  const isReading = cardKind === 'reading';
   return {
     id: cardKind,
+    kind: cardKind,
     enabled: document.getElementById('card-enabled').checked,
-    source_kind: document.getElementById('card-source-kind').value,
-    source: document.getElementById('card-source-kind').value === 'custom'
-      ? document.getElementById('card-source').value : 'weread',
-    weread_key: document.getElementById('card-weread-key').value,
-    mode: document.getElementById('card-mode').value,
-    style: document.getElementById('card-style').value,
+    source_kind: isReading ? document.getElementById('card-source-kind').value : '',
+    source: isReading
+      ? (document.getElementById('card-source-kind').value === 'custom'
+        ? document.getElementById('card-source').value : 'weread')
+      : 'clock',
+    weread_key: isReading ? document.getElementById('card-weread-key').value : '',
+    mode: isReading ? document.getElementById('card-mode').value : 'weekly',
+    style: isReading ? document.getElementById('card-style').value : 'clock',
     every_minutes: parseInt(document.getElementById('card-every').value) || 60,
     page_id: document.getElementById('card-page').value,
   };
@@ -682,15 +695,17 @@ async function loadCardSettings() {
     const r = await fetch('/api/cards?kind=' + encodeURIComponent(cardKind));
     const s = await r.json();
     document.getElementById('card-enabled').checked = !!s.enabled;
-    document.getElementById('card-style').value = CARD_STYLES.includes(s.style) ? s.style : 'week';
-    document.getElementById('card-mode').value = ['weekly','monthly','annually'].includes(s.mode) ? s.mode : 'weekly';
-    const kind = (s.source || 'weread').startsWith('weread') ? 'weread' : 'custom';
-    document.getElementById('card-source-kind').value = kind;
-    document.getElementById('card-source').value = kind === 'custom' ? (s.source || '') : '';
-    document.getElementById('card-weread-key').value = s.weread_key || '';
+    if (cardKind === 'reading') {
+      document.getElementById('card-style').value = CARD_STYLES.includes(s.style) ? s.style : 'week';
+      document.getElementById('card-mode').value = ['weekly','monthly','annually'].includes(s.mode) ? s.mode : 'weekly';
+      const kind = (s.source || 'weread').startsWith('weread') ? 'weread' : 'custom';
+      document.getElementById('card-source-kind').value = kind;
+      document.getElementById('card-source').value = kind === 'custom' ? (s.source || '') : '';
+      document.getElementById('card-weread-key').value = s.weread_key || '';
+      onCardSourceChange();
+    }
     document.getElementById('card-every').value = s.every_minutes || 60;
     document.getElementById('card-page').value = s.page_id || '';
-    onCardSourceChange();
   } catch (e) {}
 }
 async function saveCardSettings() {
@@ -711,7 +726,10 @@ async function generateCard() {
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '生成失败');
     document.getElementById('card-img').src = j.image;
-    msg.textContent = '已生成；可保存设置或推送到设备';
+    const isDemo = cardKind === 'reading' && !document.getElementById('card-weread-key').value.trim();
+    msg.textContent = isDemo
+      ? '已生成示例数据（未配置微信读书 Key）；填好 Key 后会显示真实数据。'
+      : '已生成；可保存设置或推送到设备';
   } catch (e) { msg.textContent = '失败：' + (e.message||e); toast('生成失败', true); }
 }
 async function pushCard() {

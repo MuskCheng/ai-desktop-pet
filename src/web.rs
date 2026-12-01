@@ -508,18 +508,30 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             if let Some(v) = body.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
             if let Some(v) = body.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
             if let Some(v) = body.get("page_id").and_then(|v| v.as_str()) { cfg.page_id = v.trim().into(); }
-            let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
-            let reading = match crate::cards::fetch_reading(&cfg, mode) {
-                Ok(d) => d,
-                Err(e) => return text("application/json; charset=utf-8",
-                                      json!({"ok":false,"error":format!("{e}")}).to_string()),
+            // 时钟与待办卡片走自己的渲染，完全不碰微信读书设置。
+            let scene = if kind == "clock" {
+                let data = body.get("data").cloned().unwrap_or_else(|| {
+                    use chrono::Local;
+                    let now = Local::now();
+                    json!({"time": now.format("%H:%M").to_string(),
+                           "date": now.format("%m-%d %a").to_string()})
+                });
+                crate::cards::clock_scene(&data, true)
+            } else {
+                let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
+                let (reading, is_demo) = match crate::cards::fetch_reading(&cfg, mode, &cfg.style) {
+                    Ok(d) => d,
+                    Err(e) => return text("application/json; charset=utf-8",
+                                          json!({"ok":false,"error":format!("{e}")}).to_string()),
+                };
+                crate::cards::reading_scene(&reading, &cfg.style, is_demo)
             };
             let fonts = match crate::raster::Fonts::load() {
                 Ok(f) => f,
                 Err(e) => return text("application/json; charset=utf-8",
                                       json!({"ok":false,"error":format!("{e}")}).to_string()),
             };
-            match crate::raster::to_png(&crate::cards::reading_scene(&reading, &cfg.style), &fonts) {
+            match crate::raster::to_png(&scene, &fonts) {
                 Ok(bytes) => {
                     let b64 = base64_encode(&bytes);
                     let data_url = format!("data:image/png;base64,{b64}");

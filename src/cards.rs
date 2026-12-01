@@ -102,9 +102,15 @@ impl ReadingData {
     }
 }
 
-/// 示例数据（没有数据源时可预览生成器效果）。
-pub fn demo_reading() -> ReadingData {
-    ReadingData {
+/// 示例数据（未配置 Key 时展示，并明确标注「示例数据」）。
+/// 不同样式给不同的示例内容，让用户一眼看清每种样式展示什么。
+pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
+    let period = match mode {
+        "monthly" => "本月",
+        "annually" => "今年",
+        _ => "本周",
+    };
+    let mut d = ReadingData {
         title: "微信读书".into(),
         today_minutes: 49,
         week_minutes: 172,
@@ -112,19 +118,47 @@ pub fn demo_reading() -> ReadingData {
         read_days: 3,
         streak_percent: 49,
         books: vec![
-            ("《三体Ⅲ·死神永生》".into(), 62),
-            ("《置身事内：中国政府与经济发展》".into(), 24),
+            ("三体Ⅲ·死神永生".into(), 62),
+            ("置身事内".into(), 24),
         ],
-        date: "10-23 周五".into(),
+        date: "示例内容".into(),
         ranking: vec![
             ("三体Ⅲ·死神永生".into(), 120),
             ("置身事内".into(), 52),
+            ("明朝那些事儿".into(), 38),
         ],
         categories: vec![("文学".into(), 80), ("历史".into(), 45), ("科技".into(), 30)],
         prefer_time_word: "偏好夜间阅读".into(),
-        period: "本周".into(),
+        period: period.into(),
         daily_avg_minutes: 25,
+    };
+    // 让示例内容跟着样式走：不同样式强调不同字段。
+    match style {
+        "month" => {
+            d.week_minutes = 2360;
+            d.read_days = 18;
+            d.daily_avg_minutes = 79;
+            d.week_days = vec![35, 50, 42, 60, 0, 85, 70, 30, 40, 55, 0, 0, 45, 60, 0];
+            d.date = "示例内容 · 月度".into();
+        }
+        "prefer" => {
+            d.categories = vec![("文学".into(), 92), ("历史".into(), 64), ("科技".into(), 41),
+                                ("心理".into(), 28), ("商业".into(), 20)];
+            d.prefer_time_word = "偏好夜间阅读 · 21:00-23:00".into();
+            d.date = "示例内容 · 偏好".into();
+        }
+        "ranking" => {
+            d.ranking = vec![
+                ("三体Ⅲ·死神永生".into(), 186),
+                ("置身事内".into(), 94),
+                ("明朝那些事儿".into(), 62),
+                ("人类简史".into(), 45),
+            ];
+            d.date = "示例内容 · 排行".into();
+        }
+        _ => d.date = "示例内容 · 周概览".into(),
     }
+    d
 }
 
 fn fmt_minutes(m: u32) -> String {
@@ -161,7 +195,12 @@ pub struct CardConfig {
     /// 上次成功更新时间戳（秒），运行时管理。
     #[serde(default)]
     pub last_run: i64,
+    /// 卡片类型：reading（微信读书）/ clock（时钟与待办）。
+    #[serde(default = "default_kind")]
+    pub kind: String,
 }
+
+fn default_kind() -> String { "reading".into() }
 
 fn default_mode() -> String { "weekly".into() }
 fn default_style() -> String { "week".into() }
@@ -180,6 +219,7 @@ impl CardSettings {
             mode: default_mode(),
             style: default_style(),
             every_minutes: default_every(),
+            kind: id.to_string(),
             ..Default::default()
         })
     }
@@ -334,16 +374,18 @@ pub fn fetch_json(source: &CardConfig) -> Result<Value> {
 }
 
 /// 拉取并转换为卡片数据。mode: weekly / monthly / annually。
-pub fn fetch_reading(source: &CardConfig, mode: &str) -> Result<ReadingData> {
-    let v = if source.source.trim().eq_ignore_ascii_case("weread") {
-        if source.weread_key.trim().is_empty() {
-            anyhow::bail!("未配置微信读书 API Key");
-        }
+/// 返回 (数据, 是否为示例数据)：未配置 Key 时用示例数据并把角标画进卡片。
+pub fn fetch_reading(source: &CardConfig, mode: &str, style: &str) -> Result<(ReadingData, bool)> {
+    let is_weread = source.source.trim().eq_ignore_ascii_case("weread");
+    if is_weread && source.weread_key.trim().is_empty() {
+        return Ok((demo_reading(style, mode), true));
+    }
+    let v = if is_weread {
         weread_call(&source.weread_key, "/readdata/detail", json!({"mode":mode}))?
     } else {
         fetch_json(source)?
     };
-    let mut d = if source.source.trim().eq_ignore_ascii_case("weread") {
+    let mut d = if is_weread {
         reading_from_weread(&v)?
     } else {
         ReadingData::from_value(&v)?
@@ -354,7 +396,7 @@ pub fn fetch_reading(source: &CardConfig, mode: &str) -> Result<ReadingData> {
         _ => "本周",
     }
     .into();
-    Ok(d)
+    Ok((d, false))
 }
 
 #[cfg(test)]
@@ -390,13 +432,72 @@ mod tests {
     #[test]
     fn weread_requires_key() {
         let src = CardConfig { source: "weread".into(), ..Default::default() };
-        assert!(fetch_reading(&src, "weekly").is_err());
+        // 未配 Key 时返回示例数据而不是报错，且标记为示例。
+        let (_, is_demo) = fetch_reading(&src, "weekly", "week").unwrap();
+        assert!(is_demo);
     }
+}
+
+/// 时钟与待办卡片：从传入的 JSON 取时间与待办列表，画成 400×300 PNG。
+/// 数据格式：{"time":"21:18","date":"12-01 周二","todos":[{"title":"买牛奶","done":false},...]}
+pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
+    let mut e: Vec<Value> = Vec::new();
+    fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {
+        e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
+                      "weight": if bold {"bold"} else {"regular"}}));
+    }
+    fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
+        e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
+    }
+    let time = v.get("time").and_then(|x| x.as_str()).unwrap_or("--:--");
+    let date = v.get("date").and_then(|x| x.as_str()).unwrap_or("");
+    let todos: Vec<(String, bool)> = v
+        .get("todos")
+        .and_then(|x| x.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| {
+                    let title = t.get("title").and_then(|x| x.as_str())?;
+                    let done = t.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
+                    Some((title.to_string(), done))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let todos = if todos.is_empty() {
+        vec![
+            ("整理今日计划".into(), false),
+            ("回复工作消息".into(), false),
+            ("取快递".into(), true),
+        ]
+    } else {
+        todos
+    };
+
+    rect(&mut e, 16, 10, 368, 96, 235);
+    text(&mut e, time, 28, 88, 62, 240, true);
+    if !date.is_empty() {
+        text(&mut e, date, 250, 48, 15, 120, false);
+    }
+    text(&mut e, "今日待办", 16, 138, 16, 200, true);
+    for (i, (title, done)) in todos.iter().take(5).enumerate() {
+        let y = 166 + i as i32 * 26;
+        let mark = if *done { "✓" } else { "□" };
+        text(&mut e, mark, 18, y, 14, 20, true);
+        let label = if *done { format!("{title}（完成）") } else { title.clone() };
+        text(&mut e, &label, 46, y, 14, 300, false);
+    }
+    if is_demo {
+        rect(&mut e, 276, 282, 108, 18, 0);
+        e.push(json!({"type":"text","content":"示例数据","x":288,"y":295,
+                      "size":12,"width_limit":90,"color":255}));
+    }
+    json!({"canvas":{"w":400,"h":300},"elements":e})
 }
 
 /// 把阅读数据渲染成场景 JSON，交给 raster 画成 PNG。
 /// style: week（周概览）/ month（月度统计）/ prefer（偏好画像）/ ranking（读书排行）。
-pub fn reading_scene(d: &ReadingData, style: &str) -> Value {
+pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32) {
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
@@ -451,8 +552,8 @@ pub fn reading_scene(d: &ReadingData, style: &str) -> Value {
                 text(&mut e, &format!("{pct}%"), 368, y, 11, 16);
             }
             if !d.prefer_time_word.is_empty() {
-                rect(&mut e, 16, 264, 368, 22, 235);
-                text(&mut e, &d.prefer_time_word, 28, 280, 13, 340);
+                rect(&mut e, 16, 256, 368, 22, 235);
+                text(&mut e, &d.prefer_time_word, 28, 272, 13, 340);
             }
         }
         "ranking" => {
@@ -495,6 +596,13 @@ pub fn reading_scene(d: &ReadingData, style: &str) -> Value {
                 bar(&mut e, 16, y + 8, 368, 8, *pct);
             }
         }
+    }
+
+    // 示例数据角标：明确告诉用户这不是真实数据（黑底白字，放右下角避开内容）。
+    if is_demo {
+        rect(&mut e, 276, 282, 108, 18, 0);
+        e.push(json!({"type":"text","content":"示例数据","x":288,"y":295,
+                      "size":12,"width_limit":90,"color":255}));
     }
 
     json!({"canvas":{"w":400,"h":300},"elements":e})

@@ -4033,14 +4033,28 @@ fn tick_card_source(store: &mut Store) {
         }
         let _ = save_store(store);
 
-        let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
-        let style = if cfg.style.is_empty() { "week" } else { &cfg.style };
-        let reading = match ai_desktop_pet::cards::fetch_reading(cfg, mode) {
-            Ok(d) => d,
-            Err(e) => {
-                eprintln!("[卡片/{id}] 拉取/解析失败：{e}");
-                continue;
-            }
+        // 旧 state.json 没有 kind 字段，用卡片 ID 兜底。
+        let is_clock = cfg.kind == "clock" || id == "clock";
+        let label = if is_clock { "时钟与待办".into() } else { cfg.source.clone() };
+        let scene = if is_clock {
+            use chrono::Local;
+            let now = Local::now();
+            let data = serde_json::json!({
+                "time": now.format("%H:%M").to_string(),
+                "date": now.format("%m-%d %a").to_string(),
+            });
+            ai_desktop_pet::cards::clock_scene(&data, false)
+        } else {
+            let mode = if cfg.mode.is_empty() { "weekly" } else { &cfg.mode };
+            let style = if cfg.style.is_empty() { "week" } else { &cfg.style };
+            let (reading, is_demo) = match ai_desktop_pet::cards::fetch_reading(cfg, mode, style) {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("[卡片/{id}] 拉取/解析失败：{e}");
+                    continue;
+                }
+            };
+            ai_desktop_pet::cards::reading_scene(&reading, style, is_demo)
         };
         let fonts = match ai_desktop_pet::raster::Fonts::load() {
             Ok(f) => f,
@@ -4049,10 +4063,7 @@ fn tick_card_source(store: &mut Store) {
                 continue;
             }
         };
-        let png = match ai_desktop_pet::raster::to_png(
-            &ai_desktop_pet::cards::reading_scene(&reading, style),
-            &fonts,
-        ) {
+        let png = match ai_desktop_pet::raster::to_png(&scene, &fonts) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("[卡片/{id}] 渲染失败：{e}");
@@ -4067,7 +4078,7 @@ fn tick_card_source(store: &mut Store) {
         if store.cloud.configured() {
             let page = if cfg.page_id.is_empty() { None } else { Some(cfg.page_id.as_str()) };
             match ai_desktop_pet::cloud::push_image(&store.cloud, &path, page) {
-                Ok((total, pushed)) => println!("[卡片/{id}] 已推送 {pushed}/{total} 页：{}", reading.title),
+                Ok((total, pushed)) => println!("[卡片/{id}] 已推送 {pushed}/{total} 页：{label}"),
                 Err(e) => eprintln!("[卡片/{id}] 推送失败：{e}"),
             }
         } else {
