@@ -2039,12 +2039,31 @@ fn track_doubao(
 #[derive(Default)]
 struct OpencodeTrack {
     keys: std::collections::HashMap<String, String>,
+    /// 每个会话上次看到的 time_idle（毫秒）。time_idle 推进 = 一轮真的结束了，
+    /// 用它独立补报完成，避免 10 秒扫描窗口错过「结束→立刻开下一轮」。
+    idles: std::collections::HashMap<String, i64>,
     /// 上次真读库的时刻。库有 500 MB，没必要跟豆包一样 2 秒一拍。
     scanned_at: i64,
 }
 
 /// opencode 采样间隔：10 秒足够看清「开始 / 结束」的翻转，又不至于一直读大库。
 const OPENCODE_SCAN_SECS: i64 = 10;
+
+/// 本轮是否刚结束：上次见过 idle 且它推进了才算。首次见到会话不报，
+/// 避免守护重启后把旧完成翻出来当成「刚结束」再响一声。
+fn opencode_turn_completed(prev_idle: Option<i64>, idle_ms: i64) -> bool {
+    idle_ms > 0 && prev_idle.is_some_and(|p| idle_ms > p)
+}
+
+/// 一轮结束后撤掉该会话残留的 Working / Waiting 记录。新完成用独立 task_id，
+/// 不会覆盖旧记录；而 current() 优先挑 Working，不清就会一直显示「正在工作」。
+fn retire_opencode_active(model: &mut Model, session: &str) {
+    model.tasks.retain(|t| {
+        !(t.source == "opencode"
+            && t.event.thread_id.as_deref() == Some(session)
+            && matches!(t.status(), Status::Working | Status::Waiting))
+    });
+}
 
 /// 跟随 opencode（CLI 与桌面端共用同一份本地库）。
 ///
@@ -2076,6 +2095,10 @@ fn track_opencode(
         .as_ref()
         .map(|t| t.keys.clone())
         .unwrap_or_default();
+    let mut idles = track
+        .as_ref()
+        .map(|t| t.idles.clone())
+        .unwrap_or_default();
     let mut out = DoubaoOutcome::default();
 
     // opencode 用量取最近更新的顶层会话：左下角要的是它界面里那个
@@ -2099,6 +2122,58 @@ fn track_opencode(
     }
 
     for (i, session) in sessions.iter().enumerate() {
+        // time_idle 推进 = 一轮真的结束了。它是独立的完成信号：10 秒扫描窗口
+        // 可能刚好错过「结束 → 立刻开下一轮」，之后 busy 又超过 idle，状态就
+        // 一直是「正在工作」，完成提示也永远发不出来。这里按 idle 补报一次。
+        let idle_ms = session.idle_at;
+        let prev_idle = idles.get(&session.id).copied();
+        idles.insert(session.id.clone(), idle_ms);
+        let just_completed = opencode_turn_completed(prev_idle, idle_ms);
+
+        let title = if session.title.trim().is_empty() {
+            if session.directory.trim().is_empty() {
+                "opencode".to_string()
+            } else {
+                session.directory.clone()
+            }
+        } else {
+            session.title.clone()
+        };
+
+        if just_completed {
+            let done_status = match session.outcome.as_str() {
+                "failed" => Status::Error,
+                "cancelled" | "canceled" => Status::Interrupted,
+                _ => Status::Done,
+            };
+            let summary = if done_status == Status::Done {
+                ai_desktop_pet::opencode::last_assistant_text(&conn, &session.id)
+                    .map(|s| ai_desktop_pet::workbuddy::plain_text(&s))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            retire_opencode_active(model, &session.id);
+            // 每轮一个独立 task_id，否则同一会话的上一轮终态会挡住这一轮。
+            let ev = TaskEvent {
+                task_id: format!("oc-{}-{idle_ms}", session.id),
+                thread_id: Some(session.id.clone()),
+                seq: at.max(1) as u64 * 1000 + i as u64 + 1,
+                status: done_status,
+                title: title.clone(),
+                detail: String::new(),
+                agent: "opencode".into(),
+                summary,
+            };
+            if model.apply(ev, "opencode", at).unwrap_or(false) {
+                println!("[opencode] 补报完成：{title}（{}）", done_status.label());
+                out.changed = true;
+                if let Some(task) = latest_task_of(model, "opencode", &session.id, done_status) {
+                    out.notify.push(task);
+                }
+            }
+        }
+
         let Some((status, detail)) =
             ai_desktop_pet::opencode::classify(session, &permissions, at, grace)
         else {
@@ -2126,6 +2201,12 @@ fn track_opencode(
         };
         let key = format!("{:?}|{}|{}", status, detail, !summary.is_empty());
         keys.insert(session.id.clone(), key.clone());
+        // 完成已被 idle 补报覆盖：保留指纹防止后续重复，但不再发一遍事件/响铃。
+        if just_completed
+            && matches!(status, Status::Done | Status::Error | Status::Interrupted)
+        {
+            continue;
+        }
         let prev = track
             .as_ref()
             .and_then(|t| t.keys.get(&session.id))
@@ -2133,15 +2214,6 @@ fn track_opencode(
         if prev.as_deref() == Some(key.as_str()) {
             continue;
         }
-        let title = if session.title.trim().is_empty() {
-            if session.directory.trim().is_empty() {
-                "opencode".to_string()
-            } else {
-                session.directory.clone()
-            }
-        } else {
-            session.title.clone()
-        };
         let ev = TaskEvent {
             task_id: format!("oc-{}", session.id),
             thread_id: Some(session.id.clone()),
@@ -2172,6 +2244,7 @@ fn track_opencode(
 
     *track = Some(OpencodeTrack {
         keys,
+        idles,
         scanned_at: at,
     });
     if out.changed {
@@ -4771,6 +4844,67 @@ mod tests {
             .find(|t| t.session == "ses_de4130a03ffeYiIdTa33NDpOXs")
             .unwrap();
         assert_eq!(oc.source, "opencode");
+    }
+
+    /// 完成信号只看 idle 的推进，首次见到会话不报（避免重启后补报旧完成）。
+    #[test]
+    fn opencode_completion_only_on_idle_advance() {
+        assert!(!opencode_turn_completed(None, 1_790_000));
+        assert!(!opencode_turn_completed(Some(100), 100));
+        assert!(!opencode_turn_completed(Some(200), 100));
+        assert!(opencode_turn_completed(Some(100), 200));
+    }
+
+    /// 同一会话连续两轮完成：每轮独立 task_id，不能被上一轮终态挡住。
+    #[test]
+    fn opencode_consecutive_done_turns_are_not_blocked() {
+        let mut m = Model::default();
+        let mk = |task_id: &str, seq: u64| TaskEvent {
+            task_id: task_id.into(),
+            thread_id: Some("ses-x".into()),
+            seq,
+            status: Status::Done,
+            title: "任务".into(),
+            detail: String::new(),
+            agent: "opencode".into(),
+            summary: String::new(),
+        };
+        assert!(m.apply(mk("oc-ses-x-1000", 10), "opencode", 100).unwrap());
+        assert!(m.apply(mk("oc-ses-x-2000", 20), "opencode", 200).unwrap());
+        let last = latest_task_of(&m, "opencode", "ses-x", Status::Done).unwrap();
+        assert_eq!(last.event.task_id, "oc-ses-x-2000");
+    }
+
+    /// 补报完成后屏幕必须翻到「任务完成」，不能继续挑旧的 Working 记录。
+    #[test]
+    fn opencode_completion_replaces_stale_working_task() {
+        let mut m = Model::default();
+        let working = TaskEvent {
+            task_id: "oc-ses-x".into(),
+            thread_id: Some("ses-x".into()),
+            seq: 10,
+            status: Status::Working,
+            title: "任务".into(),
+            detail: String::new(),
+            agent: "opencode".into(),
+            summary: String::new(),
+        };
+        m.apply(working, "opencode", 100).unwrap();
+        assert_eq!(m.current(110).unwrap().status(), Status::Working);
+
+        retire_opencode_active(&mut m, "ses-x");
+        let done = TaskEvent {
+            task_id: "oc-ses-x-1234".into(),
+            thread_id: Some("ses-x".into()),
+            seq: 20,
+            status: Status::Done,
+            title: "任务".into(),
+            detail: String::new(),
+            agent: "opencode".into(),
+            summary: String::new(),
+        };
+        m.apply(done, "opencode", 120).unwrap();
+        assert_eq!(m.current(130).unwrap().status(), Status::Done);
     }
 
     #[test]
