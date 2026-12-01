@@ -1,6 +1,7 @@
 //! 极趣云平台开放 API 客户端（https://cloud.zectrix.com/open/v1/）。
 //!
 //! 作为局域网 SDK 之外的第二条推送通道：设备离线时仍能通过云端把画面推过去。
+//! 「用哪条通道」不做设置项——本机直连与云端都配好就都发，用户不需要选。
 //! API Key 只存在本机 state.json，不写日志、不进仓库。
 //!
 //! 接口：GET /devices、POST /devices/{id}/display/{image,text,structured-text}。
@@ -21,12 +22,6 @@ pub struct CloudSettings {
     /// 图片推送是否用抖动算法（默认 true）。
     #[serde(default = "default_dither")]
     pub dither: bool,
-    /// 默认页面编号 1–5；空表示不指定，云端当作临时页面。
-    #[serde(default)]
-    pub page_id: String,
-    /// 推送通道：lan / cloud / both。
-    #[serde(default = "default_channel")]
-    pub channel: String,
     /// 自动推送：任务完成时把摘要推到云端。
     #[serde(default)]
     pub auto_push_done: bool,
@@ -36,7 +31,6 @@ pub struct CloudSettings {
 }
 
 fn default_dither() -> bool { true }
-fn default_channel() -> String { "lan".into() }
 
 impl CloudSettings {
     pub fn configured(&self) -> bool {

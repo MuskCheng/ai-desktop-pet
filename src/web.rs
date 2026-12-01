@@ -268,10 +268,23 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// 取 query 参数（`?kind=reading`）。
+///
+/// `handle` 开头就把 path 的 query 切掉了，所以需要参数时必须回原始
+/// `req.path` 里找——之前卡片接口的路由写成 `starts_with("/api/cards?")`，
+/// 因为 query 已被切掉，**这条路由永远匹配不上**，前端读设置一直 404，
+/// 表现就是「每次都要重新填微信读书 Key」。
+fn query_param(path: &str, key: &str) -> Option<String> {
+    let (_, q) = path.split_once('?')?;
+    q.split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.to_string())
+}
+
 fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(String, String, Vec<u8>)> {
     let path = req.path.split('?').next().unwrap_or("/");
-    let text = |ct: &str, body: String| Ok(("200 OK".to_string(), ct.to_string(), body.into_bytes()));
-    match (req.method.as_str(), path) {
+    let text = |ct: &str, body: String| Ok(("200 OK".to_string(), ct.to_string(), body.into_bytes()));    match (req.method.as_str(), path) {
         ("GET", "/") | ("GET", "/index.html") => {
             Ok(("200 OK".into(), "text/html; charset=utf-8".into(), PAGE.as_bytes().to_vec()))
         }
@@ -361,7 +374,14 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let cloud: crate::cloud::CloudSettings = store.get("cloud")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            text("application/json; charset=utf-8", serde_json::to_string(&cloud)?)
+            // 脱敏：GET 接口绝不下发 Key 明文，只给一个「是否已配置」标志。
+            // 前端保存时留空即保持原值，不再需要把 Key 读回来回填。
+            let mut out = serde_json::to_value(&cloud)?;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("api_key_configured".into(), json!(!cloud.api_key.trim().is_empty()));
+                obj.remove("api_key");
+            }
+            text("application/json; charset=utf-8", out.to_string())
         }
         ("POST", "/api/cloud") => {
             let patch: serde_json::Value = serde_json::from_str(&req.body).context("云端配置 JSON 格式错误")?;
@@ -369,11 +389,20 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let mut cloud: crate::cloud::CloudSettings = store.get("cloud")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            if let Some(v) = patch.get("api_key").and_then(|v| v.as_str()) { cloud.api_key = v.trim().into(); }
+            // 脱敏：前端不再回填真实 Key，留空表示「保持原值」。
+            // 显式传 "__CLEAR__" 才能清空，避免截图/改别的字段时把 Key 明文带回来。
+            if let Some(v) = patch.get("api_key").and_then(|v| v.as_str()) {
+                let v = v.trim();
+                if v == "__CLEAR__" {
+                    cloud.api_key.clear();
+                } else if !v.is_empty() {
+                    cloud.api_key = v.into();
+                }
+            }
             if let Some(v) = patch.get("device_id").and_then(|v| v.as_str()) { cloud.device_id = v.trim().into(); }
             if let Some(v) = patch.get("dither") { cloud.dither = v.as_bool().unwrap_or(cloud.dither); }
-            if let Some(v) = patch.get("page_id").and_then(|v| v.as_str()) { cloud.page_id = v.trim().into(); }
-            if let Some(v) = patch.get("channel").and_then(|v| v.as_str()) { cloud.channel = v.trim().into(); }
+            // 「推送通道」和「默认页」两个设置项已删除：通道按已配置的能力自动走，
+            // 页号由每张卡片自己带；旧 state.json 里的残留字段反序列化时直接忽略。
             if let Some(v) = patch.get("auto_push_done") { cloud.auto_push_done = v.as_bool().unwrap_or(cloud.auto_push_done); }
             if let Some(v) = patch.get("auto_push_waiting") { cloud.auto_push_waiting = v.as_bool().unwrap_or(cloud.auto_push_waiting); }
             let obj = store.as_object_mut().context("state.json 顶层必须是对象")?;
@@ -388,8 +417,15 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
             match crate::cloud::devices(&cloud) {
+                // 统一成下划线字段再下发：CloudDevice 结构体带 `rename = "deviceId"`，
+                // 直接序列化会让前端读 `d.device_id` 拿到 undefined——「选用」按钮
+                // 于是拿空 id 去保存，看起来就是点了没反应，推送还 404。
                 Ok(list) => text("application/json; charset=utf-8",
-                                 json!({"ok": true, "devices": list}).to_string()),
+                                 json!({"ok": true, "devices": list.iter().map(|d| json!({
+                                     "device_id": d.device_id,
+                                     "alias": d.alias,
+                                     "board": d.board,
+                                 })).collect::<Vec<_>>()}).to_string()),
                 Err(e) => text("application/json; charset=utf-8",
                                json!({"ok": false, "error": format!("{e}")}).to_string()),
             }
@@ -466,13 +502,20 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             }
         }
         // 单张卡片自己的设置：按 id 存在 state.json 的 cards 里。
-        ("GET", p) if p.starts_with("/api/cards?") => {
-            let kind = p.split_once('?').and_then(|(_, q)| q.strip_prefix("kind=")).unwrap_or("reading");
+        ("GET", "/api/cards") => {
+            let kind = query_param(&req.path, "kind").unwrap_or_else(|| "reading".into());
             let store = read_store(state_path)?;
             let settings: crate::cards::CardSettings = store.get("cards")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-            let cfg = settings.get(kind);
-            text("application/json; charset=utf-8", serde_json::to_string(&cfg)?)
+            let cfg = settings.get(&kind);
+            // 脱敏：与云端 API Key 同一套规则——GET 不下发明文，只告诉「配没配」。
+            let mut out = serde_json::to_value(&cfg)?;
+            if let Some(obj) = out.as_object_mut() {
+                let has = !cfg.weread_key.trim().is_empty();
+                obj.insert("weread_key_configured".into(), json!(has));
+                obj.remove("weread_key");
+            }
+            text("application/json; charset=utf-8", out.to_string())
         }
         ("POST", "/api/cards") => {
             let patch: serde_json::Value = serde_json::from_str(&req.body).context("卡片设置 JSON 格式错误")?;
@@ -483,7 +526,16 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let mut cfg = settings.get(kind);
             if let Some(v) = patch.get("enabled") { cfg.enabled = v.as_bool().unwrap_or(cfg.enabled); }
             if let Some(v) = patch.get("source").and_then(|v| v.as_str()) { cfg.source = v.trim().into(); }
-            if let Some(v) = patch.get("weread_key").and_then(|v| v.as_str()) { cfg.weread_key = v.trim().into(); }
+            // 微信读书 Key 与云端 Key 同规则：留空=保持原值，`__CLEAR__` 才清空。
+            // 否则前端拿不到明文（GET 已脱敏），一保存就把 Key 清掉了。
+            if let Some(v) = patch.get("weread_key").and_then(|v| v.as_str()) {
+                let v = v.trim();
+                if v == "__CLEAR__" {
+                    cfg.weread_key.clear();
+                } else if !v.is_empty() {
+                    cfg.weread_key = v.into();
+                }
+            }
             if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
             if let Some(v) = patch.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
             if let Some(v) = patch.get("every_minutes") { cfg.every_minutes = v.as_u64().unwrap_or(60) as u32; }
@@ -504,11 +556,20 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             // 用前端当前填写的值覆盖（不落盘），实现「填完 Key 直接生成」。
             if let Some(v) = body.get("enabled") { cfg.enabled = v.as_bool().unwrap_or(cfg.enabled); }
             if let Some(v) = body.get("source").and_then(|v| v.as_str()) { cfg.source = v.trim().into(); }
-            if let Some(v) = body.get("weread_key").and_then(|v| v.as_str()) { cfg.weread_key = v.trim().into(); }
+            // 生成时同理：留空沿用已保存的 Key，只有显式填了新 Key 才覆盖。
+            if let Some(v) = body.get("weread_key").and_then(|v| v.as_str()) {
+                let v = v.trim();
+                if v == "__CLEAR__" {
+                    cfg.weread_key.clear();
+                } else if !v.is_empty() {
+                    cfg.weread_key = v.into();
+                }
+            }
             if let Some(v) = body.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
             if let Some(v) = body.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
             if let Some(v) = body.get("page_id").and_then(|v| v.as_str()) { cfg.page_id = v.trim().into(); }
             // 时钟与待办卡片走自己的渲染，完全不碰微信读书设置。
+            let mut demo = false;
             let scene = if kind == "clock" {
                 let data = body.get("data").cloned().unwrap_or_else(|| {
                     use chrono::Local;
@@ -524,6 +585,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                     Err(e) => return text("application/json; charset=utf-8",
                                           json!({"ok":false,"error":format!("{e}")}).to_string()),
                 };
+                demo = is_demo;
                 crate::cards::reading_scene(&reading, &cfg.style, is_demo)
             };
             let fonts = match crate::raster::Fonts::load() {
@@ -535,8 +597,10 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 Ok(bytes) => {
                     let b64 = base64_encode(&bytes);
                     let data_url = format!("data:image/png;base64,{b64}");
+                    // 一并把「是不是示例数据」告诉前端：前端不能靠输入框空不空来猜，
+                    // Key 已保存但输入框留空时会被误判成 demo。
                     text("application/json; charset=utf-8",
-                         json!({"ok":true,"image":data_url}).to_string())
+                         json!({"ok":true,"image":data_url,"demo":demo}).to_string())
                 }
                 Err(e) => text("application/json; charset=utf-8",
                                json!({"ok":false,"error":format!("{e}")}).to_string()),
@@ -597,7 +661,12 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             Ok(("200 OK".into(), "image/png".into(), FAVICON.to_vec()))
         }
         ("GET", "/api/health") => {
-            text("application/json; charset=utf-8", json!({"ok": true}).to_string())
+            // 顺带把局域网目标带回去：总览的「目标设备」直接显示它，
+            // 不用再翻设置、也不会和云端 device_id 混在一起。
+            let store = read_store(state_path)?;
+            let target = store.get("target").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            text("application/json; charset=utf-8",
+                 json!({"ok": true, "target": target}).to_string())
         }
         _ => Ok(("404 Not Found".into(), "text/plain; charset=utf-8".into(), b"not found".to_vec())),
     }
@@ -653,6 +722,58 @@ const FAVICON: &[u8] = include_bytes!("../docs/favicon.png");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 卡片设置接口必须能带 query 访问：`handle` 早已把 `?kind=` 切掉，
+    /// 之前路由写成 `starts_with("/api/cards?")` 永远不匹配 → 前端 404 →
+    /// 每次打开卡片面板 Key 都是空的，用户只能重填。
+    #[test]
+    fn card_settings_route_accepts_query_and_masks_key() {
+        let dir = std::env::temp_dir().join(format!("pet-web-card-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state.json");
+        std::fs::write(&state, r#"{"cards":{"cards":{"reading":{
+            "kind":"reading","source":"weread","weread_key":"wrk-secret-123","style":"month"}}}}"#).unwrap();
+
+        let (status, _, body) = handle(
+            Request { method: "GET".into(), path: "/api/cards?kind=reading".into(), body: String::new() },
+            &state,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(status, "200 OK");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["style"], "month", "卡片设置应能读出来（原来这里 404）");
+        assert_eq!(v["weread_key_configured"], true);
+        assert!(v.get("weread_key").is_none(), "GET 不下发 Key 明文");
+
+        // 留空保存 = 保持原 Key；不能因为前端拿不到明文就把 Key 清掉。
+        let (_, _, body) = handle(
+            Request { method: "POST".into(), path: "/api/cards".into(),
+                      body: r#"{"id":"reading","style":"week","weread_key":""}"#.into() },
+            &state,
+            &dir,
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains("\"ok\":true"));
+        let saved: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+        assert_eq!(saved["cards"]["cards"]["reading"]["weread_key"], "wrk-secret-123",
+                   "空串保存必须保持原 Key");
+        assert_eq!(saved["cards"]["cards"]["reading"]["style"], "week", "其他字段照常更新");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 设备列表要以下划线字段下发，前端才拿得到 device_id；
+    /// 否则「选用」拿到空串，保存的是空设备，推送 404。
+    #[test]
+    fn device_list_uses_snake_case_fields() {
+        let d: crate::cloud::CloudDevice =
+            serde_json::from_str(r#"{"deviceId":"AA:BB:CC:DD:EE:FF","alias":"zectrix-s3-epaper-4.2","board":"NOTE4"}"#).unwrap();
+        assert_eq!(d.device_id, "AA:BB:CC:DD:EE:FF", "网关用 deviceId，解析后必须是 device_id");
+        // 下发给前端的 json 必须是 device_id（和前端 d.device_id 对齐）。
+        let out = json!({"device_id": d.device_id, "alias": d.alias, "board": d.board});
+        assert_eq!(out["device_id"], "AA:BB:CC:DD:EE:FF");
+        assert!(out.get("deviceId").is_none());
+    }
 
     #[test]
     fn patch_updates_only_supplied_fields() {
@@ -730,6 +851,11 @@ mod tests {
             assert!(PAGE.contains(needle), "后台页面缺少夜间模式：{needle}");
         }
         assert!(PAGE.contains("overflow-y:auto"), "右栏需要独立滚动");
+        // 不设「推送通道」和「默认页」：通道按是否配了 Key 自动走，
+        // 页号由每张卡片自己带，全局默认页没有意义。
+        for gone in ["cloud-channel", "cloud-page", "推送通道", "默认页"] {
+            assert!(!PAGE.contains(gone), "设置页不该再有让人困惑的「{gone}」");
+        }
     }
 
     #[test]
@@ -781,6 +907,30 @@ mod tests {
         assert_eq!(v["agents"]["workbuddy"]["skin"], "astro");
         assert_eq!(v["agents"]["doubao"]["skin"], "doubao");
         assert_eq!(v["agents"]["workbuddy"]["name"], "WorkBuddy");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 总览的「本地服务」探的是 /api/health（旧代码写成了 /health，永远离线）；
+    /// 同一个响应顺带把局域网目标带出来，供「目标设备」显示。
+    #[test]
+    fn health_reports_daemon_and_lan_target() {
+        let dir = std::env::temp_dir().join(format!("pet-web-health-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state.json");
+        std::fs::write(&state, r#"{"target":"192.168.1.50"}"#).unwrap();
+        let (status, _, body) = handle(
+            Request { method: "GET".into(), path: "/api/health".into(), body: String::new() },
+            &state,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(status, "200 OK");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["target"], "192.168.1.50");
+        // 页面必须探存在的路由。
+        assert!(PAGE.contains("/api/health"), "后台应探 /api/health");
+        assert!(!PAGE.contains("fetch('/health')"), "旧的 /health 路由不存在，会导致永远显示离线");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

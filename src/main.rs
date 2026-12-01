@@ -4188,7 +4188,9 @@ fn auto_cloud_push(store: &mut Store, task: &Task) {
     if !task.event.summary.is_empty() {
         body.push_str(task.event.summary.lines().next().unwrap_or(""));
     }
-    match ai_desktop_pet::cloud::push_structured(&cfg, &title, &body, Some(&cfg.page_id)) {
+    // 自动摘要用临时页：固定页留给推送中心里单独配置了页号的卡片，
+    // 「默认页」设置已删除，不再有全局页号。
+    match ai_desktop_pet::cloud::push_structured(&cfg, &title, &body, None) {
         Ok((total, pushed)) => println!("[云端] 自动推送 {pushed}/{total} 页：{title}"),
         Err(e) => eprintln!("[云端] 自动推送失败：{e}"),
     }

@@ -204,6 +204,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 .check-row input{width:16px;height:16px;accent-color:var(--accent)}
 .push-tabs{display:flex;gap:6px;margin-bottom:12px}
 .push-tabs button{flex:1}
+.row.picked{background:var(--soft);border-radius:10px;box-shadow:inset 0 0 0 1px var(--line-soft)}
 .status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .status-card{background:var(--soft);border:1px solid var(--line-soft);border-radius:12px;padding:12px}
 .status-card b{display:block;font-size:13px;margin-bottom:4px}
@@ -271,8 +272,8 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
       <div class="status-grid">
         <div class="status-card"><b>本地服务</b><span id="st-lan">检测中…</span></div>
         <div class="status-card"><b>云端 API</b><span id="st-cloud">未配置</span></div>
-        <div class="status-card"><b>推送通道</b><span id="st-channel">—</span></div>
         <div class="status-card"><b>目标设备</b><span id="st-device">—</span></div>
+        <div class="status-card"><b>自动推送</b><span id="st-auto">—</span></div>
       </div>
     </section>
     </div>
@@ -296,7 +297,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
         </button>
         <button class="app-card" onclick="showView('settings')">
           <span class="app-name">设置</span>
-          <span class="app-desc">极趣云 API Key、设备、通道与自动推送规则</span>
+          <span class="app-desc">极趣云 API Key、设备与自动推送规则</span>
           <span class="app-meta">本机保存</span>
         </button>
       </div>
@@ -322,7 +323,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 <div id="view-push" class="view">
 <div class="stack">
   <section class="card">
-    <h2>功能推送<span class="tip">待办走云端 API，图片由本地生成，文本按当前通道推送</span></h2>
+    <h2>功能推送<span class="tip">待办走云端 API，图片由本地生成；配了 Key 就走已配置的通道</span></h2>
     <div class="push-tabs" id="func-tabs">
       <button class="on" data-func="todos">待办列表</button>
       <button data-func="text">文本推送</button>
@@ -387,14 +388,8 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
                   <option value="ranking">读书排行</option>
                 </select>
               </div>
-              <div class="form-row"><label>统计周期</label>
-                <select id="card-mode">
-                  <option value="weekly">本周</option>
-                  <option value="monthly">本月</option>
-                  <option value="annually">今年</option>
-                </select>
-              </div>
-              <div class="form-row" id="card-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="wrk-..." autocomplete="off"></div>
+              <div class="form-row" id="card-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="留空=保持原 Key；输入 __CLEAR__ 清空" autocomplete="off"></div>
+              <p class="hint" id="card-key-state" style="display:none">未配置</p>
               <div class="form-row" id="card-source-row" style="display:none"><label>数据源</label><input id="card-source" placeholder="JSON 文件或 http(s) URL"></div>
               <div class="form-row"><label>数据源类型</label>
                 <select id="card-source-kind" onchange="onCardSourceChange()">
@@ -452,13 +447,10 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 <div class="stack">
   <section class="card">
     <h2>极趣云开放 API<span class="tip">API Key 只存本机，不写日志、不上传</span></h2>
-    <div class="form-row"><label>API Key</label><input id="cloud-key" type="password" placeholder="zt_..." autocomplete="off"></div>
+    <div class="form-row"><label>API Key</label><input id="cloud-key" type="password" placeholder="留空=保持原 Key；输入 __CLEAR__ 清空" autocomplete="off"></div>
+    <p class="hint" id="cloud-key-state">未配置</p>
     <div class="form-row"><label>设备 ID</label><input id="cloud-device" placeholder="AA:BB:CC:DD:EE:FF"></div>
-    <div class="form-row"><label>推送通道</label>
-      <select id="cloud-channel"><option value="lan">仅局域网 SDK</option><option value="cloud">仅云端 API</option><option value="both">双发（局域网 + 云端）</option></select>
-    </div>
     <div class="form-row"><label>抖动算法</label><select id="cloud-dither"><option value="true">开启（默认）</option><option value="false">关闭（硬阈值）</option></select></div>
-    <div class="form-row"><label>默认页</label><input id="cloud-page" placeholder="1-5，留空临时页"></div>
     <p class="pv-foot">
       <button onclick="saveCloud()">保存</button>
       <button class="ghost" onclick="loadCloudDevices()">拉取设备列表</button>
@@ -467,7 +459,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
     <div id="cloud-devices" class="rows"></div>
   </section>
   <section class="card"><h2>关于</h2>
-    <p class="hint">AI桌搭（ai-desktop-pet）· 四 Agent 同屏 · 局域网直连 + 极趣云开放 API 双通道推送。后台只监听 127.0.0.1，改动即时生效、不用重启。</p>
+    <p class="hint">AI桌搭（ai-desktop-pet）· 四 Agent 同屏 · 本机直连与极趣云开放 API 双通道：配了 API Key 就同时走云端，不用选通道。后台只监听 127.0.0.1，改动即时生效、不用重启。</p>
     <p class="hint">项目使用 <a href="https://www.zectrix.com/" target="_blank" rel="noopener">ZECTRIX 极趣</a> 官方 logo，设备能力由 zectrix-local-push-sdk 与开放 API 提供。</p>
   </section>
 </div>
@@ -597,6 +589,7 @@ async function loadTodos() {
     (j.todos || []).forEach(t => {
       const row = document.createElement('div');
       row.className = 'row';
+      row.dataset.id = d.device_id || '';
       row.innerHTML = '<label>' + esc(t.title) + '</label><span class="unit">' +
         (t.completed ? '已完成' : '待完成') + '</span>' +
         (t.completed ? '' : '<button class="ghost" onclick="completeTodo(' + t.id + ')">完成</button>') +
@@ -650,11 +643,15 @@ function onCardSourceChange() {
   document.getElementById('card-key-row').style.display = k === 'weread' ? '' : 'none';
   document.getElementById('card-source-row').style.display = k === 'custom' ? '' : 'none';
 }
+// 统计周期由样式决定，不再单独设置：
+// 月度统计=最近15天（monthly + 跨月拼接）、偏好画像/读书排行=全周期（overall，本周没数据）、周概览=本周。
+function cardModeForStyle(style) {
+  if (style === 'month') return 'monthly';
+  if (style === 'prefer' || style === 'ranking') return 'overall';
+  return 'weekly';
+}
 function onCardStyleChange() {
-  // 样式建议的统计周期：周概览→weekly，月度统计→monthly，偏好画像/排行→weekly
-  const s = document.getElementById('card-style').value;
-  const mode = s === 'month' ? 'monthly' : 'weekly';
-  document.getElementById('card-mode').value = mode;
+  // 统计周期由样式决定，不再单独设置：月度统计=最近15天，其余=本周。
   // 示例内容随样式变化：切换样式后立即重新生成预览。
   if (document.getElementById('card-preview').style.display !== 'none') generateCard();
 }
@@ -684,7 +681,7 @@ function readCardSettings() {
         ? document.getElementById('card-source').value : 'weread')
       : 'clock',
     weread_key: isReading ? document.getElementById('card-weread-key').value : '',
-    mode: isReading ? document.getElementById('card-mode').value : 'weekly',
+    mode: isReading ? cardModeForStyle(document.getElementById('card-style').value) : 'weekly',
     style: isReading ? document.getElementById('card-style').value : 'clock',
     every_minutes: parseInt(document.getElementById('card-every').value) || 60,
     page_id: document.getElementById('card-page').value,
@@ -697,11 +694,15 @@ async function loadCardSettings() {
     document.getElementById('card-enabled').checked = !!s.enabled;
     if (cardKind === 'reading') {
       document.getElementById('card-style').value = CARD_STYLES.includes(s.style) ? s.style : 'week';
-      document.getElementById('card-mode').value = ['weekly','monthly','annually'].includes(s.mode) ? s.mode : 'weekly';
       const kind = (s.source || 'weread').startsWith('weread') ? 'weread' : 'custom';
       document.getElementById('card-source-kind').value = kind;
       document.getElementById('card-source').value = kind === 'custom' ? (s.source || '') : '';
-      document.getElementById('card-weread-key').value = s.weread_key || '';
+      // Key 不下发给前端：只显示「配没配」，输入框留空保存＝保持原值。
+      document.getElementById('card-weread-key').value = '';
+      const st = document.getElementById('card-key-state');
+      st.style.display = 'block';
+      st.textContent = s.weread_key_configured
+        ? 'Key 已保存（页面不回显，留空保存即保持）' : '未配置：填 wrk-… 后生成，才会显示真实数据';
       onCardSourceChange();
     }
     document.getElementById('card-every').value = s.every_minutes || 60;
@@ -726,8 +727,7 @@ async function generateCard() {
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '生成失败');
     document.getElementById('card-img').src = j.image;
-    const isDemo = cardKind === 'reading' && !document.getElementById('card-weread-key').value.trim();
-    msg.textContent = isDemo
+    msg.textContent = j.demo
       ? '已生成示例数据（未配置微信读书 Key）；填好 Key 后会显示真实数据。'
       : '已生成；可保存设置或推送到设备';
   } catch (e) { msg.textContent = '失败：' + (e.message||e); toast('生成失败', true); }
@@ -751,23 +751,24 @@ async function loadCloud() {
   try {
     const r = await fetch('/api/cloud');
     cloudCfg = await r.json();
-    document.getElementById('cloud-key').value = cloudCfg.api_key || '';
+    // 脱敏：从不把真实 Key 回填到 DOM——截图/查看页面源码都看不到。
+    // 留空保存 = 保持原 Key；要清空请在框里输入 __CLEAR__。
+    document.getElementById('cloud-key').value = '';
+    // 只暴露「是否已配置」，绝不显示 Key 的任何字符。
+    document.getElementById('cloud-key-state').textContent = cloudCfg.api_key_configured
+      ? '已配置（ Key 已隐藏，留空保存即保持不变）' : '未配置';
     document.getElementById('cloud-device').value = cloudCfg.device_id || '';
-    document.getElementById('cloud-channel').value = cloudCfg.channel || 'lan';
     document.getElementById('cloud-dither').value = String(cloudCfg.dither !== false);
-    document.getElementById('cloud-page').value = cloudCfg.page_id || '';
     document.getElementById('auto-done').checked = !!cloudCfg.auto_push_done;
     document.getElementById('auto-waiting').checked = !!cloudCfg.auto_push_waiting;
     refreshStatus();
   } catch (e) { toast('读取云端配置失败：' + e, true); }
 }
-async function saveCloud() {
+async function saveCloud(silent) {
   const body = {
     api_key: document.getElementById('cloud-key').value,
     device_id: document.getElementById('cloud-device').value,
-    channel: document.getElementById('cloud-channel').value,
     dither: document.getElementById('cloud-dither').value === 'true',
-    page_id: document.getElementById('cloud-page').value,
     auto_push_done: document.getElementById('auto-done').checked,
     auto_push_waiting: document.getElementById('auto-waiting').checked,
   };
@@ -776,8 +777,8 @@ async function saveCloud() {
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '保存失败');
     await loadCloud();
-  loadTodos();
-    toast('云端配置已保存');
+    loadTodos();
+    if (!silent) toast('云端配置已保存');
   } catch (e) { toast('保存失败：' + e, true); }
 }
 async function saveAuto() { await saveCloud(); }
@@ -785,8 +786,8 @@ async function loadCloudDevices() {
   const msg = document.getElementById('cloud-msg');
   msg.textContent = '正在拉取设备…';
   try {
-    // 先保存当前输入，保证用最新 key 拉取
-    await saveCloud();
+    // 先保存当前输入，保证用最新 key 拉取（静默，别和「拉到 N 台」打架）
+    await saveCloud(true);
     const r = await fetch('/api/cloud/devices');
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '拉取失败');
@@ -802,9 +803,16 @@ async function loadCloudDevices() {
     msg.textContent = '拉到 ' + (j.devices || []).length + ' 台设备';
   } catch (e) { msg.textContent = '拉取失败：' + e; toast('拉取设备失败：' + e, true); }
 }
-function pickDevice(id) {
+async function pickDevice(id) {
+  // 设备 id 为空说明后端字段没对上，别静默保存一个空值（会导致推送 404）。
+  if (!id) { toast('这台设备没有 deviceId，无法选用', true); return; }
   document.getElementById('cloud-device').value = id;
-  saveCloud();
+  await saveCloud(true);
+  // 选中态看得见：高亮当前设备 + 明确回执。
+  document.querySelectorAll('#cloud-devices .row').forEach(r => {
+    r.classList.toggle('picked', (r.dataset.id || '') === id);
+  });
+  toast('已选用 ' + id);
 }
 
 /* ---------- 推送 ---------- */
@@ -866,13 +874,23 @@ function addHistory(text) {
 /* ---------- 状态 ---------- */
 async function refreshStatus() {
   try {
-    const r = await fetch('/health');
+    // 本地服务：这个页面本身就是后台给的，能拿到 /api/health 就算在线。
+    // 以前写的是 /health（没有这个路由），所以永远显示「离线」。
+    const r = await fetch('/api/health');
+    const j = r.ok ? await r.json() : {};
     document.getElementById('st-lan').textContent = r.ok ? '后台在线' : '离线';
-  } catch (e) { document.getElementById('st-lan').textContent = '离线'; }
-  const c = cloudCfg.api_key ? (cloudCfg.device_id ? '已配置' : '缺设备 ID') : '未配置';
+    // 目标设备显示局域网目标，不和云端 device_id 混。
+    document.getElementById('st-device').textContent = j.target || '—';
+  } catch (e) {
+    document.getElementById('st-lan').textContent = '离线';
+    document.getElementById('st-device').textContent = '—';
+  }
+  const c = cloudCfg.api_key_configured ? (cloudCfg.device_id ? '已配置' : '缺设备 ID') : '未配置';
   document.getElementById('st-cloud').textContent = c;
-  document.getElementById('st-channel').textContent = (cloudCfg.channel || 'lan').toUpperCase();
-  document.getElementById('st-device').textContent = cloudCfg.device_id || '—';
+  // 自动推送概况：省得去推送中心翻两个开关。
+  const done = !!cloudCfg.auto_push_done, waiting = !!cloudCfg.auto_push_waiting;
+  document.getElementById('st-auto').textContent =
+    done && waiting ? '完成 + 待处理' : done ? '仅完成' : waiting ? '仅待处理' : '关闭';
   try {
     const a = await fetch('/api/agents');
     const j = await a.json();
