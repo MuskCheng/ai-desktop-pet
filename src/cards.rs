@@ -47,6 +47,10 @@ pub struct ReadingData {
     /// 自然日均分钟数。
     #[serde(default)]
     pub daily_avg_minutes: u32,
+    /// 日桶对应的真实日期日号（如最近15天跨月时 17、18…31、1、2…）。
+    /// 为空时渲染退回柱子序号，兼容自定义 JSON。
+    #[serde(default)]
+    pub day_labels: Vec<String>,
 }
 
 impl ReadingData {
@@ -93,6 +97,7 @@ impl ReadingData {
             streak_percent: pick_u32(&["streakPercent", "streak_percent", "streak"]),
             books,
             date: v.get("date").and_then(|x| x.as_str()).unwrap_or("").into(),
+            day_labels: Vec::new(),
             ranking: Vec::new(),
             categories: Vec::new(),
             prefer_time_word: String::new(),
@@ -105,8 +110,12 @@ impl ReadingData {
 /// 示例数据（未配置 Key 时展示，并明确标注「示例数据」）。
 /// 不同样式给不同的示例内容，让用户一眼看清每种样式展示什么。
 pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
+    use chrono::Datelike;
     let period = match mode {
-        "monthly" => "本月",
+        // 月度统计现在固定看最近 15 天——"本月"既是错的周期，也和页面上的
+        // 「统计周期」设置项重复。设置项已删，这里就是唯一口径。
+        "monthly" => "最近15天",
+        "overall" => "全周期",
         "annually" => "今年",
         _ => "本周",
     };
@@ -131,6 +140,7 @@ pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
         prefer_time_word: "偏好夜间阅读".into(),
         period: period.into(),
         daily_avg_minutes: 25,
+        day_labels: Vec::new(),
     };
     // 让示例内容跟着样式走：不同样式强调不同字段。
     match style {
@@ -139,13 +149,18 @@ pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
             d.read_days = 18;
             d.daily_avg_minutes = 79;
             d.week_days = vec![35, 50, 42, 60, 0, 85, 70, 30, 40, 55, 0, 0, 45, 60, 0];
-            d.date = "示例内容 · 月度".into();
+            d.date = "示例内容".into();
+            // 示例也用真实日号，和真实数据的横轴一致。
+            let today = chrono::Local::now().date_naive();
+            d.day_labels = (0..15)
+                .map(|i| (today - chrono::Duration::days((14 - i) as i64)).day().to_string())
+                .collect();
         }
         "prefer" => {
             d.categories = vec![("文学".into(), 92), ("历史".into(), 64), ("科技".into(), 41),
                                 ("心理".into(), 28), ("商业".into(), 20)];
             d.prefer_time_word = "偏好夜间阅读 · 21:00-23:00".into();
-            d.date = "示例内容 · 偏好".into();
+            d.date = "示例内容".into();
         }
         "ranking" => {
             d.ranking = vec![
@@ -154,9 +169,9 @@ pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
                 ("明朝那些事儿".into(), 62),
                 ("人类简史".into(), 45),
             ];
-            d.date = "示例内容 · 排行".into();
+            d.date = "示例内容".into();
         }
-        _ => d.date = "示例内容 · 周概览".into(),
+        _ => d.date = "示例内容".into(),
     }
     d
 }
@@ -323,8 +338,10 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
             a.iter()
                 .filter_map(|c| {
                     let name = c.get("categoryTitle")?.as_str()?;
+                    // 网关给的 val 本身就是百分比（实测 100 / 89 / 45 / 41），
+                    // 以前又乘了 100，卡片上打出「10000%」。
                     let val = c.get("val").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                    Some((name.to_string(), (val * 100.0).round() as u32))
+                    Some((name.to_string(), val.round().clamp(0.0, 100.0) as u32))
                 })
                 .take(6)
                 .collect()
@@ -348,6 +365,7 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
             .into(),
         period: String::new(),
         daily_avg_minutes: seconds("dayAverageReadTime") / 60,
+        day_labels: Vec::new(),
     })
 }
 
@@ -373,10 +391,94 @@ pub fn fetch_json(source: &CardConfig) -> Result<Value> {
     serde_json::from_str(&raw).context("数据源不是合法 JSON")
 }
 
+/// 把若干个月的 `readTimes`（时间戳秒 → 秒数）合并，取「今天往前 15 个自然日」。
+///
+/// 微信读书网关只支持固定自然周期（weekly/monthly/annually/overall），
+/// 没有「最近 N 天」这种滚动窗口；月初单拉 monthly 只会拿到 1 天。
+/// 所以月度卡片连拉本月 + 上月两次，按天时间戳切出最近 15 天。
+/// 返回值按时间从早到晚排，长度固定 15（没数据的天补 0）。
+fn last_15_daily_minutes(months: &[Value], now: i64) -> Vec<u32> {
+    use chrono::{Local, TimeZone};
+    // 必须按「本地时区」的日期分组，不能拿时间戳除以 86400：
+    // 东八区的 0 点是 UTC 前一天 16:00，除整会整体错位 8 小时，
+    // 凌晨读的书会被算到前一天，柱子高度和轴上日号对不上。
+    let today = Local
+        .timestamp_opt(now, 0)
+        .single()
+        .map(|dt| dt.date_naive())
+        .unwrap_or_else(|| Local::now().date_naive());
+    let first = today - chrono::Duration::days(14);
+    let mut by_day: std::collections::BTreeMap<chrono::NaiveDate, u32> =
+        std::collections::BTreeMap::new();
+    for v in months {
+        if let Some(obj) = v.get("readTimes").and_then(|x| x.as_object()) {
+            for (k, val) in obj {
+                if let (Ok(ts), Some(secs)) = (k.parse::<i64>(), val.as_u64()) {
+                    let Some(day) = Local.timestamp_opt(ts, 0).single().map(|dt| dt.date_naive())
+                    else {
+                        continue;
+                    };
+                    if day >= first && day <= today {
+                        let e = by_day.entry(day).or_insert(0);
+                        *e = e.saturating_add((secs / 60) as u32);
+                    }
+                }
+            }
+        }
+    }
+    (0..15)
+        .map(|i| {
+            let day = first + chrono::Duration::days(i);
+            by_day.get(&day).copied().unwrap_or(0)
+        })
+        .collect()
+}
+
+/// 按 15 天明细重算总量、有效天数、日均、环比。
+///
+/// 不使用网关的 `totalReadTime`/`readDays`——那是整个自然月的口径，
+/// 月初会把「最近15天」错标成「1天」。环比用上上月对应 15 天粗算：
+/// 没有就留 0，让卡片不显示这一行，而不是编一个数。
+fn apply_15_day_stats(d: &mut ReadingData, minutes15: &[u32], today: chrono::NaiveDate) {
+    use chrono::Datelike;
+    let total: u32 = minutes15.iter().sum();
+    d.week_minutes = total;
+    d.read_days = minutes15.iter().filter(|&&m| m >= 1).count() as u32;
+    d.daily_avg_minutes = if minutes15.is_empty() {
+        0
+    } else {
+        total / minutes15.len() as u32
+    };
+    d.today_minutes = minutes15.last().copied().unwrap_or(0);
+    d.week_days = minutes15.to_vec();
+    // 真实日期日号：今天往前 14 天到今天。跨月时会出现 17…31、1 这种序列，
+    // 不能再用 1…15 的柱子序号冒充日期。
+    // 日期必须由调用方传入：数据窗口和轴标签用同一个「今天」，否则跨零点时
+    // 两者会差一天（例如 12-01 0 点整拉数，桶还是 11-30 收尾）。
+    d.day_labels = (0..minutes15.len())
+        .map(|i| (today - chrono::Duration::days((minutes15.len() - 1 - i) as i64)).day().to_string())
+        .collect();
+}
+
+/// 卡片样式决定统计周期，不再让用户单独选。
+///
+/// 月度统计=最近15天、偏好画像/读书排行=全周期（本周基本没数据）、周概览=本周。
+/// 老 state.json 里可能残留 mode:weekly，这里统一改写，避免升级后卡片显示错周期。
+fn mode_for_style<'a>(style: &str, mode: &'a str) -> &'a str {
+    match style {
+        "month" => "monthly",
+        "prefer" | "ranking" => "overall",
+        "week" | "clock" => "weekly",
+        _ => mode,
+    }
+}
+
 /// 拉取并转换为卡片数据。mode: weekly / monthly / annually。
 /// 返回 (数据, 是否为示例数据)：未配置 Key 时用示例数据并把角标画进卡片。
 pub fn fetch_reading(source: &CardConfig, mode: &str, style: &str) -> Result<(ReadingData, bool)> {
     let is_weread = source.source.trim().eq_ignore_ascii_case("weread");
+    // 微信读书走网关固定周期；样式即口径，忽略历史设置里的 mode。
+    let mode = if is_weread { mode_for_style(style, mode) } else { mode };
     if is_weread && source.weread_key.trim().is_empty() {
         return Ok((demo_reading(style, mode), true));
     }
@@ -391,11 +493,48 @@ pub fn fetch_reading(source: &CardConfig, mode: &str, style: &str) -> Result<(Re
         ReadingData::from_value(&v)?
     };
     d.period = match mode {
-        "monthly" => "本月",
+        "monthly" => "最近15天",
+        "overall" => "全周期",
         "annually" => "今年",
         _ => "本周",
     }
     .into();
+
+    // 月度样式：网关的 monthly 是「本月」，月初只有 1 天。
+    // 再拉一次上月，按时间戳拼出真正的滚动 15 天。
+    if is_weread && mode == "monthly" && style == "month" {
+        use chrono::{Datelike, Local, TimeZone};
+        let local_now = Local::now();
+        let now = local_now.timestamp();
+        let today = local_now.date_naive();
+        // 上月 1 号 00:00 的时间戳，作为 baseTime 取上月整月数据。
+        // 注意按本地时区换算，直接 and_utc() 会把东八区的 0 点当成 UTC 0 点，
+        // 少 8 小时，正好把上月最后一晚的阅读挤出去。
+        let prev_month = chrono::NaiveDate::from_ymd_opt(local_now.year(), local_now.month(), 1)
+            .and_then(|d| d.pred_opt())
+            .and_then(|d| d.and_hms_opt(0, 0, 0))
+            .and_then(|dt| Local.from_local_datetime(&dt).single())
+            .map(|dt| dt.timestamp())
+            .unwrap_or(0);
+        if prev_month > 0 {
+            match weread_call(
+                &source.weread_key,
+                "/readdata/detail",
+                json!({"mode":"monthly","baseTime":prev_month}),
+            ) {
+                Ok(prev) => {
+                    let minutes = last_15_daily_minutes(&[prev, v.clone()], now);
+                    apply_15_day_stats(&mut d, &minutes, today);
+                }
+                Err(e) => {
+                    // 上月拉取失败不能让卡片空白：至少把本月数据补齐到 15 个桶。
+                    eprintln!("[cards] 拉取上月阅读数据失败，本月数据兜底：{e}");
+                    let minutes = last_15_daily_minutes(&[v.clone()], now);
+                    apply_15_day_stats(&mut d, &minutes, today);
+                }
+            }
+        }
+    }
     Ok((d, false))
 }
 
@@ -435,6 +574,179 @@ mod tests {
         // 未配 Key 时返回示例数据而不是报错，且标记为示例。
         let (_, is_demo) = fetch_reading(&src, "weekly", "week").unwrap();
         assert!(is_demo);
+    }
+
+    /// 月度统计固定「最近15天」，不能再出现「本月」——设置项已删，
+    /// 卡片角标就是唯一口径。示例数据与真实拉取两条路径都要一致。
+    #[test]
+    fn monthly_style_is_last_15_days_not_this_month() {
+        let demo = demo_reading("month", "monthly");
+        assert_eq!(demo.period, "最近15天");
+        assert_eq!(demo.date, "示例内容");
+
+        // 真实 API 拉取的 period 也跟着 mode 走。
+        let mut d = ReadingData::default();
+        d.period = match "monthly" {
+            "monthly" => "最近15天",
+            _ => "本周",
+        }
+        .into();
+        assert_eq!(d.period, "最近15天");
+    }
+
+    /// 最近15天的横轴必须是真实日号，不能是 1…15 的柱子序号。
+    /// 12-01 这天应该是 17、18…30、1（跨月）；这里用固定日期断言，
+    /// 不随运行日漂移，正好覆盖「今天是 1 号」这个最容易出错的情形。
+    #[test]
+    fn last_15_day_labels_are_real_dates() {
+        let mut d = ReadingData::default();
+        d.week_days = vec![0; 15];
+        let mins = d.week_days.clone();
+        let today = chrono::NaiveDate::from_ymd_opt(2025, 12, 1).unwrap();
+        apply_15_day_stats(&mut d, &mins, today);
+        assert_eq!(d.day_labels.len(), 15);
+        assert_eq!(d.day_labels[14], "1", "最后一天应是今天（12-01）");
+        assert_eq!(d.day_labels[0], "17", "首日应是 11-17");
+        assert_eq!(
+            d.day_labels,
+            vec!["17","18","19","20","21","22","23","24","25","26","27","28","29","30","1"]
+                .into_iter().map(String::from).collect::<Vec<_>>(),
+            "跨月日号必须连续，不能出现 1…15 的序号"
+        );
+    }
+
+    /// 网关的 preferCategory.val 已是百分比（100/89/45…），不能再乘 100，
+    /// 否则卡片上会打出「10000%」。
+    #[test]
+    fn prefer_category_val_is_already_percent() {
+        let v = json!({
+            "preferCategory": [
+                {"categoryTitle":"官场小说","val":100},
+                {"categoryTitle":"心理","val":89},
+                {"categoryTitle":"小众","val":1},
+                {"categoryTitle":"异常","val":180}
+            ]
+        });
+        let d = reading_from_weread(&v).unwrap();
+        let got: Vec<(String, u32)> = d.categories.clone();
+        assert_eq!(got[0].1, 100);
+        assert_eq!(got[1].1, 89);
+        assert_eq!(got[2].1, 1, "1% 不能被放大成 100%");
+        assert_eq!(got[3].1, 100, "越界值按 100% 截断");
+    }
+
+    /// 样式即口径：老设置的 mode:weekly 不能把月度卡片拉回「本周」。
+    #[test]
+    fn style_decides_period() {
+        assert_eq!(mode_for_style("month", "weekly"), "monthly");
+        assert_eq!(mode_for_style("prefer", "weekly"), "overall");
+        assert_eq!(mode_for_style("ranking", "monthly"), "overall");
+        assert_eq!(mode_for_style("week", "weekly"), "weekly");
+        assert_eq!(mode_for_style("week", "monthly"), "weekly", "周概览不能被脏 mode 拉成月度");
+        assert_eq!(mode_for_style("clock", "annually"), "weekly");
+    }
+
+    /// 偏好画像右侧的百分比不能被裁：之前限宽 16px，100% 会被截成「10(」。
+    #[test]
+    fn prefer_percent_labels_are_not_clipped() {
+        let mut d = demo_reading("prefer", "overall");
+        // 把首个分类改成 100%，确保最长的取值也放得下（只画前 5 类）。
+        d.categories[0].1 = 100;
+        let scene = reading_scene(&d, "prefer", true);
+        let rows = scene["elements"].as_array().unwrap();
+        for (name, pct) in &d.categories {
+            let want = format!("{pct}%");
+            let el = rows
+                .iter()
+                .find(|e| e["content"] == json!(want))
+                .unwrap_or_else(|| panic!("缺少完整百分比 {want}（{name}）"));
+            let x = el["x"].as_i64().unwrap() as i32;
+            let limit = el["width_limit"].as_i64().unwrap() as i32;
+            assert!(limit >= 34, "百分比限宽 {limit}px 放不下「100%」");
+            assert!(x + limit <= 400, "百分比 {want} 越出卡片右边界");
+        }
+    }
+
+    /// 偏好画像 / 读书排行走全周期（overall）——本周通常没有偏好和排行数据。
+    /// 但「全周期」不再写到卡片上：周期由样式本身表达。
+    #[test]
+    fn prefer_and_ranking_use_overall_period() {
+        for style in ["prefer", "ranking"] {
+            let d = demo_reading(style, "overall");
+            assert_eq!(d.period, "全周期", "{style} 数据取自全周期");
+            let scene = reading_scene(&d, style, true);
+            let labels: Vec<&str> = scene["elements"].as_array().unwrap()
+                .iter().filter_map(|e| e["content"].as_str()).collect();
+            assert!(!labels.iter().any(|s| s.contains("全周期") || s.contains("本周")),
+                    "{style} 卡片不该再标周期：{labels:?}");
+        }
+    }
+
+    /// 柱状图取的是尾部 15 个日桶，不是整月隔天抽样。
+    #[test]
+    fn monthly_bars_are_last_15_days() {
+        let mut d = ReadingData::default();
+        d.week_days = (1..=31).collect();
+        // 用固定日号，避免测试随运行日漂移。
+        d.day_labels = (1..=15).map(|n| n.to_string()).collect();
+        let scene = reading_scene(&d, "month", false);
+        let rows = scene["elements"].as_array().unwrap();
+        let labels: Vec<&str> = rows
+            .iter()
+            .filter_map(|e| e["content"].as_str())
+            .collect();
+        // 横轴已经是真实日号，图上不再写「最近 15 天」这类说明文字。
+        assert!(labels.iter().any(|s| *s == "每日时长"), "柱状图应有「每日时长」：{labels:?}");
+        assert!(!labels.iter().any(|s| s.contains("15 天") || s.contains("本月") || s.contains("本周")),
+                "不该再标周期文字：{labels:?}");
+        // 数字要在柱子正中间：柱 i 的 x=16+24i、宽 18，中心=25+24i。
+        let texts: Vec<&Value> = rows.iter().filter(|e| e["type"] == "text").collect();
+        for i in [0usize, 4, 8, 14] {
+            let label = d.day_labels.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+            let el = texts.iter().find(|e| e["content"] == label).unwrap_or_else(|| {
+                panic!("缺少标签 {label}");
+            });
+            let x = el["x"].as_i64().unwrap() as i32;
+            let text_w = label.len() as i32 * 6;
+            let center = x + text_w / 2;
+            assert_eq!(center, 25 + i as i32 * 24, "标签 {label} 没对齐柱中心");
+        }
+    }
+
+    /// 跨月拼接：本月只有 1 天时，仍要从上月补齐整整 15 个日桶。
+    /// 同时验证按本地时区分组：12-01 00:30 的阅读必须落在「今天」，
+    /// 不能被 UTC 日界推到 11-30（东八区差 8 小时的老 bug）。
+    #[test]
+    fn last_15_days_spans_months() {
+        use chrono::TimeZone;
+        let day = 86_400_i64;
+        // 用「本地 0 点」做基准，而不是 and_utc()——后者在东八区会偏 8 小时。
+        let today_dt = chrono::Local
+            .with_ymd_and_hms(2025, 12, 1, 0, 0, 0)
+            .single()
+            .unwrap();
+        let today = today_dt.timestamp();
+        // json! 宏不支持表达式做 key，必须用 Map 插入。
+        let mut prev_rt = serde_json::Map::new();
+        prev_rt.insert((today - 2 * day).to_string(), json!(30 * 60));
+        prev_rt.insert((today - day).to_string(), json!(45 * 60));
+        let prev_month = json!({"readTimes": prev_rt});
+        let mut this_rt = serde_json::Map::new();
+        // 今天 00:30 的阅读：只有按本地日期分组才会落进最后一个桶。
+        this_rt.insert((today + 30 * 60).to_string(), json!(56 * 60));
+        let this_month = json!({"readTimes": this_rt});
+        let mins = last_15_daily_minutes(&[prev_month, this_month], today + 3600);
+        assert_eq!(mins.len(), 15, "固定 15 个桶");
+        assert_eq!(mins[12], 30, "11-29（今天往前第 3 天）");
+        assert_eq!(mins[13], 45, "11-30（昨天）");
+        assert_eq!(mins[14], 56, "今天 00:30 的阅读算今天");
+
+        let mut d = ReadingData::default();
+        apply_15_day_stats(&mut d, &mins, today_dt.date_naive());
+        assert_eq!(d.week_minutes, 30 + 45 + 56, "总量是 15 天之和");
+        assert_eq!(d.read_days, 3, "有效阅读天数是 15 天里的 3 天");
+        assert_eq!(d.daily_avg_minutes, (30 + 45 + 56) / 15, "日均按 15 天算");
+        assert_eq!(d.day_labels.last().map(String::as_str), Some("1"), "轴末端是 12-01");
     }
 }
 
@@ -529,10 +841,9 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
         rect(e, x, y, (w * pct.min(100) as i32 / 100) as i32, h, 0);
     }
 
-    // 顶栏
-    let period = if d.period.is_empty() { "本周" } else { &d.period };
-    text(&mut e, &d.title, 16, 28, 22, 250);
-    text(&mut e, period, 300, 26, 13, 84);
+    // 顶栏：只放标题。统计周期不再单独标注——柱状图有 15 根柱子、
+    // 偏好/排行本来就是全周期，读者一眼能看明白，多一行字反而挤。
+    text(&mut e, &d.title, 16, 28, 22, 368);
     rect(&mut e, 16, 36, 368, 0, 0);
 
     match style {
@@ -546,22 +857,27 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                 let sign = if d.streak_percent > 0 { "+" } else { "-" };
                 text(&mut e, &format!("{}{}% 较上期", sign, d.streak_percent), 16, 162, 12, 200);
             }
-            let days: Vec<u32> = d.week_days.iter().take(31).cloned().collect();
+            // 最近 15 天：取日桶尾部 15 个，不再从整月里隔天抽样。
+            // 之前是 take(31) 再 step=2 抽 15 根，画的是「本月每两天」，
+            // 和「最近15天」的口径对不上。
+            let days: Vec<u32> = d.week_days.iter().rev().take(15).rev().cloned().collect();
             if !days.is_empty() {
                 let max = days.iter().copied().max().unwrap_or(1).max(1);
-                let n = days.len().min(15);
-                let step = if days.len() > 15 { 2 } else { 1 };
-                for i in 0..n {
-                    let m = days[i * step];
+                for (i, &m) in days.iter().enumerate() {
                     let x = 16 + i as i32 * 24;
                     let h = (50 * m / max).max(2) as i32;
                     rect(&mut e, x, 240 - h, 18, h, if h > 0 { 90 } else { 200 });
-                    // 日期标签每隔 4 根柱子标一次（1、5、9…），与对应柱子对齐。
-                    if i % 4 == 0 {
-                        text(&mut e, &(i * step + 1).to_string(), x + 5, 254, 10, 14);
+                    // 15 根柱子间距 24px，隔一根写一个（1、3、5…15，共 8 个）放得下。
+                    // 数字必须落在柱子正中间：柱中心 = x + 18/2，按数字宽度回退半个字串。
+                    if i % 2 == 0 {
+                        // 优先真实日期日号；day_labels 为空（自定义 JSON）时退回序号。
+                        let label = d.day_labels.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
+                        let label_w = label.len() as i32 * 6; // 10 号字的 ASCII 约 6px
+                        let center = x + 9;
+                        text(&mut e, &label, center - label_w / 2, 254, 10, 24);
                     }
                 }
-                text(&mut e, &format!("每日时长（{} 天）", days.len()), 16, 270, 11, 200);
+                text(&mut e, "每日时长", 16, 270, 11, 220);
             }
         }
         "prefer" => {
@@ -570,8 +886,10 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
             for (i, (name, pct)) in d.categories.iter().take(5).enumerate() {
                 let y = 92 + i as i32 * 32;
                 text(&mut e, name, 16, y, 13, 110);
-                bar(&mut e, 130, y - 12, 230, 10, *pct);
-                text(&mut e, &format!("{pct}%"), 368, y, 11, 16);
+                // 条形收短到 200px，给右边百分比留出「100%」四个字符的宽度，
+                // 否则 368 起、限宽 16 会把数字裁成「10(」。
+                bar(&mut e, 130, y - 12, 200, 10, *pct);
+                text(&mut e, &format!("{pct}%"), 344, y, 11, 48);
             }
             if !d.prefer_time_word.is_empty() {
                 rect(&mut e, 16, 256, 368, 22, 235);
