@@ -438,6 +438,26 @@ mod tests {
     }
 }
 
+/// 所有卡片的示例数据角标统一样式：黑底白字圆角胶囊「demo」，外圈浅色描边。
+/// anchor: "br" 右下（默认）/ "tr" 右上 / "bl" 左下 / "tl" 左上。
+/// 各卡片可按内容留白情况选择角落，避免遮挡正文。
+fn demo_badge(e: &mut Vec<Value>, anchor: &str) {
+    let (w, h) = (48, 22);
+    let (x, y) = match anchor {
+        "tr" => (400 - 16 - w, 6),
+        "tl" => (16, 6),
+        "bl" => (16, 300 - 8 - h),
+        _ => (400 - 16 - w, 300 - 8 - h),
+    };
+    // 外圈浅色描边（图2那种细边效果）
+    e.push(json!({"type":"rect","x":x-2,"y":y-2,"w":w+4,"h":h+4,
+                  "radius":10,"fill":235}));
+    // 黑色胶囊
+    e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"radius":8,"fill":0}));
+    e.push(json!({"type":"text","content":"demo","x":x+8,"y":y+16,
+                  "size":12,"width_limit":w-8,"color":255,"weight":"bold"}));
+}
+
 /// 时钟与待办卡片：从传入的 JSON 取时间与待办列表，画成 400×300 PNG。
 /// 数据格式：{"time":"21:18","date":"12-01 周二","todos":[{"title":"买牛奶","done":false},...]}
 pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
@@ -488,9 +508,7 @@ pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
         text(&mut e, &label, 46, y, 14, 300, false);
     }
     if is_demo {
-        rect(&mut e, 276, 282, 108, 18, 0);
-        e.push(json!({"type":"text","content":"示例数据","x":288,"y":295,
-                      "size":12,"width_limit":90,"color":255}));
+        demo_badge(&mut e, "br");
     }
     json!({"canvas":{"w":400,"h":300},"elements":e})
 }
@@ -538,8 +556,12 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                     let x = 16 + i as i32 * 24;
                     let h = (50 * m / max).max(2) as i32;
                     rect(&mut e, x, 240 - h, 18, h, if h > 0 { 90 } else { 200 });
+                    // 日期标签每隔 4 根柱子标一次（1、5、9…），与对应柱子对齐。
+                    if i % 4 == 0 {
+                        text(&mut e, &(i * step + 1).to_string(), x + 5, 254, 10, 14);
+                    }
                 }
-                text(&mut e, &format!("每日时长（{} 天）", days.len()), 16, 262, 11, 200);
+                text(&mut e, &format!("每日时长（{} 天）", days.len()), 16, 270, 11, 200);
             }
         }
         "prefer" => {
@@ -598,11 +620,9 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
         }
     }
 
-    // 示例数据角标：明确告诉用户这不是真实数据（黑底白字，放右下角避开内容）。
+    // 示例数据角标：统一成「demo」胶囊，按样式留白放在合适角落。
     if is_demo {
-        rect(&mut e, 276, 282, 108, 18, 0);
-        e.push(json!({"type":"text","content":"示例数据","x":288,"y":295,
-                      "size":12,"width_limit":90,"color":255}));
+        demo_badge(&mut e, "br");
     }
 
     json!({"canvas":{"w":400,"h":300},"elements":e})
