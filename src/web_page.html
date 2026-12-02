@@ -480,7 +480,8 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
     <div class="form-row"><label>API Key</label><input id="cloud-key" type="password" placeholder="留空=保持原 Key；输入 __CLEAR__ 清空" autocomplete="off"></div>
     <p class="hint" id="cloud-key-state">未配置</p>
     <div class="form-row"><label>设备 ID</label><input id="cloud-device" placeholder="AA:BB:CC:DD:EE:FF"></div>
-    <div class="form-row"><label>抖动算法</label><select id="cloud-dither"><option value="true">开启（默认）</option><option value="false">关闭（硬阈值）</option></select></div>
+    <div class="form-row"><label>抖动算法</label><select id="cloud-dither"><option value="true">开启（默认，照片更自然）</option><option value="false">关闭（硬阈值，文字更锐利）</option></select></div>
+    <p class="hint">只影响<b>这里推送的图片</b>（由云端编码）。守护自动推送与命令行 <code>push</code> 走本机直连，SDK 固定做误差扩散，改这里不影响。</p>
     <label class="check-row"><input type="checkbox" id="auto-start"> 开机随启：登录时自动运行，重启电脑后后台仍在线</label>
     <p class="hint" id="auto-start-hint">关掉后：这次仍会在后台运行，只是下次开机不再自动启动。</p>
     <p class="pv-foot">

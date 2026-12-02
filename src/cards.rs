@@ -975,9 +975,11 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
     use chrono::TimeZone;
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {
+        // 小字一律纯黑。这块屏的 16 级灰阶在暗部密集、浅灰区稀疏，1px 笔画的中灰
+        // 会被误差扩散打成斑点（实拍里「获赞/投币」就是这样糊掉的），层级改用字号区分。
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
                       "weight": if bold {"bold"} else {"regular"},
-                      "color": if bold {0} else {70}}));
+                      "color": 0}));
     }
     fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
         e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
@@ -992,10 +994,10 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
                       "shape":"circle"}));
     }
     text(&mut e, &d.name, 66, 32, 18, 220, true);
-    text(&mut e, "B 站", 66, 50, 11, 120, false);
+    text(&mut e, "B 站", 66, 50, 12, 120, false);
     rect(&mut e, 16, 70, 368, 0, 190);
 
-    text(&mut e, "粉丝数", 16, 96, 12, 120, false);
+    text(&mut e, "粉丝数", 16, 95, 13, 120, false);
     text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
 
     rect(&mut e, 16, 200, 368, 0, 200);
@@ -1011,7 +1013,7 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
             rect(&mut e, x - 10, 214, 0, 44, 215);
         }
         text(&mut e, &thousands(*value), x, 234, 20, 84, true);
-        text(&mut e, label, x, 254, 11, 84, false);
+        text(&mut e, label, x, 254, 13, 84, false);
     }
     // 右下角写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
     let stamp = chrono::Local
@@ -1019,8 +1021,8 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
         .single()
         .map(|t| t.format("%m-%d %H:%M 更新").to_string())
         .unwrap_or_default();
-    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":9,
-                  "width_limit":368,"align":"right","weight":"regular","color":150}));
+    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":10,
+                  "width_limit":368,"align":"right","weight":"regular","color":90}));
     if is_demo {
         demo_badge(&mut e, "tr");
     }
