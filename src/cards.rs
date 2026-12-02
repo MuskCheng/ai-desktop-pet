@@ -697,6 +697,26 @@ mod tests {
         assert_eq!(got[3].1, 100, "越界值按 100% 截断");
     }
 
+    /// 四种阅读卡片右下角都要写这次拉数据的时间（和 B 站卡片同一位置）。
+    #[test]
+    fn reading_scene_shows_fetch_time_at_bottom_right() {
+        use chrono::TimeZone;
+        let ts = chrono::Local.with_ymd_and_hms(2025, 12, 2, 10, 22, 0)
+            .single().unwrap().timestamp();
+        for style in ["week", "month", "prefer", "ranking"] {
+            let d = demo_reading(style, mode_for_style(style, "weekly"));
+            let scene = reading_scene_at(&d, style, true, ts);
+            let rows = scene["elements"].as_array().unwrap();
+            let stamp = rows.iter()
+                .find(|e| e["content"] == json!("12-02 10:22"))
+                .unwrap_or_else(|| panic!("{style} 卡片右下角缺少更新时间：{rows:?}"));
+            assert_eq!(stamp["align"], json!("right"), "{style} 时间应右对齐");
+            assert!(stamp["y"].as_i64().unwrap() >= 280, "{style} 时间应贴底");
+            assert_eq!(stamp["color"], json!(0), "{style} 时间应纯黑");
+            assert_eq!(stamp["crisp"], json!(true), "{style} 时间应二值化");
+        }
+    }
+
     /// 样式即口径：老设置的 mode:weekly 不能把月度卡片拉回「本周」。
     #[test]
     fn style_decides_period() {
@@ -812,7 +832,7 @@ mod tests {
     }
 }
 
-/// 所有卡片的示例数据角标统一样式：黑底白字圆角胶囊「demo」，外圈浅色描边。
+/// 所有卡片的示例数据角标统一样式：黑底白字圆角胶囊「demo」。
 /// anchor: "br" 右下（默认）/ "tr" 右上 / "bl" 左下 / "tl" 左上。
 /// 各卡片可按内容留白情况选择角落，避免遮挡正文。
 fn demo_badge(e: &mut Vec<Value>, anchor: &str) {
@@ -1078,6 +1098,12 @@ pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
 /// 把阅读数据渲染成场景 JSON，交给 raster 画成 PNG。
 /// style: week（周概览）/ month（月度统计）/ prefer（偏好画像）/ ranking（读书排行）。
 pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
+    reading_scene_at(d, style, is_demo, chrono::Local::now().timestamp())
+}
+
+/// 指定拉取时间的版本：右下角写这次拉数据的时间，和 B 站卡片一致。
+pub fn reading_scene_at(d: &ReadingData, style: &str, is_demo: bool, fetched_at: i64) -> Value {
+    use chrono::TimeZone;
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32) {
         // 12px 以上一律加粗，小字二值化：卡片走云端图片通道时只有黑白两级，
@@ -1145,8 +1171,9 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                 text(&mut e, &format!("{pct}%"), 344, y, 12, 48);
             }
             if !d.prefer_time_word.is_empty() {
-                rect(&mut e, 16, 256, 368, 22, 235);
-                text(&mut e, &d.prefer_time_word, 28, 272, 13, 340);
+                // 条幅上移 10px，给右下角的拉取时间腾位置，别叠在一起。
+                rect(&mut e, 16, 246, 368, 22, 235);
+                text(&mut e, &d.prefer_time_word, 28, 262, 13, 340);
             }
         }
         "ranking" => {
@@ -1191,9 +1218,18 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
         }
     }
 
-    // 示例数据角标：统一成「demo」胶囊，按样式留白放在合适角落。
+    // 右下角只写这次拉数据的时间：纯黑、粗体、二值化，和 B 站卡片同一套规则。
+    let stamp = chrono::Local
+        .timestamp_opt(fetched_at, 0)
+        .single()
+        .map(|t| t.format("%m-%d %H:%M").to_string())
+        .unwrap_or_default();
+    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":12,
+                  "width_limit":368,"align":"right","weight":"bold","color":0,"crisp":true}));
+
+    // 示例角标挪到右上角：右下角现在归更新时间，两个徽标会叠在一起。
     if is_demo {
-        demo_badge(&mut e, "br");
+        demo_badge(&mut e, "tr");
     }
 
     json!({"canvas":{"w":400,"h":300},"elements":e})

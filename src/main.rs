@@ -4147,7 +4147,7 @@ fn tick_card_source(store: &mut Store) {
                     continue;
                 }
             };
-            ai_desktop_pet::cards::reading_scene(&reading, style, is_demo)
+            ai_desktop_pet::cards::reading_scene_at(&reading, style, is_demo, now_s)
         };
         let fonts = match ai_desktop_pet::raster::Fonts::load() {
             Ok(f) => f,
