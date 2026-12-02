@@ -230,7 +230,7 @@ DeepSeek Harness 把每个会话的当前状态写在 `~/.dsh/storages/session_p
 
 ```powershell
 cd "$env:USERPROFILE\Downloads"     # 下载到别的目录就换成那个目录
-.\ai-desktop-pet.exe init
+.\ai-desktop-pet.exe init            # 没改名就把这里换成你下载的文件名
 ```
 
 `init` 会依次打印配置现状、连设备（**不写 IP 也会自动发现，最多 5 秒**）、电量与信号、渲染预览图，
