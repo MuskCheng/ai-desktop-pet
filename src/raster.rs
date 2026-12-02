@@ -144,6 +144,29 @@ impl Canvas {
         }
     }
 
+    /// 圆角描边：按圆角矩形的带符号距离取 1px 轮廓，
+    /// 和 fill_round_rect 用同一套几何，圆角大小一致。
+    fn stroke_round_rect(&mut self, x: i32, y: i32, w: i32, h: i32, r: i32, gray: u8) {
+        if r <= 0 || w <= 0 || h <= 0 {
+            return self.stroke_rect(x, y, w, h, gray);
+        }
+        let r = r.min(w / 2).min(h / 2) as f32;
+        let cx = x as f32 + w as f32 / 2.0;
+        let cy = y as f32 + h as f32 / 2.0;
+        let hx = w as f32 / 2.0 - r;
+        let hy = h as f32 / 2.0 - r;
+        for py in y..y + h {
+            for px in x..x + w {
+                let dx = (px as f32 + 0.5 - cx).abs() - hx;
+                let dy = (py as f32 + 0.5 - cy).abs() - hy;
+                let dist = dx.max(dy).min(0.0) + dx.max(0.0).hypot(dy.max(0.0)) - r;
+                if dist.abs() <= 0.5 {
+                    self.set(px, py, gray);
+                }
+            }
+        }
+    }
+
     fn stroke_rect(&mut self, x: i32, y: i32, w: i32, h: i32, gray: u8) {
         if h <= 0 {
             for px in x..x + w.max(1) {
@@ -190,7 +213,7 @@ fn draw_rect(c: &mut Canvas, el: &Value) {
     }
     match el["fill"].as_u64() {
         Some(gray) => c.fill_round_rect(x, y, w, h, radius, gray.min(255) as u8),
-        None => c.stroke_rect(x, y, w, h, 0),
+        None => c.stroke_round_rect(x, y, w, h, radius, 0),
     }
 }
 
@@ -448,6 +471,20 @@ mod tests {
             &f,
         );
         assert_eq!(dark(&vline), 10);
+    }
+
+    #[test]
+    fn rounded_rect_stroke_rounds_the_corners() {
+        let f = Fonts::load().unwrap();
+        let px = render(
+            &json!({"elements":[{"type":"rect","x":10,"y":10,"w":40,"h":30,"radius":12}]}),
+            &f,
+        );
+        let at = |x, y| px[(y * 400 + x) as usize];
+        assert_eq!(at(10, 10), 255, "圆角矩形左上角外应留白");
+        assert_eq!(at(49, 10), 255, "右上角外应留白");
+        assert_eq!(at(10, 25), 0, "左侧边中段应是黑线");
+        assert_eq!(at(25, 10), 0, "顶边中段应是黑线");
     }
 
     #[test]

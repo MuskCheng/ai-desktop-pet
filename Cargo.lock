@@ -22,7 +22,7 @@ dependencies = [
 
 [[package]]
 name = "ai-desktop-pet"
-version = "0.8.9"
+version = "0.8.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

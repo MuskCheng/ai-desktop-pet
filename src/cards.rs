@@ -1410,7 +1410,7 @@ pub fn reading_scene_at(d: &ReadingData, style: &str, is_demo: bool, fetched_at:
             for (i, (value, label)) in cells.iter().enumerate() {
                 let x = 16 + i as i32 * 94;
                 // 只有描边、不填充：灰底在黑白两级下会变成一片噪点。
-                e.push(json!({"type":"rect","x":x,"y":180,"w":84,"h":76}));
+                e.push(json!({"type":"rect","x":x,"y":180,"w":84,"h":76,"radius":12}));
                 text(&mut e, value, x + 8, 216, 18, 76);
                 text(&mut e, label, x + 8, 242, 12, 76);
             }
