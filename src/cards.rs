@@ -255,6 +255,25 @@ pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
     d
 }
 
+/// 长书名按像素粗估截断：中文按一个字号、ASCII 按半个字号算，
+/// 预留两个书名号和一个省略号的位置，别让最后一个字被 raster 裁掉。
+fn fit_book_title(name: &str, size: i32, max_px: i32) -> String {
+    let clean = name.trim_matches('《').trim_matches('》');
+    let budget = max_px - size * 3;
+    let mut width = 0;
+    let mut out = String::new();
+    for ch in clean.chars() {
+        let cw = if ch.is_ascii() { size / 2 } else { size };
+        if width + cw > budget {
+            out.push('…');
+            break;
+        }
+        width += cw;
+        out.push(ch);
+    }
+    format!("《{out}》")
+}
+
 fn fmt_minutes(m: u32) -> String {
     if m >= 60 {
         format!("{}小时{}分", m / 60, m % 60)
@@ -895,6 +914,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn long_book_title_is_truncated_with_ellipsis() {
+        let t = fit_book_title("我的心理医生是只猫：把猫咪开给悲伤的人", 15, 300);
+        assert!(t.starts_with('《') && t.ends_with('》'), "书名号要完整：{t}");
+        assert!(t.contains('…'), "长书名应省略：{t}");
+        assert!(t.chars().count() < 24, "长书名不该整条塞进 300px：{t}");
+        let short = fit_book_title("三体", 15, 300);
+        assert_eq!(short, "《三体》");
+    }
+
     /// 样式即口径：老设置的 mode:weekly 不能把月度卡片拉回「本周」。
     #[test]
     fn style_decides_period() {
@@ -1407,7 +1436,7 @@ pub fn reading_scene_at(d: &ReadingData, style: &str, is_demo: bool, fetched_at:
             }
             for (i, (name, pct)) in d.books.iter().take(2).enumerate() {
                 let y = 200 + i as i32 * 42;
-                text(&mut e, &format!("《{}》", name.trim_matches('《').trim_matches('》')), 16, y, 15, 300);
+                text(&mut e, &fit_book_title(name, 15, 300), 16, y, 15, 300);
                 text(&mut e, &format!("{pct}%"), 340, y, 12, 44);
                 bar(&mut e, 16, y + 8, 368, 8, *pct);
             }
