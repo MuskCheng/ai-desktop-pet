@@ -851,7 +851,11 @@ mod tests {
         assert_eq!(v["ok"], true);
         // 必须与文件真实状态一致，不能写死。
         assert_eq!(v["enabled"], crate::autostart::enabled());
-        assert!(v["exe"].as_str().unwrap_or("").ends_with("ai-desktop-pet.exe"));
+        // 没装副本时这里回退成当前进程（CI 上测试二进制名带哈希），
+        // 所以只要求是个真实存在的 exe，不能写死文件名。
+        let exe = v["exe"].as_str().unwrap_or("");
+        assert!(exe.ends_with(".exe"), "应报告可执行文件路径：{exe}");
+        assert!(std::path::Path::new(exe).is_file(), "报告的路径应真实存在：{exe}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
