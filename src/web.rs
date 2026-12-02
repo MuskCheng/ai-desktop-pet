@@ -145,6 +145,43 @@ fn screen_png(state_path: &PathBuf) -> Result<Vec<u8>> {
     crate::raster::to_png(&scene, fonts()?)
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// 某只 Agent 此刻的状态，供后台「当前 Agent 状态」显示。
+///
+/// 只读 `state.json` 里缓存的记录，不触发扫描。`age` 是距最新记录的秒数，
+/// 前端用它显示「几秒前」。终态超过 10 分钟按空闲算，免得把昨天那条完成
+/// 记录挂在今天的「当前状态」里。
+fn agent_runtime(model: &crate::model::Model, source: &str, now: i64) -> serde_json::Value {
+    let idle = || json!({"status":"idle","label":"空闲","title":"","detail":"","age":null,"active":false});
+    let Some(t) = model
+        .tasks
+        .iter()
+        .filter(|t| t.source.eq_ignore_ascii_case(source))
+        .max_by_key(|t| t.updated_at)
+    else {
+        return idle();
+    };
+    let status = t.status();
+    let age = (now - t.updated_at).max(0);
+    if status.terminal() && age > 600 {
+        return idle();
+    }
+    json!({
+        "status": status.key(),
+        "label": t.label(),
+        "title": t.event.title,
+        "detail": t.event.detail,
+        "age": age,
+        "active": status.active(),
+    })
+}
+
 struct Request {
     method: String,
     path: String,
@@ -359,11 +396,18 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("GET", "/api/agents") => {
             let store = read_store(state_path)?;
             let settings = settings_of(&store);
+            // 这张卡要显示「谁在干活、谁在等你」，所以连实时状态一起下发。
+            let model: crate::model::Model = store
+                .get("model")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let now = unix_now();
             let mut agents = json!({});
             for source in ["workbuddy", "doubao", "opencode", "dsh"] {
                 let p = settings.agent(source);
                 agents[source] = json!({
-                    "name": p.name, "skin": p.skin, "enabled": p.enabled
+                    "name": p.name, "skin": p.skin, "enabled": p.enabled,
+                    "runtime": agent_runtime(&model, source, now),
                 });
             }
             text("application/json; charset=utf-8",
@@ -834,6 +878,48 @@ mod tests {
 
     /// 后台要能读到开机自启状态：交付版不指望用户去终端跑 autostart on，
     /// 开关的初始值就靠这个接口（以启动文件夹里有没有 vbs 为准）。
+    /// 这张卡以前显示的是「皮肤 id + 显示/隐藏」，等于把配置当状态。
+    /// 现在必须给出实时状态，而且昨天下班前那条「任务完成」不能挂到现在。
+    #[test]
+    fn agent_status_reports_live_state_not_config() {
+        use crate::model::{Event, Model, Status, Task};
+        let task = |status: Status, at: i64| Task {
+            event: Event {
+                task_id: "t1".into(),
+                thread_id: None,
+                seq: 1,
+                status,
+                title: "重构导出模块".into(),
+                detail: "正在执行命令 cd ai-desktop-pet".into(),
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            source: "workbuddy".into(),
+            updated_at: at,
+            stale: false,
+        };
+
+        let mut m = Model::default();
+        m.tasks.push(task(Status::Working, 1000));
+        let v = agent_runtime(&m, "workbuddy", 1012);
+        assert_eq!(v["status"], "working");
+        assert_eq!(v["label"], "正在工作");
+        assert_eq!(v["active"], true);
+        assert_eq!(v["age"], 12);
+        assert_eq!(v["detail"], "正在执行命令 cd ai-desktop-pet");
+
+        // 刚完成的 10 分钟内仍然显示「任务完成」，之后才算空闲。
+        let mut done = Model::default();
+        done.tasks.push(task(Status::Done, 1000));
+        assert_eq!(agent_runtime(&done, "workbuddy", 1300)["status"], "done");
+        let stale = agent_runtime(&done, "workbuddy", 1000 + 601);
+        assert_eq!(stale["status"], "idle", "超过 10 分钟的终态不能算当前状态");
+        assert_eq!(stale["label"], "空闲");
+
+        // 完全没记录的 Agent 也要有名字可显示。
+        assert_eq!(agent_runtime(&m, "doubao", 1012)["status"], "idle");
+    }
+
     #[test]
     fn autostart_status_endpoint_reports_real_state() {
         let dir = std::env::temp_dir().join(format!("pet-web-auto-{}", std::process::id()));

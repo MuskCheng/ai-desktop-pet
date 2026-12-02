@@ -12,7 +12,7 @@ try{
 :root{
   --ink:#211f1c;--mid:#78736a;--faint:#a39d94;
   --line:#e7e3dc;--line-soft:#efebe5;--soft:#f4f1ec;--bg:#f7f5f2;--card:#fff;--field:#fbfaf8;
-  --accent:#4b74a8;--accent-soft:rgba(75,116,168,.12);
+  --accent:#4b74a8;--accent-soft:rgba(75,116,168,.12);--warn:#b4711c;
   --ok:#2f7a52;--hover:#c9c3b9;--kbd:#f4f1ec;--imgline:#ded9d1;
   --inset:inset 0 1px 0 rgba(255,255,255,.7);
   --shadow:0 1px 2px rgba(28,27,26,.04),0 10px 26px rgba(28,27,26,.045);
@@ -21,7 +21,7 @@ try{
 html[data-theme="dark"]{
   --ink:#ece9e4;--mid:#a7a199;--faint:#807a72;
   --line:#34312d;--line-soft:#282521;--soft:#1c1a18;--bg:#080807;--card:#151412;--field:#1d1b19;
-  --accent:#8fb8ee;--accent-soft:rgba(143,184,238,.13);
+  --accent:#8fb8ee;--accent-soft:rgba(143,184,238,.13);--warn:#e0a860;
   --ok:#7cc99c;--hover:#4a463f;--kbd:#20201d;--imgline:#2c2a28;
   --inset:inset 0 1px 0 rgba(255,255,255,.035);
   --shadow:0 1px 2px rgba(0,0,0,.5),0 12px 30px rgba(0,0,0,.35);
@@ -143,7 +143,7 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 /* 表单行 */
 .rows{display:grid;gap:2px}
 .rows.c2{grid-template-columns:1fr 1fr;column-gap:16px}
-.row{display:flex;align-items:center;gap:10px;min-height:30px;
+.row{display:flex;align-items:center;gap:10px;min-height:30px;min-width:0;
   border-radius:9px;padding:4px 8px;transition:background .12s}
 .row:hover{background:var(--soft)}
 .row>label{color:var(--mid);font-size:12.5px;flex:0 0 auto;min-width:78px}
@@ -154,7 +154,19 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
   border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .row input[type=text]{flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;
   padding:5px 9px;font:inherit;font-size:12.5px;color:inherit;background:var(--field)}
-.row .unit{color:var(--faint);font-size:12px}
+.row .unit{color:var(--faint);font-size:12px;flex:0 0 auto}
+/* 当前 Agent 状态：中间这段是实时状态，不要挤掉末尾的显示开关 */
+.row.st-row{position:relative;padding-right:56px}
+.row.st-row>.unit{position:absolute;right:8px;top:50%;transform:translateY(-50%)}
+.row>.agent-live{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;overflow:hidden}
+.row>.agent-live>b{font-size:12.5px;flex:0 0 auto;font-weight:600}
+.row>.agent-live .st-working{color:var(--accent)}
+.row>.agent-live .st-waiting{color:var(--warn)}
+.row>.agent-live .st-done{color:var(--ok)}
+.row>.agent-live .st-idle{color:var(--mid);font-weight:500}
+.row>.agent-live .det{flex:1;min-width:0;color:var(--mid);font-size:12px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row>.agent-live .ago{flex:0 0 auto;color:var(--faint);font-size:11.5px}
 .row input[type=number]{width:64px;border:1px solid var(--line);border-radius:9px;
   padding:5px 8px;font:inherit;font-size:12.5px;color:inherit;background:var(--field)}
 .row input[type=checkbox]{width:16px;height:16px;margin:0 0 0 auto;accent-color:var(--accent);cursor:pointer}
@@ -976,6 +988,13 @@ function addHistory(text) {
 }
 
 /* ---------- 状态 ---------- */
+function agoText(sec) {
+  if (sec == null) return '';
+  if (sec < 60) return sec + ' 秒前';
+  if (sec < 3600) return Math.floor(sec / 60) + ' 分钟前';
+  return Math.floor(sec / 3600) + ' 小时前';
+}
+
 async function refreshStatus() {
   try {
     // 本地服务：这个页面本身就是后台给的，能拿到 /api/health 就算在线。
@@ -999,9 +1018,21 @@ async function refreshStatus() {
     const box = document.getElementById('agent-status');
     box.innerHTML = '';
     Object.entries(j.agents || {}).forEach(([k, v]) => {
+      const rt = v.runtime || {};
+      const detail = rt.detail || rt.title || '';
       const row = document.createElement('div');
-      row.className = 'row';
-      row.innerHTML = '<label>' + esc(v.name) + '</label><span class="unit">' + esc(k) + (v.enabled ? ' · 显示' : ' · 隐藏') + '</span>';
+      // 独立类名：末尾「显示/隐藏」在这行里是绝对定位，窄窗口也挤不掉。
+      row.className = 'row st-row';
+      // 顺序按「这只 Agent 现在在干什么 → 多久没动静 → 要不要上屏」，
+      // 是否显示只是最后一列的小标记，不该占主位。
+      row.innerHTML =
+        '<label>' + esc(v.name) + '</label>' +
+        '<span class="agent-live">' +
+          '<b class="st-' + esc(rt.status || 'idle') + '">' + esc(rt.label || '空闲') + '</b>' +
+          (detail ? '<span class="det" title="' + esc(detail) + '">' + esc(detail) + '</span>' : '') +
+          (rt.active && rt.age != null ? '<span class="ago">' + agoText(rt.age) + '</span>' : '') +
+        '</span>' +
+        '<span class="unit">' + (v.enabled ? '显示' : '隐藏') + '</span>';
       box.appendChild(row);
     });
   } catch (e) {}
