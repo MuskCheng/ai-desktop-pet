@@ -1,0 +1,96 @@
+# Build the Windows x64 single-file exe and attach it to a GitHub Release.
+#
+#   git tag v0.8.1 && git push origin v0.8.1     -> builds and publishes the release
+#   Actions -> release -> Run workflow           -> same build, draft release
+#
+# The SDK is a separate public repository and Cargo.toml points at
+# `../zectrix-local-push-sdk`, so it must be cloned as a sibling of the checkout.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create, e.g. v0.8.1 (must match Cargo.toml)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SDK as a sibling directory
+        shell: pwsh
+        run: |
+          $sdk = Join-Path (Split-Path -Parent $env:GITHUB_WORKSPACE) 'zectrix-local-push-sdk'
+          git clone --depth 1 https://github.com/itopinion/zectrix-local-push-sdk.git $sdk
+          if (-not (Test-Path (Join-Path $sdk 'Cargo.toml'))) { throw "SDK clone incomplete: $sdk" }
+          Write-Host "sdk: $sdk"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version matches the tag
+        shell: pwsh
+        run: |
+          $ver = ((Get-Content Cargo.toml | Select-String '^version\s*=\s*"').Line -replace '^version\s*=\s*"','' -replace '".*$','').Trim()
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
+          Write-Host "cargo=$ver tag=$tag"
+          if ($tag -ne "v$ver") { throw "Tag $tag does not match Cargo.toml version $ver" }
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: cargo build --locked --release
+
+      - name: Test
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: cargo test --locked --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "ai-desktop-pet-${env:VERSION}-windows-x64.exe"
+          $out = Join-Path $env:RUNNER_TEMP $name
+          Copy-Item "target\release\ai-desktop-pet.exe" $out
+          $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -FilePath (Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt') -Encoding utf8
+          $size = (Get-Item $out).Length / 1MB
+          Write-Host ("packaged {0} ({1:N1} MB) sha256={2}" -f $name, $size, $hash)
+          "ASSET=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ASSET_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Smoke test the packaged exe
+        shell: pwsh
+        run: |
+          # `where` is side-effect free: it only prints the data directory.
+          & $env:ASSET where
+          if ($LASTEXITCODE -ne 0) { throw "packaged exe failed to start" }
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: AI 桌宠 v${{ env.VERSION }}
+          draft: ${{ github.event_name == 'workflow_dispatch' }}
+          generate_release_notes: true
+          files: |
+            ${{ env.ASSET }}
+            ${{ runner.temp }}/SHA256SUMS.txt
+
+      - name: Keep the exe as a workflow artifact too
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-desktop-pet-${{ env.VERSION }}-windows-x64
+          path: |
+            ${{ env.ASSET }}
+            ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
