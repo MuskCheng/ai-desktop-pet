@@ -908,9 +908,9 @@ mod tests {
         assert!(texts.contains(&"1,499万"), "字数应换算成万：{texts:?}");
         assert!(texts.contains(&"读过209本 · 读完161本 · 阅读902天 · 笔记788条"));
         assert!(!texts.iter().any(|s| s.contains("读得最多")), "不该再画排行");
-        assert_eq!(
-            rows.iter().filter(|e| e["type"] == "rect" && e["h"] == json!(76)).count(),
-            4, "四个累计块"
+        assert!(
+            !rows.iter().any(|e| e["type"] == "rect" && e["h"] == json!(76)),
+            "累计块不该再画边框"
         );
     }
 
@@ -1409,10 +1409,10 @@ pub fn reading_scene_at(d: &ReadingData, style: &str, is_demo: bool, fetched_at:
             ];
             for (i, (value, label)) in cells.iter().enumerate() {
                 let x = 16 + i as i32 * 94;
-                // 只有描边、不填充：灰底在黑白两级下会变成一片噪点。
-                e.push(json!({"type":"rect","x":x,"y":180,"w":84,"h":76,"radius":12}));
-                text(&mut e, value, x + 8, 216, 18, 76);
-                text(&mut e, label, x + 8, 242, 12, 76);
+                // 不要边框：400×300 的墨水屏上四个小框只会显得拥挤，
+                // 靠列间距自然分组更干净。
+                text(&mut e, value, x + 8, 212, 18, 76);
+                text(&mut e, label, x + 8, 236, 12, 76);
             }
         }
         _ => {
