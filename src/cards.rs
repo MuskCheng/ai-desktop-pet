@@ -646,7 +646,7 @@ mod tests {
             assert!(texts.contains(&label), "缺少 {label}");
         }
         // 右下角是抓取时间，不是固定的「次日中午更新」。
-        assert!(texts.contains(&"12-02 10:22 更新"), "右下角应是更新时间：{texts:?}");
+        assert!(texts.contains(&"12-02 10:22"), "右下角应是更新时间：{texts:?}");
         assert!(!texts.iter().any(|t| t.contains("次日")), "不该再写次日中午更新");
         // 粉丝数是整张卡最大的字，必须显著大于其他文字。
         let sizes: Vec<i64> = scene["elements"].as_array().unwrap().iter()
@@ -823,13 +823,11 @@ fn demo_badge(e: &mut Vec<Value>, anchor: &str) {
         "bl" => (16, 300 - 8 - h),
         _ => (400 - 16 - w, 300 - 8 - h),
     };
-    // 外圈浅色描边（图2那种细边效果）
-    e.push(json!({"type":"rect","x":x-2,"y":y-2,"w":w+4,"h":h+4,
-                  "radius":10,"fill":235}));
-    // 黑色胶囊
+    // 黑胶囊直接落在纸面上：外圈那层浅灰描边在黑白两级下会被抖成一圈虚线，
+    // 看着像毛刺，不如去掉干净。
     e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"radius":8,"fill":0}));
     e.push(json!({"type":"text","content":"demo","x":x+8,"y":y+16,
-                  "size":12,"width_limit":w-8,"color":255,"weight":"bold"}));
+                  "size":12,"width_limit":w-8,"color":255,"weight":"bold","crisp":true}));
 }
 
 /// 时钟与待办卡片：从传入的 JSON 取时间与待办列表，画成 400×300 PNG。
@@ -975,16 +973,13 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
     use chrono::TimeZone;
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {
-        // 小字一律纯黑。这块屏的 16 级灰阶在暗部密集、浅灰区稀疏，1px 笔画的中灰
-        // 会被误差扩散打成斑点（实拍里「获赞/投币」就是这样糊掉的），层级改用字号区分。
+        // 小字一律纯黑 + 加粗 + crisp（二值化）。图片卡片走云端通道时会被压成
+        // 黑白两级，抗锯齿灰边就变成斑点、1px 笔画断成虚线（实拍里「获赞/投币」
+        // 就是这样糊掉的）；纯黑粗体二值化后是实心的，层级改用字号区分。
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
                       "weight": if bold {"bold"} else {"regular"},
-                      "color": 0}));
+                      "color": 0, "crisp": size <= 15}));
     }
-    fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
-        e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
-    }
-
     // 头像：和网站一致做成圆形；没有图时画个浅底圆 + 昵称首字？这里留白更干净。
     if d.avatar.is_empty() {
         // 没拉到头像时也给个圆底，和真实头像的圆形位置对齐，版式不会跳。
@@ -994,13 +989,11 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
                       "shape":"circle"}));
     }
     text(&mut e, &d.name, 66, 32, 18, 220, true);
-    text(&mut e, "B 站", 66, 50, 12, 120, false);
-    rect(&mut e, 16, 70, 368, 0, 190);
+    text(&mut e, "B 站", 66, 50, 13, 120, true);
 
-    text(&mut e, "粉丝数", 16, 95, 13, 120, false);
+    text(&mut e, "粉丝数", 16, 95, 14, 120, true);
     text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
 
-    rect(&mut e, 16, 200, 368, 0, 200);
     let items = [
         ("获赞", d.likes),
         ("投币", d.coins),
@@ -1009,20 +1002,18 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
     ];
     for (i, (label, value)) in items.iter().enumerate() {
         let x = 16 + i as i32 * 94;
-        if i > 0 {
-            rect(&mut e, x - 10, 214, 0, 44, 215);
-        }
         text(&mut e, &thousands(*value), x, 234, 20, 84, true);
-        text(&mut e, label, x, 254, 13, 84, false);
+        text(&mut e, label, x, 254, 14, 84, true);
     }
-    // 右下角写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
+    // 右下角只写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
+    // 不加「更新」两个字——12px 中文在黑白两级下笔画会缺，而这行本来就只是时间。
     let stamp = chrono::Local
         .timestamp_opt(fetched_at, 0)
         .single()
-        .map(|t| t.format("%m-%d %H:%M 更新").to_string())
+        .map(|t| t.format("%m-%d %H:%M").to_string())
         .unwrap_or_default();
-    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":10,
-                  "width_limit":368,"align":"right","weight":"regular","color":90}));
+    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":12,
+                  "width_limit":368,"align":"right","weight":"bold","color":0}));
     if is_demo {
         demo_badge(&mut e, "tr");
     }
@@ -1032,8 +1023,10 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
 pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {
+        // 时钟卡同样走云端图片通道：小字二值化，别让灰边被抖成斑点。
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
-                      "weight": if bold {"bold"} else {"regular"}}));
+                      "weight": if bold {"bold"} else {"regular"},
+                      "crisp": size <= 15}));
     }
     fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
         e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
@@ -1087,8 +1080,11 @@ pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
 pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32) {
+        // 12px 以上一律加粗，小字二值化：卡片走云端图片通道时只有黑白两级，
+        // 常规体的细笔画先断后糊，加粗后是实心的。
         e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
-                      "weight": if size >= 22 {"bold"} else {"regular"}}));
+                      "weight": if size >= 12 {"bold"} else {"regular"},
+                      "crisp": size <= 15}));
     }
     fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
         e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
@@ -1129,12 +1125,12 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                     if i % 2 == 0 {
                         // 优先真实日期日号；day_labels 为空（自定义 JSON）时退回序号。
                         let label = d.day_labels.get(i).cloned().unwrap_or_else(|| (i + 1).to_string());
-                        let label_w = label.len() as i32 * 6; // 10 号字的 ASCII 约 6px
+                        let label_w = label.len() as i32 * 6; // 11 号字的 ASCII 约 6px
                         let center = x + 9;
-                        text(&mut e, &label, center - label_w / 2, 254, 10, 24);
+                        text(&mut e, &label, center - label_w / 2, 252, 11, 24);
                     }
                 }
-                text(&mut e, "每日时长", 16, 270, 11, 220);
+                text(&mut e, "每日时长", 16, 274, 12, 220);
             }
         }
         "prefer" => {
@@ -1146,7 +1142,7 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                 // 条形收短到 200px，给右边百分比留出「100%」四个字符的宽度，
                 // 否则 368 起、限宽 16 会把数字裁成「10(」。
                 bar(&mut e, 130, y - 12, 200, 10, *pct);
-                text(&mut e, &format!("{pct}%"), 344, y, 11, 48);
+                text(&mut e, &format!("{pct}%"), 344, y, 12, 48);
             }
             if !d.prefer_time_word.is_empty() {
                 rect(&mut e, 16, 256, 368, 22, 235);
@@ -1164,7 +1160,7 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
                 text(&mut e, &format!("{}. {}", i + 1, clean), 16, y, 13, 280);
                 let pct = (mins * 100 / max) as u32;
                 bar(&mut e, 16, y + 6, 340, 8, pct);
-                text(&mut e, &fmt_minutes(*mins), 300, y, 11, 84);
+                text(&mut e, &fmt_minutes(*mins), 300, y, 12, 84);
             }
         }
         _ => {
@@ -1182,7 +1178,7 @@ pub fn reading_scene(d: &ReadingData, style: &str, is_demo: bool) -> Value {
             let labels = ["一", "二", "三", "四", "五", "六", "日"];
             for (i, m) in days.iter().enumerate() {
                 let x = 20 + i as i32 * 52;
-                text(&mut e, labels[i], x + 14, 168, 11, 24);
+                text(&mut e, labels[i], x + 14, 168, 12, 24);
                 let h = if *m == 0 { 2 } else { (28 * *m / max).max(4) as i32 };
                 rect(&mut e, x + 8, 158 - h, 28, h, if i == 4 { 0 } else { 110 });
             }

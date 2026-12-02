@@ -194,6 +194,11 @@ fn draw_rect(c: &mut Canvas, el: &Value) {
     }
 }
 
+/// 小字二值化上限。设备的图片通道最终按 1-bit 显示，12–15px 字的抗锯齿灰边
+/// 会被误差扩散切成斑点，实拍看着就是「发虚」。场景里给文字加 `"crisp": true`
+/// 时，这个尺寸以下直接打成纯黑纯白。
+const CRISP_MAX_SIZE: i32 = 15;
+
 fn draw_text(c: &mut Canvas, el: &Value, fonts: &Fonts) {
     let content = el["content"].as_str().unwrap_or("");
     if content.is_empty() {
@@ -208,6 +213,9 @@ fn draw_text(c: &mut Canvas, el: &Value, fonts: &Fonts) {
     let font = if bold { &fonts.bold } else { &fonts.regular };
     // 墨水色默认黑；黑底白字徽章传 "color":255。
     let ink = el["color"].as_u64().map(|v| v.min(255) as u8).unwrap_or(0);
+    // 默认保留抗锯齿（本机直推是 16 级灰阶，灰边能留住），图片卡片这类会被
+    // 云端压成黑白的场景显式要求 `crisp`。
+    let crisp = el["crisp"].as_bool().unwrap_or(false) && size <= CRISP_MAX_SIZE as f32;
 
     // 右对齐：先量总宽，再从右边界往左排；量不出宽度时退化为左对齐。
     let mut pen = x as f32;
@@ -235,7 +243,15 @@ fn draw_text(c: &mut Canvas, el: &Value, fonts: &Fonts) {
                 if px >= right {
                     continue;
                 }
-                c.blend(px, top + row as i32, coverage, ink);
+                if crisp {
+                    // 阈值取 0.45 而不是 0.5：横/竖笔画正好落在两行（列）中间时，
+                    // 两侧覆盖率各约 0.5，按 128 切会把整条笔画一起切掉，看着就是断笔。
+                    if coverage >= 115 {
+                        c.set(px, top + row as i32, ink);
+                    }
+                } else {
+                    c.blend(px, top + row as i32, coverage, ink);
+                }
             }
         }
         pen += metrics.advance_width;
@@ -485,6 +501,30 @@ mod tests {
         let leftmost = *cols.first().unwrap();
         assert!(rightmost >= 380, "文字应贴近右边界，实际右端 {rightmost}");
         assert!(leftmost > 300, "右对齐后左侧应留白，实际左端 {leftmost}");
+    }
+
+    #[test]
+    fn crisp_text_is_binary_and_plain_text_keeps_antialiasing() {
+        let f = Fonts::load().unwrap();
+        // 图片卡片显式要求 crisp：小字必须只有纯黑/纯白，否则云端压成黑白时
+        // 灰边会变成斑点，实拍就是「发虚」。
+        let crisp = render(
+            &json!({"elements":[{"type":"text","content":"获赞 投币","x":16,"y":40,"size":13,"width_limit":300,"crisp":true}]}),
+            &f,
+        );
+        assert!(
+            crisp.iter().all(|&v| v == 0 || v == 255),
+            "crisp 小字应二值化，不允许出现灰边"
+        );
+        // 没写 crisp 的走原来的抗锯齿：本机直推是 16 级灰阶，灰边留得住。
+        let plain = render(
+            &json!({"elements":[{"type":"text","content":"获赞 投币","x":16,"y":40,"size":13,"width_limit":300}]}),
+            &f,
+        );
+        assert!(
+            plain.iter().any(|&v| v > 0 && v < 255),
+            "默认文字应保留抗锯齿"
+        );
     }
 
     #[test]
