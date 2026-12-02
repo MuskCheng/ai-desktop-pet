@@ -431,7 +431,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
                   <option value="week">周概览</option>
                   <option value="month">月度统计</option>
                   <option value="prefer">偏好画像</option>
-                  <option value="ranking">读书排行</option>
+                  <option value="summary">统计汇总</option>
                 </select>
               </div>
               <div class="form-row" id="card-key-row"><label>微信读书 Key</label><input id="card-weread-key" type="password" placeholder="留空=保持原 Key；输入 __CLEAR__ 清空" autocomplete="off"></div>
@@ -712,7 +712,7 @@ async function deleteTodo(id) {
 
 /* ---------- 图片卡片：每卡独立设置、生成、推送 ---------- */
 let cardKind = 'reading';
-const CARD_STYLES = ['week','month','prefer','ranking'];
+const CARD_STYLES = ['week','month','prefer','summary'];
 
 function onCardSourceChange() {
   const k = document.getElementById('card-source-kind').value;
@@ -720,10 +720,10 @@ function onCardSourceChange() {
   document.getElementById('card-source-row').style.display = k === 'custom' ? '' : 'none';
 }
 // 统计周期由样式决定，不再单独设置：
-// 月度统计=最近15天（monthly + 跨月拼接）、偏好画像/读书排行=全周期（overall，本周没数据）、周概览=本周。
+// 月度统计=最近15天（monthly + 跨月拼接）、偏好画像/统计汇总=全周期（overall，本周没数据）、周概览=本周。
 function cardModeForStyle(style) {
   if (style === 'month') return 'monthly';
-  if (style === 'prefer' || style === 'ranking') return 'overall';
+  if (style === 'prefer' || style === 'summary' || style === 'ranking') return 'overall';
   return 'weekly';
 }
 function onCardStyleChange() {
@@ -776,7 +776,9 @@ async function loadCardSettings() {
     const s = await r.json();
     document.getElementById('card-enabled').checked = !!s.enabled;
     if (cardKind === 'reading') {
-      document.getElementById('card-style').value = CARD_STYLES.includes(s.style) ? s.style : 'week';
+      // 老设置里的「读书排行」已被「统计汇总」取代，自动迁过去，别退回周概览。
+      const savedStyle = s.style === 'ranking' ? 'summary' : s.style;
+      document.getElementById('card-style').value = CARD_STYLES.includes(savedStyle) ? savedStyle : 'week';
       const kind = (s.source || 'weread').startsWith('weread') ? 'weread' : 'custom';
       document.getElementById('card-source-kind').value = kind;
       document.getElementById('card-source').value = kind === 'custom' ? (s.source || '') : '';

@@ -51,6 +51,71 @@ pub struct ReadingData {
     /// 为空时渲染退回柱子序号，兼容自定义 JSON。
     #[serde(default)]
     pub day_labels: Vec<String>,
+    /// 全周期阅读总分钟数（网关 totalReadTime 秒 / 60）。
+    #[serde(default)]
+    pub total_minutes: u32,
+    /// 全周期：读过本数。
+    #[serde(default)]
+    pub books_read: u32,
+    /// 全周期：读完本数。
+    #[serde(default)]
+    pub books_finished: u32,
+    /// 全周期：阅读天数。
+    #[serde(default)]
+    pub reading_days: u32,
+    /// 全周期：笔记条数。
+    #[serde(default)]
+    pub notes_count: u32,
+    /// 全周期：读完字数。
+    #[serde(default)]
+    pub finished_words: u64,
+}
+
+/// 从 `/readdata/detail` 的回包取全周期汇总。
+/// 优先用 `shareInfo` 的数值字段；没有时退回 `readStat` 的「读过/读完/阅读/笔记」文案。
+fn summary_from_weread(v: &Value) -> (u32, u32, u32, u32, u32, u64) {
+    let pick = |keys: &[&str]| -> u32 {
+        v.get("shareInfo")
+            .and_then(|s| keys.iter().find_map(|k| s.get(*k).and_then(|x| x.as_u64())))
+            .or_else(|| keys.iter().find_map(|k| v.get(*k).and_then(|x| x.as_u64())))
+            .unwrap_or(0) as u32
+    };
+    let stat = |name: &str| -> u32 {
+        v.get("readStat")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+            .find(|item| item.get("stat").and_then(|x| x.as_str()) == Some(name))
+            .and_then(|item| item.get("counts").and_then(|x| x.as_str()))
+            .and_then(|text| {
+                text.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<u32>()
+                    .ok()
+            })
+            .unwrap_or(0)
+    };
+    let total_minutes = v
+        .get("totalMinutes")
+        .and_then(|x| x.as_u64())
+        .map(|n| n as u32)
+        .unwrap_or_else(|| v.get("totalReadTime").and_then(|x| x.as_u64()).unwrap_or(0) as u32 / 60);
+    let words = v
+        .get("shareInfo")
+        .and_then(|s| s.get("finishReadingWordCount").and_then(|x| x.as_u64()))
+        .or_else(|| v.get("finishedWords").and_then(|x| x.as_u64()))
+        .unwrap_or(0);
+    (
+        total_minutes,
+        pick(&["hadReadingCount"]).max(stat("读过")),
+        pick(&["finishReadingCount"]).max(stat("读完")),
+        pick(&["totalReadingDay"]).max(stat("阅读")).max(
+            v.get("readDays").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        ),
+        pick(&["notesCount"]).max(stat("笔记")),
+        words,
+    )
 }
 
 impl ReadingData {
@@ -84,6 +149,7 @@ impl ReadingData {
                     .collect()
             })
             .unwrap_or_default();
+        let summary = summary_from_weread(v);
         Ok(Self {
             title: v
                 .get("title")
@@ -97,12 +163,18 @@ impl ReadingData {
             streak_percent: pick_u32(&["streakPercent", "streak_percent", "streak"]),
             books,
             date: v.get("date").and_then(|x| x.as_str()).unwrap_or("").into(),
-            day_labels: Vec::new(),
             ranking: Vec::new(),
             categories: Vec::new(),
             prefer_time_word: String::new(),
             period: String::new(),
             daily_avg_minutes: 0,
+            day_labels: Vec::new(),
+            total_minutes: summary.0,
+            books_read: summary.1,
+            books_finished: summary.2,
+            reading_days: summary.3,
+            notes_count: summary.4,
+            finished_words: summary.5,
         })
     }
 }
@@ -141,6 +213,13 @@ pub fn demo_reading(style: &str, mode: &str) -> ReadingData {
         period: period.into(),
         daily_avg_minutes: 25,
         day_labels: Vec::new(),
+        // 汇总页示例：给一组和微信读书「阅读报告」相近的量级，方便看版式。
+        total_minutes: 87350,
+        books_read: 209,
+        books_finished: 161,
+        reading_days: 902,
+        notes_count: 788,
+        finished_words: 14_990_000,
     };
     // 让示例内容跟着样式走：不同样式强调不同字段。
     match style {
@@ -350,6 +429,7 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
                 .collect()
         })
         .unwrap_or_default();
+    let summary = summary_from_weread(v);
     Ok(ReadingData {
         title: "微信读书".into(),
         today_minutes: week_days.last().copied().unwrap_or(0),
@@ -369,6 +449,12 @@ pub fn reading_from_weread(v: &Value) -> Result<ReadingData> {
         period: String::new(),
         daily_avg_minutes: seconds("dayAverageReadTime") / 60,
         day_labels: Vec::new(),
+        total_minutes: summary.0,
+        books_read: summary.1,
+        books_finished: summary.2,
+        reading_days: summary.3,
+        notes_count: summary.4,
+        finished_words: summary.5,
     })
 }
 
@@ -470,13 +556,50 @@ fn apply_15_day_stats(d: &mut ReadingData, minutes15: &[u32], today: chrono::Nai
 fn mode_for_style<'a>(style: &str, mode: &'a str) -> &'a str {
     match style {
         "month" => "monthly",
-        "prefer" | "ranking" => "overall",
+        "prefer" | "summary" | "ranking" => "overall",
         "week" | "clock" => "weekly",
         _ => mode,
     }
 }
 
+/// 最近正在读的两本书：书架按 `readUpdateTime` 倒序取前两本，再逐本查进度。
+/// 注意 `/readdata/detail` 的 `readLongest` 是「这段时间读得最多」，不是「最近在读」，
+/// 周概览要展示的是后者；单本查询失败就退回已有数据，不让整张卡片空掉。
+///
 /// 拉取并转换为卡片数据。mode: weekly / monthly / annually。
+fn recent_reading_books(key: &str) -> Result<Vec<(String, u32)>> {
+    let shelf = weread_call(key, "/shelf/sync", json!({}))?;
+    let mut books: Vec<(String, String, u64)> = shelf
+        .get("books")
+        .and_then(|x| x.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some((
+                item.get("bookId")?.as_str()?.to_string(),
+                item.get("title")?.as_str()?.to_string(),
+                item.get("readUpdateTime").and_then(|x| x.as_u64()).unwrap_or(0),
+            ))
+        })
+        .collect();
+    books.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut out = Vec::new();
+    for (id, title, _) in books.into_iter().take(2) {
+        match weread_call(key, "/book/getprogress", json!({"bookId": id})) {
+            Ok(v) => {
+                let pct = v
+                    .get("book")
+                    .and_then(|b| b.get("progress"))
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0) as u32;
+                out.push((title, pct.min(100)));
+            }
+            Err(e) => eprintln!("[cards] 读取《{title}》阅读进度失败：{e}"),
+        }
+    }
+    Ok(out)
+}
+
 /// 返回 (数据, 是否为示例数据)：未配置 Key 时用示例数据并把角标画进卡片。
 pub fn fetch_reading(source: &CardConfig, mode: &str, style: &str) -> Result<(ReadingData, bool)> {
     let is_weread = source.source.trim().eq_ignore_ascii_case("weread");
@@ -502,6 +625,15 @@ pub fn fetch_reading(source: &CardConfig, mode: &str, style: &str) -> Result<(Re
         _ => "本周",
     }
     .into();
+
+    // 周概览下面两本是「最近正在读」的进度，不是本周读得最多的书。
+    if is_weread && style == "week" {
+        match recent_reading_books(&source.weread_key) {
+            Ok(books) if !books.is_empty() => d.books = books,
+            Ok(_) => {}
+            Err(e) => eprintln!("[cards] 拉取最近阅读书籍失败，保留原数据：{e}"),
+        }
+    }
 
     // 月度样式：网关的 monthly 是「本月」，月初只有 1 天。
     // 再拉一次上月，按时间戳拼出真正的滚动 15 天。
@@ -703,7 +835,7 @@ mod tests {
         use chrono::TimeZone;
         let ts = chrono::Local.with_ymd_and_hms(2025, 12, 2, 10, 22, 0)
             .single().unwrap().timestamp();
-        for style in ["week", "month", "prefer", "ranking"] {
+        for style in ["week", "month", "prefer", "summary"] {
             let d = demo_reading(style, mode_for_style(style, "weekly"));
             let scene = reading_scene_at(&d, style, true, ts);
             let rows = scene["elements"].as_array().unwrap();
@@ -715,6 +847,52 @@ mod tests {
             assert_eq!(stamp["color"], json!(0), "{style} 时间应纯黑");
             assert_eq!(stamp["crisp"], json!(true), "{style} 时间应二值化");
         }
+    }
+
+    /// 全周期汇总从 shareInfo 取；没有时退回 readStat 的「xx本/xx天/xx条」文案。
+    #[test]
+    fn summary_fields_from_weread() {
+        let v = json!({
+            "totalReadTime": 5_258_070u64,
+            "shareInfo": {"finishReadingWordCount": 15_189_489u64},
+            "readStat": [
+                {"stat": "读过", "counts": "212本"},
+                {"stat": "读完", "counts": "163本"},
+                {"stat": "阅读", "counts": "904天"},
+                {"stat": "笔记", "counts": "795条"}
+            ]
+        });
+        let d = reading_from_weread(&v).unwrap();
+        assert_eq!(d.total_minutes, 87_634);
+        assert_eq!(d.books_read, 212);
+        assert_eq!(d.books_finished, 163);
+        assert_eq!(d.reading_days, 904);
+        assert_eq!(d.notes_count, 795);
+        assert_eq!(d.finished_words, 15_189_489);
+    }
+
+    /// 统计汇总页：大号总时长 + 四个累计块，不再有书名/时长条排行。
+    #[test]
+    fn summary_scene_shows_totals_not_ranking() {
+        let mut d = demo_reading("summary", "overall");
+        d.total_minutes = 87_350;
+        d.books_read = 209;
+        d.books_finished = 161;
+        d.reading_days = 902;
+        d.notes_count = 788;
+        d.finished_words = 14_990_000;
+        let scene = reading_scene(&d, "summary", false);
+        let rows = scene["elements"].as_array().unwrap();
+        let texts: Vec<&str> = rows.iter().filter_map(|e| e["content"].as_str()).collect();
+        assert!(texts.contains(&"1,455"), "总小时数应千分位：{texts:?}");
+        assert!(texts.contains(&"小时50分"), "总时长应有分钟尾数：{texts:?}");
+        assert!(texts.contains(&"1,499万"), "字数应换算成万：{texts:?}");
+        assert!(texts.contains(&"读过209本 · 读完161本 · 阅读902天 · 笔记788条"));
+        assert!(!texts.iter().any(|s| s.contains("读得最多")), "不该再画排行");
+        assert_eq!(
+            rows.iter().filter(|e| e["type"] == "rect" && e["h"] == json!(76)).count(),
+            4, "四个累计块"
+        );
     }
 
     /// 样式即口径：老设置的 mode:weekly 不能把月度卡片拉回「本周」。
@@ -752,8 +930,8 @@ mod tests {
     /// 偏好画像 / 读书排行走全周期（overall）——本周通常没有偏好和排行数据。
     /// 但「全周期」不再写到卡片上：周期由样式本身表达。
     #[test]
-    fn prefer_and_ranking_use_overall_period() {
-        for style in ["prefer", "ranking"] {
+    fn prefer_and_summary_use_overall_period() {
+        for style in ["prefer", "summary", "ranking"] {
             let d = demo_reading(style, "overall");
             assert_eq!(d.period, "全周期", "{style} 数据取自全周期");
             let scene = reading_scene(&d, style, true);
@@ -1176,18 +1354,36 @@ pub fn reading_scene_at(d: &ReadingData, style: &str, is_demo: bool, fetched_at:
                 text(&mut e, &d.prefer_time_word, 28, 262, 13, 340);
             }
         }
-        "ranking" => {
-            // 读书排行：书名 + 时长条
-            text(&mut e, "读得最多", 16, 66, 16, 200);
-            let list: Vec<(String, u32)> = if d.ranking.is_empty() { d.books.clone() } else { d.ranking.clone() };
-            let max = list.iter().map(|(_, m)| *m).max().unwrap_or(1).max(1);
-            for (i, (name, mins)) in list.iter().take(5).enumerate() {
-                let y = 96 + i as i32 * 36;
-                let clean = name.trim_matches('《').trim_matches('》');
-                text(&mut e, &format!("{}. {}", i + 1, clean), 16, y, 13, 280);
-                let pct = (mins * 100 / max) as u32;
-                bar(&mut e, 16, y + 6, 340, 8, pct);
-                text(&mut e, &fmt_minutes(*mins), 300, y, 12, 84);
+        "summary" | "ranking" => {
+            // 全周期统计汇总：总时长 + 四项累计。老设置值 ranking 仍走这里，
+            // 但不再画「读得最多」排行——那个信息对墨水屏没多大用。
+            text(&mut e, "这些年，你一共读了", 16, 56, 13, 368);
+            let hours = d.total_minutes / 60;
+            let mins = d.total_minutes % 60;
+            text(&mut e, &thousands(hours as u64), 16, 124, 54, 200);
+            text(&mut e, &format!("小时{}分", mins), 196, 124, 20, 180);
+            text(&mut e,
+                 &format!("读过{}本 · 读完{}本 · 阅读{}天 · 笔记{}条",
+                          thousands(d.books_read as u64), thousands(d.books_finished as u64),
+                          thousands(d.reading_days as u64), thousands(d.notes_count as u64)),
+                 16, 154, 12, 368);
+            let words = if d.finished_words >= 10_000 {
+                format!("{}万", thousands((d.finished_words + 5_000) / 10_000))
+            } else {
+                thousands(d.finished_words)
+            };
+            let cells = [
+                (format!("{}本", thousands(d.books_finished as u64)), "读完"),
+                (words, "读完字数"),
+                (format!("{}天", thousands(d.reading_days as u64)), "阅读天数"),
+                (format!("{}条", thousands(d.notes_count as u64)), "笔记"),
+            ];
+            for (i, (value, label)) in cells.iter().enumerate() {
+                let x = 16 + i as i32 * 94;
+                // 只有描边、不填充：灰底在黑白两级下会变成一片噪点。
+                e.push(json!({"type":"rect","x":x,"y":180,"w":84,"h":76}));
+                text(&mut e, value, x + 8, 216, 18, 76);
+                text(&mut e, label, x + 8, 242, 12, 76);
             }
         }
         _ => {
