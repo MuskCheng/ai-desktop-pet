@@ -4084,6 +4084,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
 
 /// 定时图片卡片：遍历每张卡片各自的配置，到点拉取 → 本地渲染 → 推送。
 /// 各卡片互不干扰（API Key、样式、周期、频率、目标页都独立）。
+/// 推送走云端 API，所以在「占用设备」「等待任务」「完全待命」三个循环里都会调用；
+/// `last_run` 保证一个周期只推一次，不会重复刷设备。
 fn tick_card_source(store: &mut Store) {
     let settings = store.cards.clone();
     if settings.cards.is_empty() {
@@ -4239,6 +4241,9 @@ async fn wait_for_task(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        // 卡片推送走云端 API，和设备在不在手里无关：待命期间也要照常到点拉取、
+        // 生成、推送，别因为设备被交还就让「每小时更新」停摆。
+        tick_card_source(store);
         if !workbuddy_running() && !doubao_running() && !opencode_running() && !dsh_running() {
             println!("WorkBuddy 已退出：结束待命。");
             return Ok(false);
@@ -4467,6 +4472,8 @@ async fn cmd_watch(args: &Args) -> Result<()> {
     loop {
         // 只开豆包、没开 WorkBuddy 时也要跟：它是同一块屏上的另一只宠物。
         if !workbuddy_running() && !doubao_running() && !opencode_running() && !dsh_running() {
+            // 没有 Agent 在跑时也别停卡片：推送走云端，跟设备占用无关。
+            tick_card_source(&mut store);
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         }

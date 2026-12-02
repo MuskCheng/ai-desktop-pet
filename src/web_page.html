@@ -451,6 +451,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
             </div>
             <p class="hint" id="card-clock-tip" style="display:none">按本机当前时间生成大字时钟与今日待办；待办内容来自云端 API。不需要微信读书 Key。</p>
             <div class="form-row"><label>更新频率（分钟）</label><input id="card-every" type="number" min="5" max="1440" value="60" style="width:90px;flex:0 0 auto"></div>
+            <p class="hint">到点自动重新拉取数据、生成卡片，并通过云端 API 推送到下面的目标页——设备忙不忙、有没有 Agent 在跑都不影响，只要守护在跑、电脑没休眠。</p>
             <div class="form-row"><label>目标页</label><input id="card-page" placeholder="1-5，留空临时页"></div>
             <p class="pv-foot">
               <button onclick="generateCard()">生成并预览</button>
