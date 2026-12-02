@@ -110,19 +110,13 @@ fn doubao_running() -> bool {
     ai_desktop_pet::uia::window_title_matching("豆包工作").is_some()
 }
 
+// 路径解析统一走 lib::autostart，后台的开机自启开关用的也是这份，避免两处写法漂移。
 fn startup_dir() -> Option<PathBuf> {
-    std::env::var("APPDATA").ok().map(|a| {
-        PathBuf::from(a)
-            .join("Microsoft")
-            .join("Windows")
-            .join("Start Menu")
-            .join("Programs")
-            .join("Startup")
-    })
+    ai_desktop_pet::autostart::startup_dir()
 }
 
 fn autostart_entry() -> Option<PathBuf> {
-    startup_dir().map(|d| d.join("zectrix-ai-desktop-pet.vbs"))
+    ai_desktop_pet::autostart::entry_path()
 }
 
 fn watch_script() -> PathBuf {
@@ -342,12 +336,7 @@ fn stop_running() {
 /// 常驻进程一律用已安装副本：从 `target\release` 里跑起来的那份，
 /// 会在 `cargo clean` 后变成指向空气的进程。
 fn installed_exe() -> PathBuf {
-    let bin = guard_bin();
-    if bin.is_file() {
-        bin
-    } else {
-        std::env::current_exe().unwrap_or(bin)
-    }
+    ai_desktop_pet::autostart::installed_exe()
 }
 
 fn append_log() -> Result<(std::fs::File, std::fs::File)> {
@@ -719,7 +708,11 @@ fn write_autostart(target: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn clear_autostart() -> Result<()> {
+/// `keep_alive`：只摘掉「开机自启」，不动正在跑的进程。
+///
+/// 后台设置页的开关走这条——用户关掉「开机随启」的意思是「下次重启别再自动起」，
+/// 不是「现在就关掉后台」，所以不能顺手把正在服务的守护杀掉。
+fn clear_autostart(keep_alive: bool) -> Result<()> {
     #[cfg(windows)]
     legacy_cleanup();
     // 先删计划任务：它每分钟就会再起一份看门狗，先停进程等于白停。
@@ -736,9 +729,13 @@ fn clear_autostart() -> Result<()> {
         }
     }
     // 顺序要紧：看门狗先停，否则它会在 10 秒内把守护再拉起来。
-    stop_running();
-    let _ = std::fs::remove_file(watch_script());
-    println!("已停止看门狗与守护进程。");
+    if keep_alive {
+        println!("已关闭开机自启（当前进程继续运行）。");
+    } else {
+        stop_running();
+        let _ = std::fs::remove_file(watch_script());
+        println!("已停止看门狗与守护进程。");
+    }
     Ok(())
 }
 
@@ -764,7 +761,7 @@ fn cmd_autostart(args: &Args) -> Result<()> {
                 println!("已立即启动看门狗；它会维持守护，WorkBuddy 一出现即可跟随。");
             }
         }
-        "off" | "disable" | "uninstall" => clear_autostart()?,
+        "off" | "disable" | "uninstall" => clear_autostart(args.has("keep-alive"))?,
         "status" => {
             let entry = autostart_entry();
             println!(

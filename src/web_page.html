@@ -224,6 +224,11 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 .status-card{background:var(--soft);border:1px solid var(--line-soft);border-radius:12px;padding:12px}
 .status-card b{display:block;font-size:13px;margin-bottom:4px}
 .status-card span{color:var(--mid);font-size:11.5px}
+#st-autostart-card{cursor:pointer;transition:background .15s,border-color .15s,box-shadow .15s}
+#st-autostart-card:hover{background:var(--card);box-shadow:0 4px 12px var(--shadow)}
+#st-autostart-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#st-autostart-card.off{border-color:var(--accent)}
+#st-autostart-card.off span{color:var(--accent);font-weight:600}
 .history{font-size:11.5px;color:var(--mid);max-height:220px;overflow:auto}
 .history div{padding:6px 0;border-bottom:1px solid var(--line-soft)}
 .history div:last-child{border-bottom:0}
@@ -288,7 +293,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
         <div class="status-card"><b>本地服务</b><span id="st-lan">检测中…</span></div>
         <div class="status-card"><b>云端 API</b><span id="st-cloud">未配置</span></div>
         <div class="status-card"><b>目标设备</b><span id="st-device">—</span></div>
-        <div class="status-card"><b>自动推送</b><span id="st-auto">—</span></div>
+        <div class="status-card" id="st-autostart-card" role="button" tabindex="0" title="点击切换开机自启"><b>开机随启</b><span id="st-autostart">—</span></div>
       </div>
     </section>
     </div>
@@ -466,6 +471,8 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
     <p class="hint" id="cloud-key-state">未配置</p>
     <div class="form-row"><label>设备 ID</label><input id="cloud-device" placeholder="AA:BB:CC:DD:EE:FF"></div>
     <div class="form-row"><label>抖动算法</label><select id="cloud-dither"><option value="true">开启（默认）</option><option value="false">关闭（硬阈值）</option></select></div>
+    <label class="check-row"><input type="checkbox" id="auto-start"> 开机随启：登录时自动运行，重启电脑后后台仍在线</label>
+    <p class="hint" id="auto-start-hint">关掉后：这次仍会在后台运行，只是下次开机不再自动启动。</p>
     <p class="pv-foot">
       <button onclick="saveCloud()">保存</button>
       <button class="ghost" onclick="loadCloudDevices()">拉取设备列表</button>
@@ -818,6 +825,40 @@ async function saveCloud(silent) {
   } catch (e) { toast('保存失败：' + e, true); }
 }
 async function saveAuto() { await saveCloud(); }
+/* ---------- 开机自启 ----------
+   交付给用户的产品不该让人去终端敲 autostart on，这里一个开关搞定：
+   后台写/删启动文件夹里的 vbs，GET 以文件实际状态为准，不信内存里的变量。 */
+let autoStartOn = false;
+async function loadAutostart() {
+  try {
+    const r = await fetch('/api/autostart');
+    if (!r.ok) return;
+    const j = await r.json();
+    autoStartOn = !!j.enabled;
+  } catch (e) { return; }
+  const cb = document.getElementById('auto-start');
+  if (cb) cb.checked = autoStartOn;
+  const st = document.getElementById('st-autostart');
+  if (st) st.textContent = autoStartOn ? '已开启' : '未开启 · 点击开启';
+  const card = document.getElementById('st-autostart-card');
+  if (card) card.classList.toggle('off', !autoStartOn);
+  const hint = document.getElementById('auto-start-hint');
+  if (hint) hint.textContent = autoStartOn
+    ? '已开启：登录系统时自动启动；守护被结束后看门狗会在 10 秒内补起来。'
+    : '当前未开启：这次仍会运行，但下次开机不会自动启动。';
+}
+async function setAutostart(on) {
+  const st = document.getElementById('st-autostart');
+  if (st) st.textContent = on ? '开启中…' : '关闭中…';
+  try {
+    const r = await fetch('/api/autostart', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ enabled: on }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || '设置失败');
+    toast(on ? '已开启开机随启' : '已关闭开机随启（本次仍继续运行）');
+  } catch (e) { toast('设置失败：' + (e.message || e), true); }
+  await loadAutostart();
+}
 async function loadCloudDevices() {
   const msg = document.getElementById('cloud-msg');
   msg.textContent = '正在拉取设备…';
@@ -923,10 +964,8 @@ async function refreshStatus() {
   }
   const c = cloudCfg.api_key_configured ? (cloudCfg.device_id ? '已配置' : '缺设备 ID') : '未配置';
   document.getElementById('st-cloud').textContent = c;
-  // 自动推送概况：省得去推送中心翻两个开关。
-  const done = !!cloudCfg.auto_push_done, waiting = !!cloudCfg.auto_push_waiting;
-  document.getElementById('st-auto').textContent =
-    done && waiting ? '完成 + 待处理' : done ? '仅完成' : waiting ? '仅待处理' : '关闭';
+  // 开机随启：这是「重启后后台还在不在」的唯一开关，让它一眼可见、可点。
+  loadAutostart();
   try {
     const a = await fetch('/api/agents');
     const j = await a.json();
@@ -1063,6 +1102,12 @@ async function boot() {
   setTheme(document.documentElement.dataset.theme || 'light');
   document.getElementById('theme-btn').onclick = () =>
     setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  document.getElementById('auto-start').addEventListener('change', e => setAutostart(e.target.checked));
+  const autoCard = document.getElementById('st-autostart-card');
+  autoCard.addEventListener('click', () => setAutostart(!autoStartOn));
+  autoCard.addEventListener('keydown', e => {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setAutostart(!autoStartOn); }
+  });
   await loadCloud();
   const [c, s] = await Promise.all([
     fetch('/api/config').then(r => r.json()),

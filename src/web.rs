@@ -489,6 +489,31 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                     json!({"ok": false, "error": format!("{e}")}).to_string()),
             }
         }
+        // 开机自启：交付给用户的产品不能让人去终端敲 `autostart on`，
+        // 后台一个开关直接写/删启动文件夹里的 vbs。
+        ("GET", "/api/autostart") => text(
+            "application/json; charset=utf-8",
+            json!({
+                "ok": true,
+                "enabled": crate::autostart::enabled(),
+                "exe": crate::autostart::installed_exe().display().to_string(),
+            })
+            .to_string(),
+        ),
+        ("POST", "/api/autostart") => {
+            let body: serde_json::Value = serde_json::from_str(&req.body).context("自启设置 JSON 格式错误")?;
+            let on = body.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            if crate::autostart::enabled() == on {
+                return text("application/json; charset=utf-8",
+                            json!({"ok":true,"enabled":on,"message":"状态未变"}).to_string());
+            }
+            match crate::autostart::set(on) {
+                Ok(msg) => text("application/json; charset=utf-8",
+                                json!({"ok":true,"enabled":crate::autostart::enabled(),"message":msg}).to_string()),
+                Err(e) => text("application/json; charset=utf-8",
+                               json!({"ok":false,"error":format!("{e}")}).to_string()),
+            }
+        }
         ("POST", "/api/cloud/page") => {
             let body: serde_json::Value = serde_json::from_str(&req.body).context("页面 JSON 格式错误")?;
             let store = read_store(state_path)?;
@@ -773,6 +798,29 @@ mod tests {
         let out = json!({"device_id": d.device_id, "alias": d.alias, "board": d.board});
         assert_eq!(out["device_id"], "AA:BB:CC:DD:EE:FF");
         assert!(out.get("deviceId").is_none());
+    }
+
+    /// 后台要能读到开机自启状态：交付版不指望用户去终端跑 autostart on，
+    /// 开关的初始值就靠这个接口（以启动文件夹里有没有 vbs 为准）。
+    #[test]
+    fn autostart_status_endpoint_reports_real_state() {
+        let dir = std::env::temp_dir().join(format!("pet-web-auto-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state.json");
+        std::fs::write(&state, r#"{}"#).unwrap();
+        let (status, _, body) = handle(
+            Request { method: "GET".into(), path: "/api/autostart".into(), body: String::new() },
+            &state,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(status, "200 OK");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["ok"], true);
+        // 必须与文件真实状态一致，不能写死。
+        assert_eq!(v["enabled"], crate::autostart::enabled());
+        assert!(v["exe"].as_str().unwrap_or("").ends_with("ai-desktop-pet.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
