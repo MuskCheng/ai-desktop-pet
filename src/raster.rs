@@ -4,6 +4,8 @@
 //! 因此这里用 fontdue + 系统字体实现同样的元素语义：
 //! - `rect`：`fill` 有值则填充灰度，无值则描 1px 边（w/h 为 0 时画直线）
 //! - `text`：`y` 是基线，`width_limit` 是可用宽度，超宽按像素裁剪
+//! - `image`：`src` 是 data URI，按 `w`/`h` 缩放后灰度抖动成 1-bit；
+//!   `shape: "circle"` 裁成圆形（B 站头像和网站保持一致）
 //!
 //! 输出是连续灰阶 PNG，不做任何量化或抖动——灰阶压缩由 SDK 按设备色板完成。
 
@@ -91,6 +93,24 @@ impl Canvas {
         self.pixels[idx] = ((bg * (255 - cov) + ink as u32 * cov) / 255) as u8;
     }
 
+    /// 实心圆：按像素中心到圆心的距离判断，边缘不抗锯齿（墨水屏上硬边更干净）。
+    fn fill_circle(&mut self, x: i32, y: i32, d: i32, gray: u8) {
+        if d <= 0 {
+            return;
+        }
+        let r = d as f32 / 2.0;
+        let (cx, cy) = (x as f32 + r, y as f32 + r);
+        for py in y..y + d {
+            for px in x..x + d {
+                let dx = px as f32 + 0.5 - cx;
+                let dy = py as f32 + 0.5 - cy;
+                if dx * dx + dy * dy <= r * r {
+                    self.set(px, py, gray);
+                }
+            }
+        }
+    }
+
     fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, gray: u8) {
         for py in y..y + h {
             for px in x..x + w {
@@ -160,6 +180,14 @@ fn draw_rect(c: &mut Canvas, el: &Value) {
         int(el, "h", 0),
     );
     let radius = int(el, "radius", 0);
+    // `shape: "circle"` 用来画圆形占位块（头像没拉到时的底圈），
+    // 半径取短边的一半，非正方形也能得到内切圆。
+    if el["shape"].as_str() == Some("circle") {
+        if let Some(gray) = el["fill"].as_u64() {
+            c.fill_circle(x, y, w.min(h), gray.min(255) as u8);
+            return;
+        }
+    }
     match el["fill"].as_u64() {
         Some(gray) => c.fill_round_rect(x, y, w, h, radius, gray.min(255) as u8),
         None => c.stroke_rect(x, y, w, h, 0),
@@ -214,6 +242,70 @@ fn draw_text(c: &mut Canvas, el: &Value, fonts: &Fonts) {
     }
 }
 
+/// 把一张位图（data URI）画进画布：缩放到目标尺寸 → 灰度 → Floyd–Steinberg 抖动。
+///
+/// 墨水屏只有黑白两级，头像必须抖动，否则整块糊成一团灰。圆形裁剪按像素到圆心的
+/// 距离算，边缘保留一点点抗锯齿会显得脏，所以直接硬裁。
+fn draw_image(c: &mut Canvas, el: &Value) {
+    let src = el["src"].as_str().unwrap_or("");
+    let payload = src.split_once(',').map(|(_, b)| b).unwrap_or(src);
+    let Ok(bytes) = base64_decode(payload) else {
+        return;
+    };
+    let Ok(img) = image::load_from_memory(&bytes) else {
+        return;
+    };
+    let x = int(el, "x", 0);
+    let y = int(el, "y", 0);
+    let w = int(el, "w", 0).clamp(1, W);
+    let h = int(el, "h", 0).clamp(1, H);
+    let circle = el["shape"].as_str() == Some("circle");
+    let raw = img.to_luma8();
+    let gray = image::imageops::resize(&raw, w as u32, h as u32, image::imageops::FilterType::Triangle);
+
+    // 先算 1-bit 抖动结果，再按形状落笔。
+    let mut bits = vec![false; (w * h) as usize];
+    let mut err = vec![0f32; (w + 2) as usize];
+    for row in 0..h {
+        let mut next = vec![0f32; (w + 2) as usize];
+        for col in 0..w {
+            let v = gray.get_pixel(col as u32, row as u32)[0] as f32 + err[(col + 1) as usize];
+            let on = v < 128.0;
+            bits[(row * w + col) as usize] = on;
+            let e = v - if on { 0.0 } else { 255.0 };
+            // Floyd–Steinberg：右 7/16、左下 3/16、下 5/16、右下 1/16。
+            err[(col + 2) as usize] += e * 7.0 / 16.0;
+            next[col as usize] += e * 3.0 / 16.0;
+            next[(col + 1) as usize] += e * 5.0 / 16.0;
+            next[(col + 2) as usize] += e * 1.0 / 16.0;
+        }
+        err = next;
+    }
+
+    let r = w.min(h) as f32 / 2.0;
+    let (cx, cy) = (x as f32 + w as f32 / 2.0, y as f32 + h as f32 / 2.0);
+    for row in 0..h {
+        for col in 0..w {
+            if !bits[(row * w + col) as usize] {
+                continue;
+            }
+            if circle {
+                let dx = x as f32 + col as f32 + 0.5 - cx;
+                let dy = y as f32 + row as f32 + 0.5 - cy;
+                if dx * dx + dy * dy > r * r {
+                    continue;
+                }
+            }
+            c.set(x + col, y + row, 0);
+        }
+    }
+}
+
+fn base64_decode(s: &str) -> Result<Vec<u8>> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    STANDARD.decode(s.trim()).context("头像数据不是合法 base64")
+}
+
 pub fn render(scene: &Value, fonts: &Fonts) -> Vec<u8> {
     let mut canvas = Canvas::new();
     if let Some(elements) = scene["elements"].as_array() {
@@ -221,6 +313,7 @@ pub fn render(scene: &Value, fonts: &Fonts) -> Vec<u8> {
             match el["type"].as_str() {
                 Some("rect") => draw_rect(&mut canvas, el),
                 Some("text") => draw_text(&mut canvas, el, fonts),
+                Some("image") => draw_image(&mut canvas, el),
                 _ => {}
             }
         }
@@ -284,6 +377,40 @@ mod tests {
 
     fn dark(pixels: &[u8]) -> usize {
         pixels.iter().filter(|p| **p < 128).count()
+    }
+
+    /// 头像图元：位图要能画进来，且 `shape: circle` 必须把四角裁掉。
+    /// 四角留白是「圆形头像」和「方形头像」唯一的像素级差别。
+    #[test]
+    fn image_element_draws_and_crops_to_circle() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        use image::{ExtendedColorType as ECT, ImageEncoder};
+        let f = Fonts::load().unwrap();
+        // 全黑 40×40，任何一点画上去都应该是黑的。
+        let img = image::GrayImage::from_pixel(40, 40, image::Luma([20u8]));
+        let mut buf = Vec::new();
+        PngEncoder::new(&mut buf)
+            .write_image(img.as_raw(), 40, 40, ECT::L8)
+            .unwrap();
+        let src = format!("data:image;base64,{}", STANDARD.encode(&buf));
+        let src_clone = src.clone();
+        let scene = json!({"elements":[
+            {"type":"image","src":src,"x":10,"y":10,"w":40,"h":40,"shape":"circle"}
+        ]});
+        let px = render(&scene, &f);
+        let at = |x: i32, y: i32| px[(y * W + x) as usize];
+        // 圆心（10+20, 10+20）是黑的。
+        assert_eq!(at(30, 30), 0, "圆心应该是黑的");
+        // 外接正方形的四角在圆外，必须保持白底。
+        for (x, y) in [(11, 11), (48, 11), (11, 48), (48, 48)] {
+            assert_eq!(at(x, y), 255, "圆外 ({x},{y}) 不该被画出方形角");
+        }
+        // 去掉 shape 再画一次：四角这时应该是黑的，证明上面裁掉的不是「图本来就没画到」。
+        let square = json!({"elements":[
+            {"type":"image","src":src_clone,"x":10,"y":10,"w":40,"h":40}
+        ]});
+        let sq = render(&square, &f);
+        assert_eq!(sq[(11 * W + 11) as usize], 0, "方形模式下左上角应是黑的");
     }
 
     #[test]

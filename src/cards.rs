@@ -195,6 +195,9 @@ pub struct CardConfig {
     /// 微信读书 API Key（wrk-...）。
     #[serde(default)]
     pub weread_key: String,
+    /// B 站 Cookie 里的 SESSDATA（只读自己的账号，不需要 WBI 签名）。
+    #[serde(default)]
+    pub sessdata: String,
     /// 统计周期：weekly / monthly / annually。
     #[serde(default = "default_mode")]
     pub mode: String,
@@ -210,7 +213,7 @@ pub struct CardConfig {
     /// 上次成功更新时间戳（秒），运行时管理。
     #[serde(default)]
     pub last_run: i64,
-    /// 卡片类型：reading（微信读书）/ clock（时钟与待办）。
+    /// 卡片类型：reading（微信读书）/ clock（时钟与待办）/ bili（B 站数据）。
     #[serde(default = "default_kind")]
     pub kind: String,
 }
@@ -615,6 +618,65 @@ mod tests {
         );
     }
 
+    /// B 站卡片：版式按用户选的「极简列表」——头像+昵称、大号粉丝数、四项累计。
+    #[test]
+    fn bili_scene_shows_fans_and_four_totals() {
+        let d = BiliData {
+            name: "极趣小张".into(),
+            avatar: String::new(),
+            fans: 12345,
+            likes: 89234,
+            coins: 21000,
+            shares: 3204,
+            replies: 1876,
+        };
+        // 固定时间，避免测试随运行时刻漂移。
+        use chrono::TimeZone;
+        let ts = chrono::Local.with_ymd_and_hms(2025, 12, 2, 10, 22, 0).single().unwrap().timestamp();
+        let scene = bili_scene_at(&d, false, ts);
+        let texts: Vec<&str> = scene["elements"].as_array().unwrap()
+            .iter().filter_map(|e| e["content"].as_str()).collect();
+        assert!(texts.contains(&"极趣小张"));
+        assert!(texts.contains(&"粉丝数"));
+        assert!(texts.contains(&"12,345"), "粉丝数要带千分位：{texts:?}");
+        for want in ["89,234", "21,000", "3,204", "1,876"] {
+            assert!(texts.contains(&want), "缺少累计数据 {want}：{texts:?}");
+        }
+        for label in ["获赞", "投币", "转发", "评论"] {
+            assert!(texts.contains(&label), "缺少 {label}");
+        }
+        // 右下角是抓取时间，不是固定的「次日中午更新」。
+        assert!(texts.contains(&"12-02 10:22 更新"), "右下角应是更新时间：{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("次日")), "不该再写次日中午更新");
+        // 粉丝数是整张卡最大的字，必须显著大于其他文字。
+        let sizes: Vec<i64> = scene["elements"].as_array().unwrap().iter()
+            .filter(|e| e["content"] == json!("12,345"))
+            .filter_map(|e| e["size"].as_i64()).collect();
+        assert!(sizes.iter().any(|s| *s >= 48), "粉丝数要加粗加大：{sizes:?}");
+    }
+
+    /// 头像必须是圆形：B 站网站上是圆的，方形会让整张卡看着别扭。
+    #[test]
+    fn bili_avatar_is_a_circle() {
+        let mut d = demo_bili();
+        d.avatar = "data:image;base64,AAAA".into();
+        let scene = bili_scene(&d, false);
+        let img = scene["elements"].as_array().unwrap().iter()
+            .find(|e| e["type"] == "image").expect("应有一个头像图元");
+        assert_eq!(img["shape"], "circle");
+        assert_eq!(img["w"], 40);
+        assert_eq!(img["h"], 40, "宽高相等才可能是正圆");
+    }
+
+    /// 千分位自己拼，不引第三方格式化库；边界要正确。
+    #[test]
+    fn thousands_grouping() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1000), "1,000");
+        assert_eq!(thousands(1234567), "1,234,567");
+    }
+
     /// 网关的 preferCategory.val 已是百分比（100/89/45…），不能再乘 100，
     /// 否则卡片上会打出「10000%」。
     #[test]
@@ -772,6 +834,199 @@ fn demo_badge(e: &mut Vec<Value>, anchor: &str) {
 
 /// 时钟与待办卡片：从传入的 JSON 取时间与待办列表，画成 400×300 PNG。
 /// 数据格式：{"time":"21:18","date":"12-01 周二","todos":[{"title":"买牛奶","done":false},...]}
+/// B 站两个只读接口：导航栏（昵称 / 头像）与创作中心统计（粉丝与累计互动）。
+pub const BILI_NAV: &str = "https://api.bilibili.com/x/web-interface/nav";
+pub const BILI_STAT: &str = "https://member.bilibili.com/x/web/index/stat";
+
+/// UP 主的账号数据。头像已转成 data URI，方便直接塞进场景 JSON。
+#[derive(Clone, Debug, Default)]
+pub struct BiliData {
+    pub name: String,
+    pub avatar: String,
+    pub fans: u64,
+    pub likes: u64,
+    pub coins: u64,
+    pub shares: u64,
+    pub replies: u64,
+}
+
+fn bili_client() -> Result<reqwest::blocking::Client> {
+    // B 站对空 UA 会直接拒绝；Referer 不带的话头像 CDN 会 403。
+    reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) ai-desktop-pet")
+        .build()
+        .context("创建 HTTP 客户端失败")
+}
+
+fn bili_get(c: &reqwest::blocking::Client, url: &str, sessdata: &str, referer: &str) -> Result<Value> {
+    let r = c
+        .get(url)
+        .header("Cookie", format!("SESSDATA={sessdata}"))
+        .header("Referer", referer)
+        .send()
+        .with_context(|| format!("请求 {url} 失败"))?;
+    r.json().with_context(|| format!("{url} 返回的不是 JSON"))
+}
+
+/// 拉自己的 B 站数据。只带 SESSDATA，不需要 WBI 签名。
+///
+/// 两个接口都先看 `code`：为 0 才算成功，否则把 code 与 message 一起抛出去——
+/// Cookie 过期是最常见的情况，卡片上要能看出是「没登录」而不是「数据为 0」。
+pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
+    let key = sessdata.trim();
+    if key.is_empty() {
+        anyhow::bail!("未配置 SESSDATA");
+    }
+    let c = bili_client()?;
+    let nav = bili_get(&c, BILI_NAV, key, "https://www.bilibili.com/")?;
+    let code = nav.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
+    if code != 0 {
+        anyhow::bail!(
+            "B 站返回 {code}：{}",
+            nav.get("message").and_then(|v| v.as_str()).unwrap_or("SESSDATA 可能已过期")
+        );
+    }
+    let me = nav.get("data").cloned().unwrap_or_default();
+    let name = me.get("uname").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if name.is_empty() {
+        anyhow::bail!("B 站没有返回昵称，SESSDATA 可能已过期");
+    }
+
+    let st = bili_get(&c, BILI_STAT, key, "https://member.bilibili.com/")?;
+    let code = st.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
+    if code != 0 {
+        anyhow::bail!(
+            "创作中心返回 {code}：{}",
+            st.get("message").and_then(|v| v.as_str()).unwrap_or("没有权限或 SESSDATA 失效")
+        );
+    }
+    let d = st.get("data").cloned().unwrap_or_default();
+    let num = |k: &str| d.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+
+    Ok(BiliData {
+        name,
+        avatar: fetch_avatar(&c, me.get("face").and_then(|v| v.as_str()).unwrap_or("")),
+        fans: num("total_fans"),
+        likes: num("total_like"),
+        coins: num("total_coin"),
+        shares: num("total_share"),
+        replies: num("total_reply"),
+    })
+}
+
+/// 头像下载失败不该让整张卡片失败：返回空串，卡片画一个字母占位圈。
+fn fetch_avatar(c: &reqwest::blocking::Client, url: &str) -> String {
+    if url.is_empty() {
+        return String::new();
+    }
+    let url = if let Some(rest) = url.strip_prefix("//") {
+        format!("https://{rest}")
+    } else {
+        url.to_string()
+    };
+    let Ok(resp) = c
+        .get(&url)
+        .header("Referer", "https://www.bilibili.com/")
+        .send()
+    else {
+        return String::new();
+    };
+    let Ok(bytes) = resp.bytes() else {
+        return String::new();
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    format!("data:image;base64,{}", STANDARD.encode(&bytes))
+}
+
+fn thousands(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// 没配 SESSDATA 时的示例数据，让用户先看清版式。
+pub fn demo_bili() -> BiliData {
+    BiliData {
+        name: "示例 UP 主".into(),
+        avatar: String::new(),
+        fans: 12345,
+        likes: 89234,
+        coins: 21000,
+        shares: 3204,
+        replies: 1876,
+    }
+}
+
+/// 极简列表版式（用户从四版设计稿里选的 D）：
+/// 头像+昵称一行 → 大号粉丝数 → 四项累计数据平分 → 右下角更新时间说明。
+pub fn bili_scene(d: &BiliData, is_demo: bool) -> Value {
+    bili_scene_at(d, is_demo, chrono::Local::now().timestamp())
+}
+
+/// 指定抓取时间的版本：测试要可复现，生产走上面那个「现在」。
+pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
+    use chrono::TimeZone;
+    let mut e: Vec<Value> = Vec::new();
+    fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {
+        e.push(json!({"type":"text","content":s,"x":x,"y":y,"size":size,"width_limit":w,
+                      "weight": if bold {"bold"} else {"regular"},
+                      "color": if bold {0} else {70}}));
+    }
+    fn rect(e: &mut Vec<Value>, x: i32, y: i32, w: i32, h: i32, fill: u8) {
+        e.push(json!({"type":"rect","x":x,"y":y,"w":w,"h":h,"fill":fill}));
+    }
+
+    // 头像：和网站一致做成圆形；没有图时画个浅底圆 + 昵称首字？这里留白更干净。
+    if d.avatar.is_empty() {
+        // 没拉到头像时也给个圆底，和真实头像的圆形位置对齐，版式不会跳。
+        e.push(json!({"type":"rect","x":16,"y":16,"w":40,"h":40,"fill":236,"shape":"circle"}));
+    } else {
+        e.push(json!({"type":"image","src":d.avatar,"x":16,"y":16,"w":40,"h":40,
+                      "shape":"circle"}));
+    }
+    text(&mut e, &d.name, 66, 32, 18, 220, true);
+    text(&mut e, "B 站", 66, 50, 11, 120, false);
+    rect(&mut e, 16, 70, 368, 0, 190);
+
+    text(&mut e, "粉丝数", 16, 96, 12, 120, false);
+    text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
+
+    rect(&mut e, 16, 200, 368, 0, 200);
+    let items = [
+        ("获赞", d.likes),
+        ("投币", d.coins),
+        ("转发", d.shares),
+        ("评论", d.replies),
+    ];
+    for (i, (label, value)) in items.iter().enumerate() {
+        let x = 16 + i as i32 * 94;
+        if i > 0 {
+            rect(&mut e, x - 10, 214, 0, 44, 215);
+        }
+        text(&mut e, &thousands(*value), x, 234, 20, 84, true);
+        text(&mut e, label, x, 254, 11, 84, false);
+    }
+    // 右下角写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
+    let stamp = chrono::Local
+        .timestamp_opt(fetched_at, 0)
+        .single()
+        .map(|t| t.format("%m-%d %H:%M 更新").to_string())
+        .unwrap_or_default();
+    e.push(json!({"type":"text","content":stamp,"x":16,"y":284,"size":9,
+                  "width_limit":368,"align":"right","weight":"regular","color":150}));
+    if is_demo {
+        demo_badge(&mut e, "tr");
+    }
+    json!({"canvas":{"w":400,"h":300},"elements":e})
+}
+
 pub fn clock_scene(v: &Value, is_demo: bool) -> Value {
     let mut e: Vec<Value> = Vec::new();
     fn text(e: &mut Vec<Value>, s: &str, x: i32, y: i32, size: i32, w: i32, bold: bool) {

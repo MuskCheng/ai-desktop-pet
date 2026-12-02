@@ -539,6 +539,9 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 let has = !cfg.weread_key.trim().is_empty();
                 obj.insert("weread_key_configured".into(), json!(has));
                 obj.remove("weread_key");
+                let has_session = !cfg.sessdata.trim().is_empty();
+                obj.insert("sessdata_configured".into(), json!(has_session));
+                obj.remove("sessdata");
             }
             text("application/json; charset=utf-8", out.to_string())
         }
@@ -559,6 +562,15 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                     cfg.weread_key.clear();
                 } else if !v.is_empty() {
                     cfg.weread_key = v.into();
+                }
+            }
+            // B 站 SESSDATA 同一套规则：留空保持、__CLEAR__ 才清空。
+            if let Some(v) = patch.get("sessdata").and_then(|v| v.as_str()) {
+                let v = v.trim();
+                if v == "__CLEAR__" {
+                    cfg.sessdata.clear();
+                } else if !v.is_empty() {
+                    cfg.sessdata = v.into();
                 }
             }
             if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
@@ -593,9 +605,29 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             if let Some(v) = body.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.trim().into(); }
             if let Some(v) = body.get("style").and_then(|v| v.as_str()) { cfg.style = v.trim().into(); }
             if let Some(v) = body.get("page_id").and_then(|v| v.as_str()) { cfg.page_id = v.trim().into(); }
+            if let Some(v) = body.get("sessdata").and_then(|v| v.as_str()) {
+                let v = v.trim();
+                if v == "__CLEAR__" {
+                    cfg.sessdata.clear();
+                } else if !v.is_empty() {
+                    cfg.sessdata = v.into();
+                }
+            }
             // 时钟与待办卡片走自己的渲染，完全不碰微信读书设置。
             let mut demo = false;
-            let scene = if kind == "clock" {
+            let scene = if kind == "bili" {
+                let data = if cfg.sessdata.trim().is_empty() {
+                    (crate::cards::demo_bili(), true)
+                } else {
+                    match crate::cards::fetch_bili(&cfg.sessdata) {
+                        Ok(d) => (d, false),
+                        Err(e) => return text("application/json; charset=utf-8",
+                                              json!({"ok":false,"error":format!("{e}")}).to_string()),
+                    }
+                };
+                demo = data.1;
+                crate::cards::bili_scene(&data.0, data.1)
+            } else if kind == "clock" {
                 let data = body.get("data").cloned().unwrap_or_else(|| {
                     use chrono::Local;
                     let now = Local::now();

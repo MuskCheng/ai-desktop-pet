@@ -4105,8 +4105,29 @@ fn tick_card_source(store: &mut Store) {
 
         // 旧 state.json 没有 kind 字段，用卡片 ID 兜底。
         let is_clock = cfg.kind == "clock" || id == "clock";
-        let label = if is_clock { "时钟与待办".into() } else { cfg.source.clone() };
-        let scene = if is_clock {
+        let is_bili = cfg.kind == "bili" || id == "bili";
+        let label = if is_clock {
+            "时钟与待办".to_string()
+        } else if is_bili {
+            "B 站数据".to_string()
+        } else {
+            cfg.source.clone()
+        };
+        let scene = if is_bili {
+            // 没配 SESSDATA 就给示例数据，别推一张空白卡上去。
+            let data = if cfg.sessdata.trim().is_empty() {
+                (ai_desktop_pet::cards::demo_bili(), true)
+            } else {
+                match ai_desktop_pet::cards::fetch_bili(&cfg.sessdata) {
+                    Ok(d) => (d, false),
+                    Err(e) => {
+                        eprintln!("[卡片/{id}] 拉取 B 站数据失败：{e}");
+                        continue;
+                    }
+                }
+            };
+            ai_desktop_pet::cards::bili_scene(&data.0, data.1)
+        } else if is_clock {
             use chrono::Local;
             let now = Local::now();
             let data = serde_json::json!({

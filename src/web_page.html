@@ -383,6 +383,11 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
           <span class="app-desc">今日/本周阅读时长、一周柱状图、在读进度</span>
           <span class="app-meta">示例数据 · 可接 API</span>
         </button>
+        <button class="app-card" onclick="openCardCard('bili')">
+          <span class="app-name">B 站数据</span>
+          <span class="app-desc">UP 主头像昵称、粉丝数，以及获赞/投币/转发/评论</span>
+          <span class="app-meta">需要 SESSDATA</span>
+        </button>
         <button class="app-card" onclick="openCardCard('clock')">
           <span class="app-name">时钟与待办</span>
           <span class="app-desc">大字时钟 + 今日待办概览</span>
@@ -417,6 +422,11 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
                   <option value="custom">自定义 JSON / URL</option>
                 </select>
               </div>
+            </div>
+            <div id="card-bili-only" style="display:none">
+              <div class="form-row"><label>SESSDATA</label><input id="card-sessdata" type="password" placeholder="留空=保持原值；输入 __CLEAR__ 清空" autocomplete="off"></div>
+              <p class="hint" id="card-sessdata-state" style="display:none">未配置</p>
+              <p class="hint">B 站网页登录后，从 Cookie 里取 <code>SESSDATA</code> 的值；只存本机，不回显。</p>
             </div>
             <p class="hint" id="card-clock-tip" style="display:none">按本机当前时间生成大字时钟与今日待办；待办内容来自云端 API。不需要微信读书 Key。</p>
             <div class="form-row"><label>更新频率（分钟）</label><input id="card-every" type="number" min="5" max="1440" value="60" style="width:90px;flex:0 0 auto"></div>
@@ -702,10 +712,13 @@ function onCardStyleChange() {
 async function openCardCard(kind) {
   cardKind = kind;
   const isReading = kind === 'reading';
+  const isBili = kind === 'bili';
   document.getElementById('card-preview').style.display = '';
-  document.getElementById('card-title').textContent = isReading ? '微信读书卡片' : '时钟与待办卡片';
+  document.getElementById('card-title').textContent =
+    isBili ? 'B 站数据卡片' : isReading ? '微信读书卡片' : '时钟与待办卡片';
   document.getElementById('card-reading-only').style.display = isReading ? '' : 'none';
-  document.getElementById('card-clock-tip').style.display = isReading ? 'none' : '';
+  document.getElementById('card-bili-only').style.display = isBili ? '' : 'none';
+  document.getElementById('card-clock-tip').style.display = (!isReading && !isBili) ? '' : 'none';
   document.getElementById('card-key-tip').style.display = isReading ? '' : 'none';
   await loadCardSettings();
   await generateCard();
@@ -714,18 +727,22 @@ function closeCard() { document.getElementById('card-preview').style.display = '
 
 function readCardSettings() {
   const isReading = cardKind === 'reading';
+  const isBili = cardKind === 'bili';
   return {
     id: cardKind,
     kind: cardKind,
     enabled: document.getElementById('card-enabled').checked,
     source_kind: isReading ? document.getElementById('card-source-kind').value : '',
-    source: isReading
-      ? (document.getElementById('card-source-kind').value === 'custom'
-        ? document.getElementById('card-source').value : 'weread')
-      : 'clock',
+    source: isBili
+      ? 'bilibili'
+      : isReading
+        ? (document.getElementById('card-source-kind').value === 'custom'
+          ? document.getElementById('card-source').value : 'weread')
+        : 'clock',
     weread_key: isReading ? document.getElementById('card-weread-key').value : '',
+    sessdata: isBili ? document.getElementById('card-sessdata').value : '',
     mode: isReading ? cardModeForStyle(document.getElementById('card-style').value) : 'weekly',
-    style: isReading ? document.getElementById('card-style').value : 'clock',
+    style: isBili ? 'bili' : (isReading ? document.getElementById('card-style').value : 'clock'),
     every_minutes: parseInt(document.getElementById('card-every').value) || 60,
     page_id: document.getElementById('card-page').value,
   };
@@ -747,6 +764,15 @@ async function loadCardSettings() {
       st.textContent = s.weread_key_configured
         ? 'Key 已保存（页面不回显，留空保存即保持）' : '未配置：填 wrk-… 后生成，才会显示真实数据';
       onCardSourceChange();
+    }
+    if (cardKind === 'bili') {
+      // SESSDATA 同样不回显，只显示「配没配」。
+      document.getElementById('card-sessdata').value = '';
+      const st = document.getElementById('card-sessdata-state');
+      st.style.display = 'block';
+      st.textContent = s.sessdata_configured
+        ? 'SESSDATA 已保存（页面不回显，留空保存即保持）'
+        : '未配置：填 Cookie 里的 SESSDATA 后生成，才会显示真实数据';
     }
     document.getElementById('card-every').value = s.every_minutes || 60;
     document.getElementById('card-page').value = s.page_id || '';

@@ -17,7 +17,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 fontdue = "0.9"
-image = { version = "0.25", default-features = false, features = ["png"] }
+# 头像要以 data URI 塞进场景 JSON，渲染时再解回来。
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # 只读 WorkBuddy 的 ~/.workbuddy/workbuddy.db（session_usage.used/size）取上下文占用
 rusqlite = { version = "0.32", features = ["bundled"] }
 # 云端开放 API：列设备、推送图片/文本。用 rustls 避免依赖系统 OpenSSL。
