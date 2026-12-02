@@ -4564,11 +4564,89 @@ async fn cmd_sound(args: &Args) -> Result<()> {
     Ok(())
 }
 
+/// 不带任何参数（典型是双击 exe）时的默认动作：装好、开机自启、起看门狗、打开后台。
+///
+/// 这是交付版的主路径。用户从 Releases 下载后双击，浏览器里就该看到画面，
+/// 不需要知道 cargo、命令行参数或 `autostart` 这些词。
+fn quickstart() -> Result<()> {
+    println!("AI 桌面宠物：正在安装并启动…");
+    let installed = guard_bin();
+    let current = std::env::current_exe().context("无法定位 ai-desktop-pet.exe")?;
+    // 从 Downloads 双击时 current != installed，`write_autostart` 负责复制副本；
+    // 双击已安装副本时它已经在位，跳过复制，但仍然刷新一次自启项。
+    if current != installed || !installed.is_file() {
+        write_autostart(None)?;
+    } else {
+        println!("程序已安装：{}", installed.display());
+    }
+
+    if supervise_running() {
+        println!("看门狗已在运行。");
+    } else {
+        start_supervise()?;
+        println!("已启动看门狗，等待后台就绪…");
+    }
+
+    let port = ai_desktop_pet::web::DEFAULT_PORT;
+    let url = format!("http://127.0.0.1:{port}");
+    if wait_port(port, std::time::Duration::from_secs(25)) {
+        println!("后台已就绪：{url}");
+    } else {
+        // 不算失败：看门狗可能要等下一次计划任务心跳，页面稍后刷新就出来了。
+        println!("后台启动稍慢，仍打开页面；若显示离线，几秒后刷新即可。");
+    }
+    open_browser(&url)?;
+    Ok(())
+}
+
+/// 等后台端口能连上。看门狗 → 守护 → 内嵌 Web 要几秒，直接开浏览器只会看到「无法连接」。
+fn wait_port(port: u16, timeout: std::time::Duration) -> bool {
+    use std::time::{Duration, Instant};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    false
+}
+
+/// 用系统默认浏览器打开后台。`cmd /c start` 会闪一下黑框，rundll32 不会。
+fn open_browser(url: &str) -> Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(url)
+            .spawn()
+            .context("打开浏览器失败")?;
+    }
+    #[cfg(not(windows))]
+    {
+        println!("请手动打开：{url}");
+    }
+    Ok(())
+}
+
+/// 双击运行失败时把窗口留住，否则控制台一闪而过，用户什么也看不到。
+/// 脚本 / CI 里 stdin 不是终端，不会卡住。
+fn pause_if_console() {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() {
+        println!("按回车关闭窗口…");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+    }
+}
+
 fn usage() {
     println!(
         r#"ZECTRIX Note 4 像素宠物（WorkBuddy 版）
 
 用法：
+  ai-desktop-pet                                                     不带参数＝安装并打开后台（双击即可）
   ai-desktop-pet init    [--target IP|ID]                           首次使用引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
   ai-desktop-pet preview [--demo <状态>] [--out 路径] [--frame N] [--session <ID>] [--skin <id>]
                                                           渲染 400×300 预览，不连设备（--session 只看该会话）
@@ -4605,7 +4683,18 @@ fn usage() {
 
 #[tokio::main]
 async fn main() {
-    let args = Args::parse(std::env::args().skip(1).collect());
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // 不带任何参数通常就是「双击 exe」：走安装并打开后台，而不是打印一屏帮助。
+    // 需要帮助时用 `help` / `-h`，命令行用法完全不变。
+    if argv.is_empty() {
+        if let Err(e) = quickstart() {
+            eprintln!("错误: {e}");
+            pause_if_console();
+            std::process::exit(1);
+        }
+        return;
+    }
+    let args = Args::parse(argv);
     let cmd = args.cmd.clone();
     // `--version` / `-V`：只打版本号，别掉进 usage 分支。
     if args.cmd == "version" || args.cmd == "-V" || args.has("version") {
@@ -4729,6 +4818,19 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `wait_port` 必须有上限：双击部署时它挡在打开浏览器之前，
+    /// 一旦后台没起来又死等，用户看到的就是「双击没反应」。
+    #[test]
+    fn wait_port_gives_up_on_a_closed_port() {
+        let started = std::time::Instant::now();
+        assert!(!wait_port(1, std::time::Duration::from_millis(300)), "端口 1 不该有人监听");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "超时后应立即返回，实际 {:?}",
+            started.elapsed()
+        );
+    }
 
     #[test]
     fn a_future_timestamp_does_not_pin_the_device() {
