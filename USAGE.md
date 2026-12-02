@@ -2,7 +2,7 @@
 
 [ZECTRIX Note 4](https://wiki.zectrix.com/) 400×300 墨水屏像素宠物，WorkBuddy、豆包工作、opencode、DeepSeek Harness 四只 Agent 同屏。
 
-**第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 改名 → `init` → 验收四行），
+**第一次安装先按 [README 的快速开始](README.md#快速开始) 走一遍**（下载 → 双击，或 `init` → 验收四行），
 装不上时看 [README 的前置条件与排错](README.md#前置条件与常见坑)。这份文档是完整命令与行为细节，供查阅。
 
 ## 与上游的差异
@@ -277,6 +277,8 @@ cargo build --locked --release
 ## 常用命令
 
 ```bat
+ai-desktop-pet                                    不带参数＝安装并打开后台（双击 exe 走这条）
+ai-desktop-pet help                               打印完整命令列表
 ai-desktop-pet init                               首次引导：检查配置 → 连设备 → 预览 → 确认推送 → 自启
 ai-desktop-pet sessions                           列出本机会话及推导状态（诊断）
 ai-desktop-pet skin list|set <id>|current         查看/切换 WorkBuddy 造型（守护下一帧生效）
@@ -694,7 +696,7 @@ Get-Content "$env:LOCALAPPDATA\zectrix-ai-desktop-pet\watch.log" -Tail 40 -Encod
 
 | 现象 | 处理 |
 |---|---|
-| 双击 exe 没反应，只弹出一屏用法 | 正常：不带参数只打印用法。在终端里跑 `.\ai-desktop-pet.exe init` |
+| 双击 exe 后窗口一闪就没、浏览器没打开 | 看 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\watch.log`；手动跑一次 `ai-desktop-pet autostart status` 看四行状态。需要帮助用 `ai-desktop-pet help`（不带参数现在是「安装并打开后台」，不再打印用法） |
 | PowerShell 报「无法加载模块 %LOCALAPPDATA%」 | 那是 cmd 的变量写法。PowerShell 用 `$env:LOCALAPPDATA`，且带空格/引号的路径前要加 `&` |
 | 首次运行弹「Windows 已保护你的电脑」 | exe 没有代码签名：点「更多信息 → 仍要运行」 |
 | `autostart status` 里「计划任务：未注册」 | 重跑 `autostart on` 看报错；退出码非 0 多为 `schtasks` 被策略拦住，见[计划任务](#计划任务v044-起)一节 |

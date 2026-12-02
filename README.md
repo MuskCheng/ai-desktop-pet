@@ -7,7 +7,7 @@ Windows 本机小工具，只读本机会话文件、豆包界面读数与 openc
 opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DeepSeek Harness 只读本地会话投影缓存，桌面端与 CLI 都跟；
 全程不碰豆包加密数据库。
 
-`Windows 10 / 11 x64` · `v0.8.0` · `MIT` · 单文件 6.6 MB，无 .NET / VC++ / Rust 运行时依赖
+`Windows 10 / 11 x64` · `v0.8.0` · `MIT` · 单文件 10.4 MB，无 .NET / VC++ / Rust 运行时依赖
 
 <p align="center">
   <img src="docs/three-agents.png" width="460" alt="三只 Agent 同屏示例（DeepSeek Harness 同规则上屏）">
@@ -16,6 +16,7 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DeepSeek Harne
 <p align="center"><sub>三只同时跑的示例：opencode 排最上，豆包、WorkBuddy 在下；DeepSeek Harness 也按同一套排序规则上屏。本地渲染 400×300，不是设备截图</sub></p>
 
 - **四 Agent 同屏，不轮播**——WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，谁有任务在跑谁排上面；结束的另一只立即让位，完成记录只在闲置屏兜底 10 分钟。超过三只同时活跃时屏幕上最多三行，其余折叠为「另有 N 个 Agent」。
+- **双击就能装**——从 Releases 下载 exe 后直接双击：装到用户目录、开开机自启、起守护、打开后台，全程不用命令行；命令行参数照旧可用（`help` 看全部）。
 - **Web 管理后台**——四区布局（总览 / 推送中心 / Agent 与外观 / 设置）。对着缩略图给每只宠物挑皮肤，改名字、状态文案和显示字段；页面顶栏使用 ZECTRIX 官方 logo。
 - **双通道推送**——本机直连设备，配了极趣云 `open/v1` API Key 就同时走云端，**不用选通道**；任务完成或需要你操作时可自动推云端摘要（指纹去重）。
 - **闲置自动退场**：某个 Agent 十分钟没动静就从同屏撤掉，把版面还给还在干活的那只。
@@ -41,7 +42,7 @@ opencode 只读本地 `opencode.db`，CLI 与桌面端一起跟；DeepSeek Harne
 - [命令速查](#命令速查)
 - [屏幕什么时候亮](#屏幕什么时候亮) — 设备占用规则
 - [它读什么、不读什么](#它读什么不读什么) — 隐私边界
-- [完整部署](#完整部署) — 三种安装方式
+- [完整部署](#完整部署) — 双击 / 一条命令 / 从源码构建
 - [前置条件与常见坑](#前置条件与常见坑) — 部署前先看
 - [排错](#排错)
 - [数据与卸载](#数据与卸载)
@@ -208,12 +209,24 @@ DeepSeek Harness 把每个会话的当前状态写在 `~/.dsh/storages/session_p
 2. 打开「设置 → 网络同步 → **待机保持 Wi-Fi**」。不开时设备空闲约 2 分钟就掉线，推送一定失败。
    同一页面能看到**设备 IP**，可以先记下来（不记也行，程序能自动发现）。
 
-**下载并改名**：从 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest)
-下载 `ai-desktop-pet-0.8.0-windows-x64.exe`，**重命名为 `ai-desktop-pet.exe`**——下文所有命令都用这个名字。
-如果 Releases 页还没有这个文件名，说明该版本尚未打包，按[方式 B / C](#完整部署)自行构建。
-首次运行时 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
+**下载**：从 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest)
+下载 `ai-desktop-pet-0.8.0-windows-x64.exe`。Releases 页还没有这个文件名时，说明该版本尚未打 tag
+（推送 `v0.8.0` 标签后由 CI 自动构建并上传），可以先走[方式 B](#完整部署)的一条命令。
 
-### 推荐：一条命令走完
+首次运行 Windows 可能弹「已保护你的电脑」，点「更多信息 → 仍要运行」（exe 没有代码签名，属正常）。
+
+### 最简单：双击
+
+下载完**直接双击**。程序会：
+
+1. 把自己装到 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\`（下载目录里那份可以删掉）
+2. 写好开机自启、注册计划任务，并立刻起看门狗
+3. 等后台就绪，用默认浏览器打开 `http://127.0.0.1:18765/`
+
+看到页面就是装好了，之后每次开机它自己起来。改名与否都不影响双击；
+下文命令里写作 `ai-desktop-pet.exe` 只是为了好念。
+
+### 想在装之前先确认设备：`init`
 
 ```powershell
 cd "$env:USERPROFILE\Downloads"     # 下载到别的目录就换成那个目录
@@ -417,6 +430,7 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 
 | 命令 | 用途 |
 | --- | --- |
+| *(不带参数)* | 安装并打开后台——双击 exe 走的就是这条 |
 | `init` | 首次使用引导：检查配置 → 连设备（不填 IP 自动发现）→ 预览 → 确认推送 → 自启 |
 | `check [--target <IP>]` | 只核对设备（电量、信号、灰阶），不推画面；省 IP 自动发现 |
 | `push [--demo <状态>] [--skin <id>] [--target <IP>]` | 推一帧当前画面；`--demo` 用演示数据 |
@@ -496,48 +510,60 @@ Web 后台每只 Agent 只列自己那套，`skin set doubao` / `skin set openco
 
 ## 完整部署
 
-### 方式 A：直接下载（最快，推荐给只用不开发的人）
+### 方式 A：直接下载，双击安装（最快）
 
 到 [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载
-`ai-desktop-pet-0.8.0-windows-x64.exe`，约 6.6 MB，静态链接单文件——**不需要 Rust、CMake、
-Visual Studio，也不需要克隆 SDK**。Releases 页还没有这个文件名时，说明该版本尚未打包，
-改走方式 B / C。
-
-1. 重命名为 `ai-desktop-pet.exe`（下文命令都用这个短名字）。
-2. 首次运行若弹「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
-3. 想核对完整性（可选）：
+`ai-desktop-pet-0.8.0-windows-x64.exe`，约 10.4 MB，静态链接单文件——**不需要 Rust、CMake、
+Visual Studio，也不需要克隆 SDK**。双击即安装（见[快速开始](#快速开始)）；
+想核对完整性可以先跑：
 
 ```powershell
 (Get-FileHash .\ai-desktop-pet-0.8.0-windows-x64.exe -Algorithm SHA256).Hash
 ```
 
-与同页 `SHA256SUMS.txt` 里的值对比（只在文件还没改名时能用这个字面名）。然后回到[快速开始](#快速开始)。
+与同页 `SHA256SUMS.txt` 里的值对比。Release 由 CI 在推送 `vX.Y.Z` 标签时自动构建上传，
+不再依赖本机手工打包。
 
-程序不做安装、不写注册表；所有运行数据只在 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\`。
+程序不写注册表；运行时文件只在 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\`。
 
-### 方式 B：脚本一键构建 + 部署
+### 方式 B：一条命令从源码构建并部署
 
 ```powershell
 git clone https://github.com/MuskCheng/ai-desktop-pet.git
 cd ai-desktop-pet
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1                  # 只构建与测试
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -DeviceIp <IP>   # 再检查设备、推图、开启跟随
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 ```
 
-成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\ai-desktop-pet.exe` 存在（约 6.6 MB）；
+`-Auto` 是全自动模式：缺 Rust / CMake / Git / MSVC 时先用 `winget` 装上，再把官方 SDK
+克隆到同级目录、构建、测试、装到 `%LOCALAPPDATA%`、开开机自启、起守护，最后打开后台。
+全程不需要再敲第二条命令。
+
+想先只构建、不装到系统里：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1                  # 只构建与测试
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto -DeviceIp <IP>   # 顺带验设备、推一帧
+```
+
+成功判定（三条同时成立）：末尾打印 `DONE`；`target\release\ai-desktop-pet.exe` 存在（约 10.4 MB）；
 测试全部 `ok`、`0 failed`（另有 1 项 `ignored` 需要设备在线，通过数随版本增长）。
+`-Auto` 另外还要满足：`%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe` 存在，
+且 `http://127.0.0.1:18765/api/health` 返回 200。
+
+交给 AI 代理部署时，直接让它读仓库根目录的 [`AGENTS.md`](AGENTS.md)。
 
 <details>
 <summary>脚本失败时怎么定位（退出码对照）</summary>
 
 | 退出码 | 含义 |
 | --- | --- |
-| `1` | 工具链缺失，脚本会列出 winget 命令，装完重开终端 |
+| `1` | 工具链缺失；`-Auto` 会自动装，仍失败时按脚本列出的命令手装 |
 | `2` | SDK 克隆失败（网络或代理） |
 | `3` | 构建失败，多为 MSVC 缺 C++ 组件 |
 | `4` | 测试失败 |
 | `5` | 产物缺失 |
 | `6` | 连不上设备 |
+| `7` | 安装 / 自启失败，看 `watch.log` |
 
 </details>
 
