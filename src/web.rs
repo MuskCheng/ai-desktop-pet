@@ -630,8 +630,8 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("POST", "/api/cards/render") => {
             let body: serde_json::Value = serde_json::from_str(&req.body).context("卡片 JSON 格式错误")?;
             let kind = body.get("id").and_then(|v| v.as_str()).unwrap_or("reading");
-            let store = read_store(state_path)?;
-            let settings: crate::cards::CardSettings = store.get("cards")
+            let mut store = read_store(state_path)?;
+            let mut settings: crate::cards::CardSettings = store.get("cards")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
             let mut cfg = settings.get(kind);
             // 用前端当前填写的值覆盖（不落盘），实现「填完 Key 直接生成」。
