@@ -4117,7 +4117,7 @@ fn tick_card_source(store: &mut Store) {
         };
         let scene = if is_bili {
             // 没配 SESSDATA 就给示例数据，别推一张空白卡上去。
-            let data = if cfg.sessdata.trim().is_empty() {
+            let mut data = if cfg.sessdata.trim().is_empty() {
                 (ai_desktop_pet::cards::demo_bili(), true)
             } else {
                 match ai_desktop_pet::cards::fetch_bili(&cfg.sessdata) {
@@ -4128,6 +4128,13 @@ fn tick_card_source(store: &mut Store) {
                     }
                 }
             };
+            if !data.1 {
+                if let Some(snapshot) = store.cards.cards.get_mut(&id) {
+                    data.0.fans_delta = ai_desktop_pet::cards::bili_fans_delta(
+                        snapshot, data.0.fans, now_s,
+                    );
+                }
+            }
             ai_desktop_pet::cards::bili_scene(&data.0, data.1)
         } else if is_clock {
             use chrono::Local;

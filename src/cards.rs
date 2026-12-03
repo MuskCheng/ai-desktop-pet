@@ -314,6 +314,28 @@ pub struct CardConfig {
     /// 卡片类型：reading（微信读书）/ clock（时钟与待办）/ bili（B 站数据）。
     #[serde(default = "default_kind")]
     pub kind: String,
+    /// B 站粉丝数的每日快照：(YYYY-MM-DD, 粉丝数)。用来算「较前日」增减。
+    #[serde(default)]
+    pub fans_history: Vec<(String, u64)>,
+}
+
+/// 记下当天的粉丝数，返回相对上一个自然日快照的增减。
+/// 同一天多次刷新只覆盖当天值；没有昨天时用最近一条更早记录，
+/// 一条都没有则返回 None（卡片上不画增减）。只保留最近 7 天。
+pub fn bili_fans_delta(cfg: &mut CardConfig, fans: u64, now: i64) -> Option<i64> {
+    use chrono::{Duration, Local, TimeZone};
+    let local = Local.timestamp_opt(now, 0).single()?;
+    let today = local.format("%Y-%m-%d").to_string();
+    let cutoff = (local - Duration::days(7)).format("%Y-%m-%d").to_string();
+    if let Some(entry) = cfg.fans_history.iter_mut().find(|e| e.0 == today) {
+        entry.1 = fans;
+    } else {
+        cfg.fans_history.push((today.clone(), fans));
+    }
+    cfg.fans_history.retain(|e| e.0 >= cutoff);
+    cfg.fans_history.sort_by(|a, b| a.0.cmp(&b.0));
+    let prev = cfg.fans_history.iter().rev().find(|e| e.0 < today).map(|e| e.1)?;
+    Some(fans as i64 - prev as i64)
 }
 
 fn default_kind() -> String { "reading".into() }
@@ -771,6 +793,34 @@ mod tests {
 
     /// B 站卡片：版式按用户选的「极简列表」——头像+昵称、大号粉丝数、四项累计。
     #[test]
+    fn bili_fans_delta_uses_previous_day_snapshot() {
+        use chrono::{Local, TimeZone};
+        let day = |y, m, d| Local.with_ymd_and_hms(y, m, d, 12, 0, 0).single().unwrap().timestamp();
+        let mut cfg = CardConfig::default();
+        assert_eq!(bili_fans_delta(&mut cfg, 1000, day(2026, 12, 1)), None);
+        // 同一天多次刷新只覆盖当天值，不能把当天当成「前日」。
+        assert_eq!(bili_fans_delta(&mut cfg, 1010, day(2026, 12, 1)), None);
+        assert_eq!(bili_fans_delta(&mut cfg, 1040, day(2026, 12, 2)), Some(30));
+        assert_eq!(bili_fans_delta(&mut cfg, 1030, day(2026, 12, 3)), Some(-10));
+    }
+
+    #[test]
+    fn bili_scene_shows_fans_delta_with_triangle() {
+        let mut d = demo_bili();
+        d.fans_delta = Some(-12);
+        let scene = bili_scene_at(&d, false, 0);
+        let texts: Vec<&str> = scene["elements"].as_array().unwrap().iter()
+            .filter_map(|e| e["content"].as_str()).collect();
+        assert!(texts.contains(&"较前日"), "{texts:?}");
+        assert!(texts.contains(&"▼ 12"), "{texts:?}");
+        d.fans_delta = Some(128);
+        let scene = bili_scene_at(&d, false, 0);
+        let texts: Vec<&str> = scene["elements"].as_array().unwrap().iter()
+            .filter_map(|e| e["content"].as_str()).collect();
+        assert!(texts.contains(&"▲ 128"), "{texts:?}");
+    }
+
+    #[test]
     fn bili_scene_shows_fans_and_four_totals() {
         let d = BiliData {
             name: "极趣小张".into(),
@@ -1069,6 +1119,8 @@ pub struct BiliData {
     pub name: String,
     pub avatar: String,
     pub fans: u64,
+    /// 较前日粉丝数增减；None 表示还没有历史快照。
+    pub fans_delta: Option<i64>,
     pub likes: u64,
     pub coins: u64,
     pub shares: u64,
@@ -1133,6 +1185,7 @@ pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
         name,
         avatar: fetch_avatar(&c, me.get("face").and_then(|v| v.as_str()).unwrap_or("")),
         fans: num("total_fans"),
+        fans_delta: None,
         likes: num("total_like"),
         coins: num("total_coin"),
         shares: num("total_share"),
@@ -1182,6 +1235,7 @@ pub fn demo_bili() -> BiliData {
         name: "示例 UP 主".into(),
         avatar: String::new(),
         fans: 12345,
+        fans_delta: Some(128),
         likes: 89234,
         coins: 21000,
         shares: 3204,
@@ -1220,6 +1274,18 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
 
     text(&mut e, "粉丝数", 16, 95, 14, 120, true);
     text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
+    // 粉丝数右边放「较前日」：实心三角 ▲/▼ 表示增减，没有历史快照就不画。
+    if let Some(delta) = d.fans_delta {
+        text(&mut e, "较前日", 248, 126, 12, 136, true);
+        let label = if delta > 0 {
+            format!("▲ {}", thousands(delta as u64))
+        } else if delta < 0 {
+            format!("▼ {}", thousands(delta.unsigned_abs()))
+        } else {
+            "持平".into()
+        };
+        text(&mut e, &label, 248, 152, 18, 136, true);
+    }
 
     let items = [
         ("获赞", d.likes),

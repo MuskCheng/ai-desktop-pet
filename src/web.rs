@@ -660,7 +660,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             // 时钟与待办卡片走自己的渲染，完全不碰微信读书设置。
             let mut demo = false;
             let scene = if kind == "bili" {
-                let data = if cfg.sessdata.trim().is_empty() {
+                let mut data = if cfg.sessdata.trim().is_empty() {
                     (crate::cards::demo_bili(), true)
                 } else {
                     match crate::cards::fetch_bili(&cfg.sessdata) {
@@ -670,6 +670,16 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                     }
                 };
                 demo = data.1;
+                if !demo {
+                    let now = chrono::Local::now().timestamp();
+                    data.0.fans_delta = crate::cards::bili_fans_delta(&mut cfg, data.0.fans, now);
+                    // 预览也会产生快照：这样 tomorrow 才有「前日」可比。
+                    settings.set(kind, cfg);
+                    if let Some(obj) = store.as_object_mut() {
+                        obj.insert("cards".into(), serde_json::to_value(&settings)?);
+                    }
+                    write_store(state_path, &store)?;
+                }
                 crate::cards::bili_scene(&data.0, data.1)
             } else if kind == "clock" {
                 let data = body.get("data").cloned().unwrap_or_else(|| {
