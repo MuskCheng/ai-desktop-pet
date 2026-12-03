@@ -314,28 +314,29 @@ pub struct CardConfig {
     /// 卡片类型：reading（微信读书）/ clock（时钟与待办）/ bili（B 站数据）。
     #[serde(default = "default_kind")]
     pub kind: String,
-    /// B 站粉丝数的每日快照：(YYYY-MM-DD, 粉丝数)。用来算「较前日」增减。
-    #[serde(default)]
-    pub fans_history: Vec<(String, u64)>,
+    /// B 站五项数据的每日快照：(YYYY-MM-DD, 快照)。用来算「较前日」增减。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bili_history: Vec<(String, BiliSnapshot)>,
 }
 
-/// 记下当天的粉丝数，返回相对上一个自然日快照的增减。
-/// 同一天多次刷新只覆盖当天值；没有昨天时用最近一条更早记录，
-/// 一条都没有则返回 None（卡片上不画增减）。只保留最近 7 天。
-pub fn bili_fans_delta(cfg: &mut CardConfig, fans: u64, now: i64) -> Option<i64> {
-    use chrono::{Duration, Local, TimeZone};
-    let local = Local.timestamp_opt(now, 0).single()?;
-    let today = local.format("%Y-%m-%d").to_string();
-    let cutoff = (local - Duration::days(7)).format("%Y-%m-%d").to_string();
-    if let Some(entry) = cfg.fans_history.iter_mut().find(|e| e.0 == today) {
-        entry.1 = fans;
-    } else {
-        cfg.fans_history.push((today.clone(), fans));
-    }
-    cfg.fans_history.retain(|e| e.0 >= cutoff);
-    cfg.fans_history.sort_by(|a, b| a.0.cmp(&b.0));
-    let prev = cfg.fans_history.iter().rev().find(|e| e.0 < today).map(|e| e.1)?;
-    Some(fans as i64 - prev as i64)
+/// B 站五项数据的一天快照。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct BiliSnapshot {
+    pub fans: u64,
+    pub likes: u64,
+    pub coins: u64,
+    pub shares: u64,
+    pub replies: u64,
+}
+
+/// 五项数据相对前一天的增减；None 表示还没有可比的历史。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BiliDelta {
+    pub fans: Option<i64>,
+    pub likes: Option<i64>,
+    pub coins: Option<i64>,
+    pub shares: Option<i64>,
+    pub replies: Option<i64>,
 }
 
 fn default_kind() -> String { "reading".into() }
@@ -793,27 +794,47 @@ mod tests {
 
     /// B 站卡片：版式按用户选的「极简列表」——头像+昵称、大号粉丝数、四项累计。
     #[test]
-    fn bili_fans_delta_uses_previous_day_snapshot() {
+    fn bili_snapshot_deltas_use_previous_day() {
         use chrono::{Local, TimeZone};
         let day = |y, m, d| Local.with_ymd_and_hms(y, m, d, 12, 0, 0).single().unwrap().timestamp();
+        let data = |fans, likes, coins, shares, replies| BiliData {
+            name: "UP".into(),
+            avatar: String::new(),
+            fans,
+            delta: BiliDelta::default(),
+            likes,
+            coins,
+            shares,
+            replies,
+        };
         let mut cfg = CardConfig::default();
-        assert_eq!(bili_fans_delta(&mut cfg, 1000, day(2026, 12, 1)), None);
+        // 第一天没有历史，全 None。
+        let d = bili_snapshot_update(&mut cfg, &data(1000, 100, 10, 5, 3), day(2026, 12, 1));
+        assert!(d.fans.is_none() && d.likes.is_none());
         // 同一天多次刷新只覆盖当天值，不能把当天当成「前日」。
-        assert_eq!(bili_fans_delta(&mut cfg, 1010, day(2026, 12, 1)), None);
-        assert_eq!(bili_fans_delta(&mut cfg, 1040, day(2026, 12, 2)), Some(30));
-        assert_eq!(bili_fans_delta(&mut cfg, 1030, day(2026, 12, 3)), Some(-10));
+        let d = bili_snapshot_update(&mut cfg, &data(1010, 105, 10, 5, 3), day(2026, 12, 1));
+        assert!(d.fans.is_none());
+        // 第二天五项各自做差。
+        let d = bili_snapshot_update(&mut cfg, &data(1040, 130, 8, 7, 4), day(2026, 12, 2));
+        assert_eq!((d.fans, d.likes, d.coins, d.shares, d.replies),
+                   (Some(30), Some(25), Some(-2), Some(2), Some(1)));
     }
 
     #[test]
-    fn bili_scene_shows_fans_delta_with_triangle() {
+    fn scene_shows_deltas_for_fans_and_four_totals() {
         let mut d = demo_bili();
-        d.fans_delta = Some(-12);
+        d.delta.fans = Some(-12);
         let scene = bili_scene_at(&d, false, 0);
         let texts: Vec<&str> = scene["elements"].as_array().unwrap().iter()
             .filter_map(|e| e["content"].as_str()).collect();
         assert!(texts.contains(&"较前日"), "{texts:?}");
         assert!(texts.contains(&"▼ 12"), "{texts:?}");
-        d.fans_delta = Some(128);
+        // 四项累计也各有一行增减：增/减/持平三种都要能画出来。
+        assert!(texts.contains(&"▲ 12"), "{texts:?}");
+        assert!(texts.contains(&"▼ 3"), "{texts:?}");
+        assert!(texts.contains(&"持平"), "{texts:?}");
+        assert!(texts.contains(&"▲ 5"), "{texts:?}");
+        d.delta.fans = Some(128);
         let scene = bili_scene_at(&d, false, 0);
         let texts: Vec<&str> = scene["elements"].as_array().unwrap().iter()
             .filter_map(|e| e["content"].as_str()).collect();
@@ -826,7 +847,7 @@ mod tests {
             name: "极趣小张".into(),
             avatar: String::new(),
             fans: 12345,
-            fans_delta: None,
+            delta: BiliDelta::default(),
             likes: 89234,
             coins: 21000,
             shares: 3204,
@@ -1120,12 +1141,49 @@ pub struct BiliData {
     pub name: String,
     pub avatar: String,
     pub fans: u64,
-    /// 较前日粉丝数增减；None 表示还没有历史快照。
-    pub fans_delta: Option<i64>,
+    /// 较前日五项增减；全为 None 表示还没有历史快照。
+    pub delta: BiliDelta,
     pub likes: u64,
     pub coins: u64,
     pub shares: u64,
     pub replies: u64,
+}
+
+/// 记下当天五项数据，返回相对上一个自然日快照的增减。
+/// 同一天多次刷新只覆盖当天值；没有昨天用最近一条更早记录；
+/// 一条历史都没有时返回全 None（卡片上不画增减）。只保留最近 7 天。
+pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> BiliDelta {
+    use chrono::{Duration, Local, TimeZone};
+    let Some(local) = Local.timestamp_opt(now, 0).single() else {
+        return BiliDelta::default();
+    };
+    let today = local.format("%Y-%m-%d").to_string();
+    let cutoff = (local - Duration::days(7)).format("%Y-%m-%d").to_string();
+    let snap = BiliSnapshot {
+        fans: d.fans,
+        likes: d.likes,
+        coins: d.coins,
+        shares: d.shares,
+        replies: d.replies,
+    };
+    if let Some(entry) = cfg.bili_history.iter_mut().find(|e| e.0 == today) {
+        entry.1 = snap;
+    } else {
+        cfg.bili_history.push((today.clone(), snap));
+    }
+    cfg.bili_history.retain(|e| e.0 >= cutoff);
+    cfg.bili_history.sort_by(|a, b| a.0.cmp(&b.0));
+    let Some(prev) = cfg.bili_history.iter().rev().find(|e| e.0 < today).map(|e| e.1) else {
+        return BiliDelta::default();
+    };
+    let diff = |now: u64, before: u64| now as i64 - before as i64;
+    BiliDelta {
+        fans: Some(diff(d.fans, prev.fans)),
+        likes: Some(diff(d.likes, prev.likes)),
+        coins: Some(diff(d.coins, prev.coins)),
+        shares: Some(diff(d.shares, prev.shares)),
+        replies: Some(diff(d.replies, prev.replies)),
+    }
 }
 
 fn bili_client() -> Result<reqwest::blocking::Client> {
@@ -1186,7 +1244,7 @@ pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
         name,
         avatar: fetch_avatar(&c, me.get("face").and_then(|v| v.as_str()).unwrap_or("")),
         fans: num("total_fans"),
-        fans_delta: None,
+        delta: BiliDelta::default(),
         likes: num("total_like"),
         coins: num("total_coin"),
         shares: num("total_share"),
@@ -1218,6 +1276,17 @@ fn fetch_avatar(c: &reqwest::blocking::Client, url: &str) -> String {
     format!("data:image;base64,{}", STANDARD.encode(&bytes))
 }
 
+/// 增减文案：▲ 增、▼ 减、持平；数字带千分位，和正文一致。
+fn delta_label(delta: i64) -> String {
+    if delta > 0 {
+        format!("▲ {}", thousands(delta as u64))
+    } else if delta < 0 {
+        format!("▼ {}", thousands(delta.unsigned_abs()))
+    } else {
+        "持平".into()
+    }
+}
+
 fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -1236,7 +1305,13 @@ pub fn demo_bili() -> BiliData {
         name: "示例 UP 主".into(),
         avatar: String::new(),
         fans: 12345,
-        fans_delta: Some(128),
+        delta: BiliDelta {
+            fans: Some(128),
+            likes: Some(12),
+            coins: Some(-3),
+            shares: Some(0),
+            replies: Some(5),
+        },
         likes: 89234,
         coins: 21000,
         shares: 3204,
@@ -1276,16 +1351,9 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
     text(&mut e, "粉丝数", 16, 95, 14, 120, true);
     text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
     // 粉丝数右边放「较前日」：实心三角 ▲/▼ 表示增减，没有历史快照就不画。
-    if let Some(delta) = d.fans_delta {
+    if let Some(delta) = d.delta.fans {
         text(&mut e, "较前日", 248, 126, 12, 136, true);
-        let label = if delta > 0 {
-            format!("▲ {}", thousands(delta as u64))
-        } else if delta < 0 {
-            format!("▼ {}", thousands(delta.unsigned_abs()))
-        } else {
-            "持平".into()
-        };
-        text(&mut e, &label, 248, 152, 18, 136, true);
+        text(&mut e, &delta_label(delta), 248, 152, 18, 136, true);
     }
 
     let items = [
@@ -1296,8 +1364,13 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
     ];
     for (i, (label, value)) in items.iter().enumerate() {
         let x = 16 + i as i32 * 94;
-        text(&mut e, &thousands(*value), x, 234, 20, 84, true);
-        text(&mut e, label, x, 254, 14, 84, true);
+        // 增减放在数字上方：下方留给右下角的更新时间，视觉上也更像「变化 → 现值」。
+        let delta = [d.delta.likes, d.delta.coins, d.delta.shares, d.delta.replies][i];
+        if let Some(delta) = delta {
+            text(&mut e, &delta_label(delta), x, 214, 11, 84, true);
+        }
+        text(&mut e, &thousands(*value), x, 238, 20, 84, true);
+        text(&mut e, label, x, 258, 14, 84, true);
     }
     // 右下角只写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
     // 不加「更新」两个字——12px 中文在黑白两级下笔画会缺，而这行本来就只是时间。

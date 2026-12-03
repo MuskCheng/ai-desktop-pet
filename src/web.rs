@@ -672,7 +672,7 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 demo = data.1;
                 if !demo {
                     let now = chrono::Local::now().timestamp();
-                    data.0.fans_delta = crate::cards::bili_fans_delta(&mut cfg, data.0.fans, now);
+                    data.0.delta = crate::cards::bili_snapshot_update(&mut cfg, &data.0, now);
                     // 预览也会产生快照：这样 tomorrow 才有「前日」可比。
                     settings.set(kind, cfg);
                     if let Some(obj) = store.as_object_mut() {
