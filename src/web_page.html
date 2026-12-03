@@ -366,12 +366,13 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
   <section class="card">
     <h2>功能推送<span class="tip">待办走云端 API，图片由本地生成；配了 Key 就走已配置的通道</span></h2>
     <div class="push-tabs" id="func-tabs">
-      <button class="on" data-func="todos">待办列表</button>
+      <!-- 图片卡片是最常用的入口，排第一并默认展开 -->
+      <button class="on" data-func="image">图片推送</button>
+      <button data-func="todos">待办列表</button>
       <button data-func="text">文本推送</button>
-      <button data-func="image">图片推送</button>
     </div>
 
-    <div id="func-todos">
+    <div id="func-todos" style="display:none">
       <p class="hint">读取当前设备的待办：可手动新增，点击「完成」直接标记。需先在设置里配置云端 API。</p>
       <div class="form-row"><label>新增待办</label><input id="todo-title" placeholder="例如：买牛奶"></div>
       <div class="pv-foot"><button onclick="addTodo()">添加</button><button class="ghost" onclick="loadTodos()">刷新列表</button></div>
@@ -396,7 +397,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
       <p class="hint" id="push-result">—</p>
     </div>
 
-    <div id="func-image" style="display:none">
+    <div id="func-image">
       <p class="tip" style="margin:0 0 12px;color:var(--mid);font-size:12px">本地生成的功能性小应用，定时把数据画成 400×300 图片推到设备。点卡片预览。</p>
       <div class="app-grid" id="app-grid">
         <button class="app-card" onclick="openCardCard('reading')">
@@ -644,7 +645,7 @@ document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('cl
 
 
 /* ---------- 推送中心：待办 / 文本 / 图片 ---------- */
-let pushFunc = 'todos';
+let pushFunc = 'image';
 document.querySelectorAll('#func-tabs button').forEach(b => b.addEventListener('click', () => {
   pushFunc = b.dataset.func;
   document.querySelectorAll('#func-tabs button').forEach(x => x.classList.toggle('on', x === b));
