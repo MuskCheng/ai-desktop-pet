@@ -4130,9 +4130,11 @@ fn tick_card_source(store: &mut Store) {
             };
             if !data.1 {
                 if let Some(snapshot) = store.cards.cards.get_mut(id) {
-                    data.0.delta = ai_desktop_pet::cards::bili_snapshot_update(
+                    let (delta, title) = ai_desktop_pet::cards::bili_snapshot_update(
                         snapshot, &data.0, now_s,
                     );
+                    data.0.delta = delta;
+                    data.0.delta_title = title;
                 }
             }
             ai_desktop_pet::cards::bili_scene(&data.0, data.1)

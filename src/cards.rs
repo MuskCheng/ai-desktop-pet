@@ -317,6 +317,10 @@ pub struct CardConfig {
     /// B 站五项数据的每日快照：(YYYY-MM-DD, 快照)。用来算「较前日」增减。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bili_history: Vec<(String, BiliSnapshot)>,
+    /// 上一次拉取的时间与五项数据。刚接入时还没有「前日」，退化成和上一次比，
+    /// 免得卡片上什么都看不到。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bili_last: Option<BiliLast>,
 }
 
 /// B 站五项数据的一天快照。
@@ -327,6 +331,13 @@ pub struct BiliSnapshot {
     pub coins: u64,
     pub shares: u64,
     pub replies: u64,
+}
+
+/// 上一次拉取的记录，用于「较上次」回退。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct BiliLast {
+    pub at: i64,
+    pub snap: BiliSnapshot,
 }
 
 /// 五项数据相对前一天的增减；None 表示还没有可比的历史。
@@ -802,6 +813,7 @@ mod tests {
             avatar: String::new(),
             fans,
             delta: BiliDelta::default(),
+            delta_title: "较前日",
             likes,
             coins,
             shares,
@@ -809,15 +821,46 @@ mod tests {
         };
         let mut cfg = CardConfig::default();
         // 第一天没有历史，全 None。
-        let d = bili_snapshot_update(&mut cfg, &data(1000, 100, 10, 5, 3), day(2026, 12, 1));
+        let (d, title) = bili_snapshot_update(&mut cfg, &data(1000, 100, 10, 5, 3), day(2026, 12, 1));
         assert!(d.fans.is_none() && d.likes.is_none());
+        assert_eq!(title, "较前日");
         // 同一天多次刷新只覆盖当天值，不能把当天当成「前日」。
-        let d = bili_snapshot_update(&mut cfg, &data(1010, 105, 10, 5, 3), day(2026, 12, 1));
+        let (d, _) = bili_snapshot_update(&mut cfg, &data(1010, 105, 10, 5, 3), day(2026, 12, 1));
         assert!(d.fans.is_none());
         // 第二天五项各自做差。
-        let d = bili_snapshot_update(&mut cfg, &data(1040, 130, 8, 7, 4), day(2026, 12, 2));
+        let (d, title) = bili_snapshot_update(&mut cfg, &data(1040, 130, 8, 7, 4), day(2026, 12, 2));
+        assert_eq!(title, "较前日");
         assert_eq!((d.fans, d.likes, d.coins, d.shares, d.replies),
                    (Some(30), Some(25), Some(-2), Some(2), Some(1)));
+    }
+
+    /// 刚接入、还没有前日快照时，退化成和上一次拉取比较，别让卡片一片空白。
+    #[test]
+    fn bili_falls_back_to_last_pull_without_previous_day() {
+        use chrono::{Local, TimeZone};
+        let at = |h, m| Local.with_ymd_and_hms(2026, 12, 3, h, m, 0).single().unwrap().timestamp();
+        let data = |fans| BiliData {
+            name: "UP".into(),
+            avatar: String::new(),
+            fans,
+            delta: BiliDelta::default(),
+            delta_title: "较前日",
+            likes: 0,
+            coins: 0,
+            shares: 0,
+            replies: 0,
+        };
+        let mut cfg = CardConfig::default();
+        // 第一次拉取：没有任何参照。
+        let (d, _) = bili_snapshot_update(&mut cfg, &data(1000), at(9, 0));
+        assert!(d.fans.is_none());
+        // 间隔不到 1 分钟：不拿几十秒前的值当参照，避免预览连点刷出一片 0。
+        let (d, _) = bili_snapshot_update(&mut cfg, &data(1005), at(9, 0));
+        assert!(d.fans.is_none());
+        // 过了一小时：没有前日，就较上次。
+        let (d, title) = bili_snapshot_update(&mut cfg, &data(1040), at(10, 0));
+        assert_eq!(title, "较上次");
+        assert_eq!(d.fans, Some(35));
     }
 
     #[test]
@@ -848,6 +891,7 @@ mod tests {
             avatar: String::new(),
             fans: 12345,
             delta: BiliDelta::default(),
+            delta_title: "较前日",
             likes: 89234,
             coins: 21000,
             shares: 3204,
@@ -1141,21 +1185,23 @@ pub struct BiliData {
     pub name: String,
     pub avatar: String,
     pub fans: u64,
-    /// 较前日五项增减；全为 None 表示还没有历史快照。
+    /// 较前日（或较上次）五项增减；全为 None 表示还没有可比的记录。
     pub delta: BiliDelta,
+    /// 增减的参照说法：「较前日」或「较上次」。
+    pub delta_title: &'static str,
     pub likes: u64,
     pub coins: u64,
     pub shares: u64,
     pub replies: u64,
 }
 
-/// 记下当天五项数据，返回相对上一个自然日快照的增减。
-/// 同一天多次刷新只覆盖当天值；没有昨天用最近一条更早记录；
-/// 一条历史都没有时返回全 None（卡片上不画增减）。只保留最近 7 天。
-pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> BiliDelta {
+/// 记下当天五项数据，返回相对参照值的增减与参照说法。
+/// 优先级：上一个自然日的快照（较前日）→ 上一次拉取（较上次）→ 都没有则不画。
+/// 同一天多次刷新只覆盖当天值，不会把当天当成「前日」。只保留最近 7 天。
+pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (BiliDelta, &'static str) {
     use chrono::{Duration, Local, TimeZone};
     let Some(local) = Local.timestamp_opt(now, 0).single() else {
-        return BiliDelta::default();
+        return (BiliDelta::default(), "较前日");
     };
     let today = local.format("%Y-%m-%d").to_string();
     let cutoff = (local - Duration::days(7)).format("%Y-%m-%d").to_string();
@@ -1166,6 +1212,7 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> Bil
         shares: d.shares,
         replies: d.replies,
     };
+    let last = cfg.bili_last;
     if let Some(entry) = cfg.bili_history.iter_mut().find(|e| e.0 == today) {
         entry.1 = snap;
     } else {
@@ -1173,17 +1220,32 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> Bil
     }
     cfg.bili_history.retain(|e| e.0 >= cutoff);
     cfg.bili_history.sort_by(|a, b| a.0.cmp(&b.0));
-    let Some(prev) = cfg.bili_history.iter().rev().find(|e| e.0 < today).map(|e| e.1) else {
-        return BiliDelta::default();
+
+    // 1) 有更早的自然日快照：这是用户要的「较前日」。
+    // 2) 刚接入、还没有前日：退化成和上一次拉取比，先让增减有内容可看。
+    //    两次拉取间隔不足 1 分钟时跳过，避免预览连点把差值刷成一片 0。
+    let (prev, title) = match cfg.bili_history.iter().rev().find(|e| e.0 < today) {
+        Some(entry) => (Some(entry.1), "较前日"),
+        None => match last {
+            Some(l) if now - l.at >= 60 => (Some(l.snap), "较上次"),
+            _ => (None, "较前日"),
+        },
+    };
+    cfg.bili_last = Some(BiliLast { at: now, snap });
+    let Some(prev) = prev else {
+        return (BiliDelta::default(), title);
     };
     let diff = |now: u64, before: u64| now as i64 - before as i64;
-    BiliDelta {
-        fans: Some(diff(d.fans, prev.fans)),
-        likes: Some(diff(d.likes, prev.likes)),
-        coins: Some(diff(d.coins, prev.coins)),
-        shares: Some(diff(d.shares, prev.shares)),
-        replies: Some(diff(d.replies, prev.replies)),
-    }
+    (
+        BiliDelta {
+            fans: Some(diff(d.fans, prev.fans)),
+            likes: Some(diff(d.likes, prev.likes)),
+            coins: Some(diff(d.coins, prev.coins)),
+            shares: Some(diff(d.shares, prev.shares)),
+            replies: Some(diff(d.replies, prev.replies)),
+        },
+        title,
+    )
 }
 
 fn bili_client() -> Result<reqwest::blocking::Client> {
@@ -1245,6 +1307,7 @@ pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
         avatar: fetch_avatar(&c, me.get("face").and_then(|v| v.as_str()).unwrap_or("")),
         fans: num("total_fans"),
         delta: BiliDelta::default(),
+        delta_title: "较前日",
         likes: num("total_like"),
         coins: num("total_coin"),
         shares: num("total_share"),
@@ -1312,6 +1375,7 @@ pub fn demo_bili() -> BiliData {
             shares: Some(0),
             replies: Some(5),
         },
+        delta_title: "较前日",
         likes: 89234,
         coins: 21000,
         shares: 3204,
@@ -1350,9 +1414,9 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
 
     text(&mut e, "粉丝数", 16, 95, 14, 120, true);
     text(&mut e, &thousands(d.fans), 14, 160, 56, 368, true);
-    // 粉丝数右边放「较前日」：实心三角 ▲/▼ 表示增减，没有历史快照就不画。
+    // 粉丝数右边放增减：实心三角 ▲/▼；没有可比记录时整块不画。
     if let Some(delta) = d.delta.fans {
-        text(&mut e, "较前日", 248, 126, 12, 136, true);
+        text(&mut e, d.delta_title, 248, 126, 12, 136, true);
         text(&mut e, &delta_label(delta), 248, 152, 18, 136, true);
     }
 
