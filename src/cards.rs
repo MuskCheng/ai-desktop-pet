@@ -826,6 +826,7 @@ mod tests {
             name: "极趣小张".into(),
             avatar: String::new(),
             fans: 12345,
+            fans_delta: None,
             likes: 89234,
             coins: 21000,
             shares: 3204,
