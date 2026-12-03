@@ -327,6 +327,9 @@ pub struct CardConfig {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct BiliSnapshot {
     pub fans: u64,
+    /// 累计播放量。老快照没有这条，反序列化时补 0，不影响其余四项对比。
+    #[serde(default)]
+    pub plays: u64,
     pub likes: u64,
     pub coins: u64,
     pub shares: u64,
@@ -344,6 +347,7 @@ pub struct BiliLast {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BiliDelta {
     pub fans: Option<i64>,
+    pub plays: Option<i64>,
     pub likes: Option<i64>,
     pub coins: Option<i64>,
     pub shares: Option<i64>,
@@ -804,6 +808,17 @@ mod tests {
     }
 
     /// B 站卡片：版式按用户选的「极简列表」——头像+昵称、大号粉丝数、四项累计。
+    /// 五列排版只放得下缩写：万位保留一位小数，上百万/亿不再带小数。
+    #[test]
+    fn compact_keeps_numbers_inside_five_columns() {
+        assert_eq!(compact(944), "944");
+        assert_eq!(compact(68_022), "6.8万");
+        assert_eq!(compact(3_626_245), "363万");
+        assert_eq!(compact(123_456_789), "1.2亿");
+        assert_eq!(compact(12_000), "1.2万");
+        assert_eq!(compact(10_000), "1万");
+    }
+
     #[test]
     fn bili_snapshot_deltas_use_previous_day() {
         use chrono::{Local, TimeZone};
@@ -814,6 +829,7 @@ mod tests {
             fans,
             delta: BiliDelta::default(),
             delta_title: "较前日",
+            plays: 0,
             likes,
             coins,
             shares,
@@ -845,6 +861,7 @@ mod tests {
             fans,
             delta: BiliDelta::default(),
             delta_title: "较前日",
+            plays: 0,
             likes: 0,
             coins: 0,
             shares: 0,
@@ -892,6 +909,7 @@ mod tests {
             fans: 12345,
             delta: BiliDelta::default(),
             delta_title: "较前日",
+            plays: 3_626_245,
             likes: 89234,
             coins: 21000,
             shares: 3204,
@@ -906,10 +924,11 @@ mod tests {
         assert!(texts.contains(&"极趣小张"));
         assert!(texts.contains(&"粉丝数"));
         assert!(texts.contains(&"12,345"), "粉丝数要带千分位：{texts:?}");
-        for want in ["89,234", "21,000", "3,204", "1,876"] {
+        // 五列只放得下缩写后的数字：一万以上走「万」，四位以内保留原样。
+        for want in ["363万", "8.9万", "2.1万", "3,204", "1,876"] {
             assert!(texts.contains(&want), "缺少累计数据 {want}：{texts:?}");
         }
-        for label in ["获赞", "投币", "转发", "评论"] {
+        for label in ["播放", "获赞", "投币", "转发", "评论"] {
             assert!(texts.contains(&label), "缺少 {label}");
         }
         // 右下角是抓取时间，不是固定的「次日中午更新」。
@@ -1189,6 +1208,7 @@ pub struct BiliData {
     pub delta: BiliDelta,
     /// 增减的参照说法：「较前日」或「较上次」。
     pub delta_title: &'static str,
+    pub plays: u64,
     pub likes: u64,
     pub coins: u64,
     pub shares: u64,
@@ -1207,6 +1227,7 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (Bi
     let cutoff = (local - Duration::days(7)).format("%Y-%m-%d").to_string();
     let snap = BiliSnapshot {
         fans: d.fans,
+        plays: d.plays,
         likes: d.likes,
         coins: d.coins,
         shares: d.shares,
@@ -1239,6 +1260,9 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (Bi
     (
         BiliDelta {
             fans: Some(diff(d.fans, prev.fans)),
+            // 老快照没有播放量字段（反序列化成 0），不能拿它当基线，
+            // 否则第一次会跳出一个「▲ 363万」的假增长。
+            plays: if prev.plays == 0 { None } else { Some(diff(d.plays, prev.plays)) },
             likes: Some(diff(d.likes, prev.likes)),
             coins: Some(diff(d.coins, prev.coins)),
             shares: Some(diff(d.shares, prev.shares)),
@@ -1308,6 +1332,7 @@ pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
         fans: num("total_fans"),
         delta: BiliDelta::default(),
         delta_title: "较前日",
+        plays: num("total_click"),
         likes: num("total_like"),
         coins: num("total_coin"),
         shares: num("total_share"),
@@ -1350,6 +1375,23 @@ fn delta_label(delta: i64) -> String {
     }
 }
 
+/// 五项数据分五列后每列只有 66px，7 位数的播放量放不下：
+/// 一万以上换算成「万 / 亿」，小数只留一位且去掉 `.0`。
+fn compact(n: u64) -> String {
+    if n < 10_000 {
+        return thousands(n);
+    }
+    let (v, unit) = if n >= 100_000_000 {
+        (n as f64 / 100_000_000.0, "亿")
+    } else {
+        (n as f64 / 10_000.0, "万")
+    };
+    // 上百之后小数位没有意义，反而更宽
+    let text = if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
+    let text = text.trim_end_matches(".0");
+    format!("{text}{unit}")
+}
+
 fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
@@ -1370,12 +1412,14 @@ pub fn demo_bili() -> BiliData {
         fans: 12345,
         delta: BiliDelta {
             fans: Some(128),
+            plays: Some(5231),
             likes: Some(12),
             coins: Some(-3),
             shares: Some(0),
             replies: Some(5),
         },
         delta_title: "较前日",
+        plays: 3_626_245,
         likes: 89234,
         coins: 21000,
         shares: 3204,
@@ -1420,21 +1464,24 @@ pub fn bili_scene_at(d: &BiliData, is_demo: bool, fetched_at: i64) -> Value {
         text(&mut e, &delta_label(delta), 248, 152, 18, 136, true);
     }
 
+    // 五项平分 368px：每列 73px，数字降到 18px 并用「万/亿」缩写才放得下
+    // （七位播放量原样排在 20px 下要 100px 宽，会顶出卡片）。
     let items = [
+        ("播放", d.plays),
         ("获赞", d.likes),
         ("投币", d.coins),
         ("转发", d.shares),
         ("评论", d.replies),
     ];
     for (i, (label, value)) in items.iter().enumerate() {
-        let x = 16 + i as i32 * 94;
+        let x = 16 + i as i32 * 73;
         // 增减放在数字上方：下方留给右下角的更新时间，视觉上也更像「变化 → 现值」。
-        let delta = [d.delta.likes, d.delta.coins, d.delta.shares, d.delta.replies][i];
+        let delta = [d.delta.plays, d.delta.likes, d.delta.coins, d.delta.shares, d.delta.replies][i];
         if let Some(delta) = delta {
-            text(&mut e, &delta_label(delta), x, 214, 11, 84, true);
+            text(&mut e, &delta_label(delta), x, 214, 11, 68, true);
         }
-        text(&mut e, &thousands(*value), x, 238, 20, 84, true);
-        text(&mut e, label, x, 258, 14, 84, true);
+        text(&mut e, &compact(*value), x, 238, 18, 68, true);
+        text(&mut e, label, x, 258, 13, 68, true);
     }
     // 右下角只写这次拉数据的时间：卡片每小时更新一次，看到时间就知道数据新不新。
     // 不加「更新」两个字——12px 中文在黑白两级下笔画会缺，而这行本来就只是时间。
