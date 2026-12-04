@@ -455,7 +455,6 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
             <p class="hint">到点自动重新拉取数据、生成卡片，并通过云端 API 推送到下面的目标页——设备忙不忙、有没有 Agent 在跑都不影响，只要守护在跑、电脑没休眠。</p>
             <div class="form-row"><label>目标页</label><input id="card-page" placeholder="1-5，留空临时页"></div>
             <p class="pv-foot">
-              <button class="ghost" onclick="generateCard()">显示上次数据</button>
               <button onclick="generateCard(true)">手动刷新数据</button>
               <button class="ghost" onclick="saveCardSettings()">保存设置</button>
               <button onclick="pushCard()">推送到设备</button>
