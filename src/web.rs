@@ -260,6 +260,43 @@ fn write_store(path: &PathBuf, value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// 卡片预览缓存：直接复用定时推送写出的 `out/card-<id>.png`，旁边放一份
+/// meta 记录拉取时刻与是否示例数据。打开页面只读这张图，不再碰上游 API。
+struct CardCache {
+    png: Vec<u8>,
+    fetched_at: i64,
+    demo: bool,
+}
+
+fn card_cache_paths(data_dir: &PathBuf, id: &str) -> (PathBuf, PathBuf) {
+    let out = data_dir.join("out");
+    (out.join(format!("card-{id}.png")), out.join(format!("card-{id}.meta.json")))
+}
+
+fn read_card_cache(data_dir: &PathBuf, id: &str) -> Option<CardCache> {
+    let (png_path, meta_path) = card_cache_paths(data_dir, id);
+    let png = std::fs::read(png_path).ok()?;
+    let meta: Value = serde_json::from_slice(&std::fs::read(meta_path).ok()?).ok()?;
+    Some(CardCache {
+        png,
+        fetched_at: meta.get("fetched_at")?.as_i64()?,
+        demo: meta.get("demo").and_then(|v| v.as_bool()).unwrap_or(false),
+    })
+}
+
+fn write_card_cache(data_dir: &PathBuf, id: &str, png: &[u8], fetched_at: i64, demo: bool) {
+    let (png_path, meta_path) = card_cache_paths(data_dir, id);
+    if let Some(parent) = png_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::write(&png_path, png).is_err() {
+        return;
+    }
+    if let Ok(meta) = serde_json::to_vec(&json!({"fetched_at": fetched_at, "demo": demo})) {
+        let _ = std::fs::write(meta_path, meta);
+    }
+}
+
 fn settings_of(store: &Value) -> Settings {
     store.get("model").and_then(|m| m.get("settings"))
         .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -630,6 +667,23 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
         ("POST", "/api/cards/render") => {
             let body: serde_json::Value = serde_json::from_str(&req.body).context("卡片 JSON 格式错误")?;
             let kind = body.get("id").and_then(|v| v.as_str()).unwrap_or("reading");
+            let force = body.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let now = chrono::Local::now().timestamp();
+            // 时钟卡片是本地生成的，不碰上游 API，每次都实时画；
+            // 其余卡片默认只回上次拉取的那张图，打开/切换页面不会触发 API。
+            if kind != "clock" {
+                if let Some(cache) = read_card_cache(data_dir, kind) {
+                    // 手动刷新也要节流：连点按钮不该把账号打进 B 站/微信读书的风控。
+                    if !force || now - cache.fetched_at < 30 {
+                        let data_url = format!("data:image/png;base64,{}", base64_encode(&cache.png));
+                        return text("application/json; charset=utf-8", json!({
+                            "ok": true, "image": data_url, "demo": cache.demo,
+                            "cached": true, "throttled": force,
+                            "fetched_at": cache.fetched_at,
+                        }).to_string());
+                    }
+                }
+            }
             let mut store = read_store(state_path)?;
             let mut settings: crate::cards::CardSettings = store.get("cards")
                 .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
@@ -671,7 +725,6 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 };
                 demo = data.1;
                 if !demo {
-                    let now = chrono::Local::now().timestamp();
                     let (delta, title) = crate::cards::bili_snapshot_update(&mut cfg, &data.0, now);
                     data.0.delta = delta;
                     data.0.delta_title = title;
@@ -708,12 +761,17 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             };
             match crate::raster::to_png(&scene, &fonts) {
                 Ok(bytes) => {
+                    if kind != "clock" {
+                        write_card_cache(data_dir, kind, &bytes, now, demo);
+                    }
                     let b64 = base64_encode(&bytes);
                     let data_url = format!("data:image/png;base64,{b64}");
                     // 一并把「是不是示例数据」告诉前端：前端不能靠输入框空不空来猜，
                     // Key 已保存但输入框留空时会被误判成 demo。
-                    text("application/json; charset=utf-8",
-                         json!({"ok":true,"image":data_url,"demo":demo}).to_string())
+                    text("application/json; charset=utf-8", json!({
+                        "ok": true, "image": data_url, "demo": demo,
+                        "cached": false, "throttled": false, "fetched_at": now,
+                    }).to_string())
                 }
                 Err(e) => text("application/json; charset=utf-8",
                                json!({"ok":false,"error":format!("{e}")}).to_string()),

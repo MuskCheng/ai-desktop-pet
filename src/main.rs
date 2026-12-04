@@ -1139,6 +1139,20 @@ fn save_store(store: &Store) -> Result<()> {
         // 云端配置由 Web 后台改，和展示配置一样以磁盘为准。
         out.cloud = disk.cloud;
         out.cards = disk.cards;
+        // 卡片设置以磁盘为准，但 last_run / bili_history 是守护运行时写出来的。
+        // 以前整份 cards 被磁盘盖回去，last_run 永远是 0，定时器每次循环都会
+        // 误以为没跑过、反复拉上游 API（正是要防的封 IP 场景）。这里只把这俩
+        // 运行时字段从内存快照取较新的值，其余设置仍然是后台说了算。
+        for (id, cfg) in out.cards.cards.iter_mut() {
+            if let Some(mem) = store.cards.cards.get(id) {
+                if mem.last_run > cfg.last_run {
+                    cfg.last_run = mem.last_run;
+                }
+                if mem.bili_history.len() > cfg.bili_history.len() {
+                    cfg.bili_history = mem.bili_history.clone();
+                }
+            }
+        }
     }
     let tmp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(&out)?;
@@ -4115,6 +4129,8 @@ fn tick_card_source(store: &mut Store) {
         } else {
             cfg.source.clone()
         };
+        // 记到 meta 里：后台预览读的就是这张图，保证和设备看到的一致。
+        let mut card_demo = false;
         let scene = if is_bili {
             // 没配 SESSDATA 就给示例数据，别推一张空白卡上去。
             let mut data = if cfg.sessdata.trim().is_empty() {
@@ -4128,6 +4144,7 @@ fn tick_card_source(store: &mut Store) {
                     }
                 }
             };
+            card_demo = data.1;
             if !data.1 {
                 if let Some(snapshot) = store.cards.cards.get_mut(id) {
                     let (delta, title) = ai_desktop_pet::cards::bili_snapshot_update(
@@ -4156,6 +4173,7 @@ fn tick_card_source(store: &mut Store) {
                     continue;
                 }
             };
+            card_demo = is_demo;
             ai_desktop_pet::cards::reading_scene_at(&reading, style, is_demo, now_s)
         };
         let fonts = match ai_desktop_pet::raster::Fonts::load() {
@@ -4176,6 +4194,14 @@ fn tick_card_source(store: &mut Store) {
         if let Err(e) = std::fs::write(&path, png) {
             eprintln!("[卡片/{id}] 写图片失败：{e}");
             continue;
+        }
+        // 预览缓存的 meta 跟着一起更新，时间就是这次拉取的时刻。
+        let meta = serde_json::json!({"fetched_at": now_s, "demo": card_demo});
+        if let Err(e) = std::fs::write(
+            data_dir().join("out").join(format!("card-{id}.meta.json")),
+            meta.to_string(),
+        ) {
+            eprintln!("[卡片/{id}] 写预览缓存标记失败：{e}");
         }
         if store.cloud.configured() {
             let page = if cfg.page_id.is_empty() { None } else { Some(cfg.page_id.as_str()) };

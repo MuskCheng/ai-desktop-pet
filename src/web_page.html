@@ -455,7 +455,8 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
             <p class="hint">到点自动重新拉取数据、生成卡片，并通过云端 API 推送到下面的目标页——设备忙不忙、有没有 Agent 在跑都不影响，只要守护在跑、电脑没休眠。</p>
             <div class="form-row"><label>目标页</label><input id="card-page" placeholder="1-5，留空临时页"></div>
             <p class="pv-foot">
-              <button onclick="generateCard()">生成并预览</button>
+              <button class="ghost" onclick="generateCard()">显示上次数据</button>
+              <button onclick="generateCard(true)">手动刷新数据</button>
               <button class="ghost" onclick="saveCardSettings()">保存设置</button>
               <button onclick="pushCard()">推送到设备</button>
             </p>
@@ -730,7 +731,9 @@ function cardModeForStyle(style) {
 function onCardStyleChange() {
   // 统计周期由样式决定，不再单独设置：月度统计=最近15天，其余=本周。
   // 示例内容随样式变化：切换样式后立即重新生成预览。
-  if (document.getElementById('card-preview').style.display !== 'none') generateCard();
+  // 换样式只影响下一次生成；想看新样式请点「手动刷新数据」，不自动拉 API。
+  const msg = document.getElementById('card-msg');
+  if (msg) msg.textContent = '样式已切换；点「手动刷新数据」生成新样式的卡片。';
 }
 
 async function openCardCard(kind) {
@@ -745,6 +748,7 @@ async function openCardCard(kind) {
   document.getElementById('card-clock-tip').style.display = (!isReading && !isBili) ? '' : 'none';
   document.getElementById('card-key-tip').style.display = isReading ? '' : 'none';
   await loadCardSettings();
+  // 打开卡片只读上次生成的文件，不碰上游 API；和设备显示保持一致。
   await generateCard();
 }
 function closeCard() { document.getElementById('card-preview').style.display = 'none'; }
@@ -813,18 +817,33 @@ async function saveCardSettings() {
     toast('卡片设置已保存');
   } catch (e) { toast('保存失败：' + (e.message||e), true); }
 }
-async function generateCard() {
+function cardFetchTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('zh-CN', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
+}
+async function generateCard(force) {
   const msg = document.getElementById('card-msg');
-  msg.textContent = '生成中…';
+  msg.textContent = force ? '正在重新拉取数据…' : '正在读取上次数据…';
   try {
+    const payload = readCardSettings();
+    payload.force = !!force;
     const r = await fetch('/api/cards/render', { method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(readCardSettings()) });
+      body:JSON.stringify(payload) });
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || '生成失败');
     document.getElementById('card-img').src = j.image;
-    msg.textContent = j.demo
-      ? '已生成示例数据（未配置微信读书 Key）；填好 Key 后会显示真实数据。'
-      : '已生成；可保存设置或推送到设备';
+    const t = cardFetchTime(j.fetched_at);
+    if (j.throttled) {
+      msg.textContent = `刷新太频繁，请 30 秒后再试；当前仍是 ${t} 的数据。`;
+    } else if (j.cached) {
+      msg.textContent = `显示 ${t} 拉取的数据；要取最新数据请点「手动刷新数据」。`;
+    } else if (j.demo) {
+      msg.textContent = `${t} 生成了示例数据（未配置凭证）；填好 Key / SESSDATA 后点「手动刷新数据」。`;
+    } else {
+      msg.textContent = `已刷新到 ${t} 的数据；点「推送到设备」可同步到墨卡。`;
+    }
   } catch (e) { msg.textContent = '失败：' + (e.message||e); toast('生成失败', true); }
 }
 async function pushCard() {
