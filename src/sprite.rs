@@ -14,8 +14,10 @@ use serde_json::{json, Value};
 /// 可选造型。id 会写进 state.json，改名要同时做旧值迁移。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Skin {
-    /// 8-bit 全栈冒险家：针织尖帽、绿光剑、圆盾、斗篷。
+    /// WorkBuddy 默认：星芽喵 —— 星星耳、头顶小芽、大眼睛与圆手。
     #[default]
+    Sprout,
+    /// 8-bit 全栈冒险家：针织尖帽、绿光剑、圆盾、斗篷。
     Pixel,
     /// 连帽衫里的理财脑：兜帽、算盘、账本。
     Abacus,
@@ -31,6 +33,8 @@ pub enum Skin {
     Doubao,
     /// opencode 专属：显示器脑袋的终端码灵，屏幕里跑着 `>` 与光标。
     Opencode,
+    /// opencode 第二套：耳机机器人 —— 圆头屏幕脸 + 圆手，靠手势表达状态。
+    OpencodeBot,
     /// DSH 专属：蓝发女仆造型的鲸鱼娘。
     Whale,
     /// DSH 第二套：照 dsh-TUI 的像素 logo 画的横向小鲸鱼。
@@ -38,7 +42,8 @@ pub enum Skin {
 }
 
 impl Skin {
-    pub const ALL: [Skin; 10] = [
+    pub const ALL: [Skin; 12] = [
+        Skin::Sprout,
         Skin::Pixel,
         Skin::Abacus,
         Skin::Fortune,
@@ -47,12 +52,14 @@ impl Skin {
         Skin::Latte,
         Skin::Doubao,
         Skin::Opencode,
+        Skin::OpencodeBot,
         Skin::Whale,
         Skin::PixelWhale,
     ];
 
     pub fn id(self) -> &'static str {
         match self {
+            Skin::Sprout => "sprout",
             Skin::Pixel => "pixel",
             Skin::Abacus => "abacus",
             Skin::Fortune => "fortune",
@@ -61,6 +68,7 @@ impl Skin {
             Skin::Latte => "latte",
             Skin::Doubao => "doubao",
             Skin::Opencode => "opencode",
+            Skin::OpencodeBot => "opencode-bot",
             Skin::Whale => "whale",
             Skin::PixelWhale => "pixel-whale",
         }
@@ -68,6 +76,7 @@ impl Skin {
 
     pub fn name(self) -> &'static str {
         match self {
+            Skin::Sprout => "星芽喵",
             Skin::Pixel => "像素喵",
             Skin::Abacus => "金算喵",
             Skin::Fortune => "暴富喵",
@@ -76,6 +85,7 @@ impl Skin {
             Skin::Latte => "拿铁喵",
             Skin::Doubao => "小豆",
             Skin::Opencode => "小码",
+            Skin::OpencodeBot => "码耳",
             Skin::Whale => "鲸鱼娘",
             Skin::PixelWhale => "像素鲸",
         }
@@ -83,6 +93,7 @@ impl Skin {
 
     pub fn desc(self) -> &'static str {
         match self {
+            Skin::Sprout => "星星耳 · 头顶小芽 · 大眼睛与圆手",
             Skin::Pixel => "针织尖帽 · 光剑与圆盾 · 8-bit 冒险家",
             Skin::Abacus => "连帽衫 · 算盘与账本 · 数字敏感型",
             Skin::Fortune => "黑金机能外套 · 大耳机 · 金条与公文包",
@@ -91,6 +102,7 @@ impl Skin {
             Skin::Latte => "针织帽 · 绿围巾与马甲 · 一杯手冲",
             Skin::Doubao => "",
             Skin::Opencode => "",
+            Skin::OpencodeBot => "耳机屏幕脸 · 圆手比划 · opencode 第二套",
             Skin::Whale => "鲸鱼娘 · 蓝发女仆 · 白围裙与鲸尾",
             Skin::PixelWhale => "DSH-TUI 像素鲸 · 横向矮胖 · 白肚皮",
         }
@@ -104,7 +116,7 @@ impl Skin {
     pub fn owner(self) -> &'static str {
         match self {
             Skin::Doubao => "doubao",
-            Skin::Opencode => "opencode",
+            Skin::Opencode | Skin::OpencodeBot => "opencode",
             Skin::Whale | Skin::PixelWhale => "dsh",
             _ => "workbuddy",
         }
@@ -125,11 +137,12 @@ impl Skin {
     pub fn fits(self, source: &str) -> bool {
         match source {
             "doubao" => self == Skin::Doubao,
-            "opencode" => self == Skin::Opencode,
+            "opencode" => matches!(self, Skin::Opencode | Skin::OpencodeBot),
             "dsh" => matches!(self, Skin::Whale | Skin::PixelWhale),
             "workbuddy" => matches!(
                 self,
-                Skin::Pixel
+                Skin::Sprout
+                    | Skin::Pixel
                     | Skin::Abacus
                     | Skin::Fortune
                     | Skin::Astro
@@ -352,6 +365,7 @@ fn visor(g: &mut Grid) {
 /// 身体与头部：同一套造型的所有状态共用，是「同一只猫」的基准。
 fn body(g: &mut Grid, skin: Skin, state: Status) {
     match skin {
+        Skin::Sprout => body_sprout(g),
         Skin::Pixel => body_pixel(g, state),
         Skin::Abacus => body_abacus(g),
         Skin::Fortune => body_fortune(g),
@@ -360,6 +374,7 @@ fn body(g: &mut Grid, skin: Skin, state: Status) {
         Skin::Latte => body_latte(g),
         Skin::Doubao => body_doubao(g),
         Skin::Opencode => body_opencode(g),
+        Skin::OpencodeBot => body_opencode_bot(g),
         Skin::Whale => body_whale(g),
         Skin::PixelWhale => body_pixel_whale(g),
     }
@@ -1159,6 +1174,7 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     };
     let lift = base + anim;
     match skin {
+        Skin::Sprout => arms_sprout(g, state, lift),
         Skin::Pixel => arms_pixel(g, state, lift),
         Skin::Abacus => arms_abacus(g, lift),
         Skin::Fortune => arms_fortune(g, lift),
@@ -1167,6 +1183,7 @@ fn arms(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
         Skin::Latte => arms_latte(g, state, lift),
         Skin::Doubao => arms_doubao(g, lift),
         Skin::Opencode => arms_opencode(g, lift),
+        Skin::OpencodeBot => arms_opencode_bot(g, state, lift),
         Skin::Whale => arms_whale(g, state, phase, lift),
         Skin::PixelWhale => arms_pixel_whale(g, state, phase),
     }
@@ -1436,7 +1453,9 @@ fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     body(g, skin, state);
     match skin {
         Skin::Doubao => face_doubao(g, state, phase),
+        Skin::Sprout => face_sprout(g, state, phase),
         Skin::Opencode => face_opencode(g, state, phase),
+        Skin::OpencodeBot => face_opencode_bot(g, state, phase),
         Skin::Whale => face_whale(g, state, phase),
         Skin::PixelWhale => face_pixel_whale(g, state, phase),
         _ => face(g, state, phase),
@@ -1549,6 +1568,230 @@ pub fn draw_compact(
 pub const SIZE_W: i32 = W;
 pub const SIZE_H: i32 = H;
 
+
+/// 星芽喵：WorkBuddy 的默认形象。
+/// 设计稿强调「大头 + 大眼 + 圆手」，所以这里不用黑面罩那套骨架：
+/// 脸直接画在浅色毛上，星耳和头顶小芽是仅有的两个记忆点，
+/// 其余全部让位给表情和手势——30×40 上多画一件配饰就会糊成一团。
+fn body_sprout(g: &mut Grid) {
+    // 尾巴先落色，位置在身体后面；只画一层，双层在 30×40 上会多出两个元素。
+    g.ellipse(26, 31, 3, 4, DEEP);
+
+    // 身体：外圈深色勾轮廓，内圈浅毛，肚皮留白。
+    g.ellipse(15, 30, 8, 7, DEEP);
+    g.ellipse(15, 30, 7, 6, WHITE);
+    g.rrect(11, 29, 19, 35, 2, LIGHT);
+
+    // 脚掌：只用两坨深色，别学机器猫那种分趾（会显得硬）。
+    g.rrect(10, 35, 14, 38, 1, DEEP);
+    g.rrect(16, 35, 20, 38, 1, DEEP);
+
+    // 头：几乎占满上半张画面，是这只角色的识别点。
+    g.ellipse(15, 15, 12, 11, DEEP);
+    g.ellipse(15, 15, 11, 10, WHITE);
+
+    // 星形耳尖：三角耳 + 十字星光，两个耳朵不对称一点更活泼。
+    g.poly(&[(3, 10), (2, 2), (10, 9)], DEEP);
+    g.poly(&[(20, 9), (28, 2), (27, 10)], DEEP);
+
+    // 耳内浅色，白脸上才看得出是猫耳而不是魔鬼角。
+    g.poly(&[(4, 9), (3, 5), (8, 8)], LIGHT);
+    g.poly(&[(22, 8), (27, 5), (26, 9)], LIGHT);
+    // 头顶小芽：一片叶子 + 一根短茎，别画成两道眉毛。
+    g.rect(14, 3, 15, 6, DEEP);
+    g.rect(15, 2, 18, 4, CLOTH);
+
+}
+
+/// 星芽喵的脸：大圆眼 + 高光，状态变化集中在眼睑、瞳孔和嘴。
+fn face_sprout(g: &mut Grid, state: Status, phase: usize) {
+    let eyes = [10, 19];
+    let blink = phase == 5;
+    for cx in eyes {
+        match state {
+            Status::Done => {
+                // 眯眼笑：两笔上弯的月牙，别画成一整条横线。
+                g.set(cx - 1, 16, DEEP);
+                g.rect(cx, 15, cx + 1, 15, DEEP);
+                g.set(cx + 2, 16, DEEP);
+            }
+            Status::Waiting | Status::Stopped | Status::Unknown => {
+                // 半睁：上眼睑压下来，留一条亮缝。
+                g.rect(cx - 2, 15, cx + 2, 15, DEEP);
+                g.rect(cx - 1, 17, cx + 1, 18, BLACK);
+            }
+            Status::Error => {
+                // 错愕：瞳孔缩小并上移，眼角压一道。
+                g.rrect(cx - 3, 13, cx + 3, 20, 2, DEEP);
+                g.rrect(cx - 2, 14, cx + 2, 19, 1, WHITE);
+                g.rect(cx - 1, 15, cx, 18, BLACK);
+            }
+            _ => {
+                // 工作：竖瞳 + 一点高光，每 6 拍眨一次。
+                g.rrect(cx - 3, 13, cx + 3, 20, 2, DEEP);
+                g.rrect(cx - 2, 14, cx + 2, 19, 1, WHITE);
+                if blink {
+                    g.rect(cx - 2, 16, cx + 2, 16, DEEP);
+                } else {
+                    g.rect(cx - 1, 15, cx, 18, BLACK);
+                }
+            }
+        }
+    }
+    // 小 w 嘴：三点就够，Done 时张成笑口。
+    match state {
+        Status::Done => {
+            g.rect(13, 22, 17, 22, DEEP);
+            g.rect(14, 23, 16, 23, WHITE);
+        }
+        Status::Error => {
+            g.rect(14, 23, 16, 23, DEEP);
+        }
+        _ => {
+            g.set(14, 22, DEEP);
+            g.set(16, 22, DEEP);
+        }
+    }
+}
+
+/// 星芽喵的手：两只圆手与身体之间留一格空隙，缩到设备尺寸才不会连成一块。
+/// 状态靠手的位置说话：托腮、敲打、拍手、抱头。
+fn arms_sprout(g: &mut Grid, state: Status, lift: i32) {
+    let hand = |g: &mut Grid, x: i32, y: i32| g.circle(x, y, 2, CLOTH);
+    match state {
+        Status::Working => {
+            // 左手托腮，右手在身侧敲打（lift 由调用方按动画相位给）。
+            g.rect(6, 19, 8, 27, LIGHT);
+            hand(g, 7, 18);
+            g.rect(21, 27 + lift, 23, 31 + lift, LIGHT);
+            hand(g, 22, 31 + lift);
+        }
+        Status::Waiting => {
+            g.rect(6, 27, 8, 32, LIGHT);
+            hand(g, 7, 33);
+            g.rect(21, 27, 23, 32, LIGHT);
+            hand(g, 22, 33);
+        }
+        Status::Done => {
+            // 拍手：两只手举到胸前靠拢。
+            g.rect(7, 21, 9, 28, LIGHT);
+            g.rect(20, 21, 22, 28, LIGHT);
+            hand(g, 12, 22);
+            hand(g, 17, 22);
+            sparkle(g, 26, 12);
+        }
+        Status::Error => {
+            hand(g, 8, 9);
+            hand(g, 21, 9);
+        }
+        _ => {
+            hand(g, 7, 31);
+            hand(g, 22, 31);
+        }
+    }
+}
+
+/// 码耳：opencode 的第二套形象，圆头耳机 + 屏幕脸 + 圆手。
+/// 和「小码」的方块显示器脑袋区分开：这只更圆、更软，表情全在屏幕上，
+/// 手是两只真正的圆手，用来做挥手、思考、点赞这些动作。
+fn body_opencode_bot(g: &mut Grid) {
+    // 天线：头顶一颗小球，是这只角色的第二个记忆点（第一个是耳机）。
+    g.rect(14, 0, 15, 4, DEEP);
+    g.circle(14, 0, 1, DEEP);
+
+    // 身体比头小一圈，重心下沉。
+    g.ellipse(15, 31, 7, 6, DEEP);
+    g.ellipse(15, 31, 6, 5, LIGHT);
+    g.rect(12, 34, 18, 35, METAL);
+    g.rect(11, 36, 14, 38, DEEP);
+    g.rect(16, 36, 19, 38, DEEP);
+
+    // 大圆头。
+    g.ellipse(15, 14, 11, 10, DEEP);
+    g.ellipse(15, 14, 10, 9, LIGHT);
+
+    // 两侧耳罩：深色外框 + 中灰内衬，别用纯黑一坨。
+    g.rrect(1, 10, 5, 20, 2, DEEP);
+    g.rrect(25, 10, 29, 20, 2, DEEP);
+    g.rect(2, 12, 4, 18, METAL);
+    g.rect(26, 12, 28, 18, METAL);
+
+    // 屏幕脸：深色底，表情用亮灰画上去。
+    g.rrect(7, 9, 23, 20, 3, DEEP);
+    g.rrect(8, 10, 22, 19, 2, CLOTH);
+}
+
+/// 码耳的脸：屏幕里画终端符号，状态一眼能读。
+fn face_opencode_bot(g: &mut Grid, state: Status, phase: usize) {
+    let dim = if phase == 5 { LIGHT } else { WHITE };
+    match state {
+        Status::Working => {
+            // `>` 提示符 + 光标：五点撑开，三点在设备尺寸上会糊成一小撮白点。
+            g.set(10, 12, dim);
+            g.set(11, 13, dim);
+            g.set(12, 14, dim);
+            g.set(11, 15, dim);
+            g.set(10, 16, dim);
+            g.rect(15, 14, 17, 14, dim);
+        }
+        Status::Waiting => {
+            g.set(12, 14, dim);
+            g.set(15, 14, dim);
+            g.set(18, 14, dim);
+        }
+        Status::Done => {
+            // 对勾：右短左长，别画成叉。
+            g.set(12, 15, dim);
+            g.set(13, 16, dim);
+            g.rect(14, 14, 18, 14, dim);
+        }
+        Status::Error => {
+            g.rect(14, 12, 15, 16, dim);
+            g.set(14, 18, dim);
+        }
+        _ => {
+            g.rect(12, 14, 18, 14, dim);
+        }
+    }
+}
+
+/// 码耳的手：圆手 + 短臂，和身体之间留空隙。
+fn arms_opencode_bot(g: &mut Grid, state: Status, lift: i32) {
+    let hand = |g: &mut Grid, x: i32, y: i32| g.circle(x, y, 2, DEEP);
+    match state {
+        Status::Working => {
+            // 左手敲键盘，右手托着下巴想事情。
+            g.rect(6, 27 + lift, 8, 31 + lift, LIGHT);
+            hand(g, 7, 31 + lift);
+            g.rect(21, 19, 23, 27, LIGHT);
+            hand(g, 22, 18);
+        }
+        Status::Waiting => {
+            g.rect(6, 27, 8, 32, LIGHT);
+            hand(g, 7, 33);
+            g.rect(21, 27, 23, 32, LIGHT);
+            hand(g, 22, 33);
+        }
+        Status::Done => {
+            // 双手竖大拇指：举到胸前的小圆手 + 一道亮色拇指。
+            g.rect(6, 24, 8, 29, LIGHT);
+            g.rect(21, 24, 23, 29, LIGHT);
+            hand(g, 7, 22);
+            hand(g, 22, 22);
+            g.rect(7, 19, 7, 21, WHITE);
+            g.rect(22, 19, 22, 21, WHITE);
+        }
+        Status::Error => {
+            hand(g, 7, 10);
+            hand(g, 22, 10);
+        }
+        _ => {
+            hand(g, 7, 31);
+            hand(g, 22, 31);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1656,34 +1899,41 @@ mod tests {
         assert_eq!(Skin::parse(""), None);
     }
 
-    /// 造型归属：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，
-    /// 两套鲸鱼归 DSH。这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
+    /// 造型归属：七只猫（含默认星芽喵）归 WorkBuddy，小豆归豆包，
+    /// 小码与码耳归 opencode，两套鲸鱼归 DSH。这条规则同时管着 Web 后台的可选项、API 校验和长按切换。
     #[test]
     fn skin_ownership_splits_by_agent() {
         assert_eq!(Skin::Doubao.owner(), "doubao");
         assert_eq!(Skin::Opencode.owner(), "opencode");
+        assert_eq!(Skin::OpencodeBot.owner(), "opencode");
+        assert_eq!(Skin::Sprout.owner(), "workbuddy");
         assert_eq!(Skin::Whale.owner(), "dsh");
         assert_eq!(Skin::PixelWhale.owner(), "dsh");
         for s in Skin::ALL.iter().filter(|s| {
-            !matches!(**s, Skin::Doubao | Skin::Opencode | Skin::Whale | Skin::PixelWhale)
+            !matches!(**s, Skin::Doubao | Skin::Opencode | Skin::OpencodeBot | Skin::Whale | Skin::PixelWhale)
         }) {
             assert_eq!(s.owner(), "workbuddy");
         }
         assert_eq!(Skin::for_agent("doubao"), vec![Skin::Doubao]);
-        assert_eq!(Skin::for_agent("opencode"), vec![Skin::Opencode]);
+        assert_eq!(Skin::for_agent("opencode"), vec![Skin::Opencode, Skin::OpencodeBot]);
         assert_eq!(Skin::for_agent("dsh"), vec![Skin::Whale, Skin::PixelWhale]);
         let cats = Skin::for_agent("workbuddy");
-        assert_eq!(cats.len(), 6, "WorkBuddy 有六套猫");
+        assert_eq!(cats.len(), 7, "WorkBuddy 有七套猫");
+        assert_eq!(cats[0], Skin::Sprout, "星芽喵是默认形象");
+        assert_eq!(Skin::default(), Skin::Sprout);
         assert!(!cats.contains(&Skin::Doubao), "人形造型不能混进猫的循环");
         assert!(!cats.contains(&Skin::Opencode), "小码不能混进猫的循环");
+        assert!(!cats.contains(&Skin::OpencodeBot), "码耳不能混进猫的循环");
         assert!(!cats.contains(&Skin::Whale), "小鲸鱼不能混进猫的循环");
         assert!(!cats.contains(&Skin::PixelWhale), "像素鲸不能混进猫的循环");
         assert!(Skin::Doubao.fits("doubao") && !Skin::Doubao.fits("workbuddy"));
         assert!(Skin::Opencode.fits("opencode") && !Skin::Opencode.fits("workbuddy"));
+        assert!(Skin::OpencodeBot.fits("opencode") && !Skin::OpencodeBot.fits("workbuddy"));
         assert!(Skin::Whale.fits("dsh") && !Skin::Whale.fits("workbuddy"));
         assert!(Skin::PixelWhale.fits("dsh") && !Skin::PixelWhale.fits("workbuddy"));
         assert!(!Skin::Whale.fits("doubao") && !Skin::Whale.fits("opencode"));
         assert!(!Skin::PixelWhale.fits("doubao") && !Skin::PixelWhale.fits("opencode"));
+        assert!(!Skin::OpencodeBot.fits("doubao") && !Skin::OpencodeBot.fits("dsh"));
         // 还不知道的 Agent 不做限制，免得新来源一上来就没有造型可用。
         assert_eq!(Skin::for_agent("future").len(), Skin::ALL.len());
     }

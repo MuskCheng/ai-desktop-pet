@@ -5177,17 +5177,17 @@ mod tests {
         // 长按一下换一只，走到头绕回去，正反两个方向都要对。
         assert_eq!(step_skin(Skin::Pixel, 1), Skin::Abacus);
         assert_eq!(step_skin(Skin::Lens, 1), Skin::Latte);
-        // 豆包芽不在 WorkBuddy 的循环里：绕回第一只，而不是切成人形。
-        assert_eq!(step_skin(Skin::Latte, 1), Skin::Pixel);
-        assert_eq!(step_skin(Skin::Pixel, -1), Skin::Latte);
+        // 豆包芽不在 WorkBuddy 的循环里：绕回第一只（星芽喵），而不是切成人形。
+        assert_eq!(step_skin(Skin::Latte, 1), Skin::Sprout);
+        assert_eq!(step_skin(Skin::Sprout, -1), Skin::Latte);
         // 就算当前存的是豆包芽（手工改过配置），也回到 WorkBuddy 的第一只。
-        assert_eq!(step_skin(Skin::Doubao, 1), Skin::Pixel);
+        assert_eq!(step_skin(Skin::Doubao, 1), Skin::Sprout);
         // 按满一轮回到原样，不会越界 panic（造型数量以可选项为准）。
-        let mut s = Skin::Pixel;
+        let mut s = Skin::Sprout;
         for _ in 0..Skin::for_agent("workbuddy").len() {
             s = step_skin(s, 1);
         }
-        assert_eq!(s, Skin::Pixel);
+        assert_eq!(s, Skin::Sprout);
     }
 
     #[test]
@@ -5204,13 +5204,13 @@ mod tests {
     }
 
     #[test]
-    fn old_state_without_skin_defaults_to_pixel() {
-        // v0.1.6 及更早的 state.json 没有 pet_skin：升级后必须还是像素喵。
+    fn old_state_without_skin_defaults_to_sprout() {
+        // 没有 pet_skin 的 state.json 用新默认形象：星芽喵。
         let old = r#"{"model":{"settings":{"follow_enabled":true,"animation":true,
             "stale_minutes":15,"sound_enabled":true,"volume":90}},
             "target":"192.168.50.123","format":"gray16"}"#;
         let store: Store = serde_json::from_str(old).unwrap();
-        assert_eq!(store.model.settings.pet_skin, "pixel");
+        assert_eq!(store.model.settings.pet_skin, "sprout");
         assert_eq!(store.target.as_deref(), Some("192.168.50.123"));
         assert!(!store.skin_explicit);
     }

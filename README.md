@@ -3,7 +3,7 @@
 **把四只 AI 的工作状态，放到桌角那块 400×300 的墨水屏上。**
 WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏不轮播——抬头就知道谁在干活、谁在等你、谁做完了。
 
-`Windows 10 / 11 x64` · `v0.9.3` · `MIT` · 单文件 10.4 MB，无需 .NET / VC++ / Rust 运行时
+`Windows 10 / 11 x64` · `v0.9.4` · `MIT` · 单文件 10.4 MB，无需 .NET / VC++ / Rust 运行时
 
 <p align="center">
   <img src="docs/three-agents.png" width="480" alt="三只 Agent 同屏示例">
@@ -24,7 +24,7 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 | **推送中心** | 待办 / 文本 / 图片卡片。图片有微信读书、B 站数据、时钟待办三种，本地生成 400×300 PNG 可预览。 |
 | **语音输入** | 按住设备确认键说话，本机 whisper 转写，两次确认后发送；音频不出本机。 |
 | **翻页看总结** | 完成后把 AI 最后那段结论推到设备，↑↓ 翻页读完，不用切回电脑。 |
-| **十套造型** | 一只 Agent 一套自己的形象，不复用：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，两套鲸鱼归 DSH。 |
+| **十二套造型** | 一只 Agent 一套自己的形象，不复用：七只猫归 WorkBuddy（默认星芽喵），小豆归豆包，小码与码耳归 opencode，两套鲸鱼归 DSH。 |
 | **双通道推送** | 本机直连设备；配了极趣云 API Key 就同时走云端，不用选通道。 |
 
 每一项的细节（状态怎么推导、按键表、占用策略、卡片统计口径）都在 **[USAGE.md](USAGE.md)**。
@@ -35,7 +35,7 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 
 | 你是 | 怎么做 | 大概耗时 |
 | --- | --- | --- |
-| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.3-windows-x64.exe`，**双击** | 1 分钟 |
+| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.4-windows-x64.exe`，**双击** | 1 分钟 |
 | **想从源码起** | `git clone` 后跑 `scripts\install.ps1 -Auto`（缺工具链会自己装） | 3–8 分钟 |
 | **交给 AI** | 让它读仓库根目录的 [AGENTS.md](AGENTS.md)，跑同一条命令 | 同上 |
 
@@ -106,11 +106,11 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
   <img src="docs/skin-whale.png" width="240" alt="鲸鱼娘">
 </p>
 
-<p align="center"><sub>像素喵（WorkBuddy 默认） · 小豆（豆包） · 小码（opencode） · 鲸鱼娘（DSH）</sub></p>
+<p align="center"><sub>像素喵（WorkBuddy 图鉴之一，默认已改为星芽喵） · 小豆（豆包） · 小码（opencode） · 鲸鱼娘（DSH）</sub></p>
 
-全部十套在 [`docs/`](docs/) 里，文件名 `skin-<id>.png`：`pixel` `abacus` `fortune` `astro` `lens` `latte`
-（六只猫，WorkBuddy）、`doubao`、`opencode`、`whale`、`pixel-whale`。
-设备上长按上/下在六只猫之间循环，其它造型在后台改。
+全部十二套在 [`docs/`](docs/) 里，文件名 `skin-<id>.png`：`sprout` `pixel` `abacus` `fortune` `astro` `lens` `latte`
+（七只猫，WorkBuddy）、`doubao`、`opencode`、`opencode-bot`、`whale`、`pixel-whale`。
+设备上长按上/下在七只猫之间循环，其它造型在后台改。
 
 **一条规矩**：一只 Agent 一套自己的形象，新接 Agent 就照它的官方图标画，不凭空加耳朵或道具——
 加了就都读成「又一只猫」，反而认不出是谁。

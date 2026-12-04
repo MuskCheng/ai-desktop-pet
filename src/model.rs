@@ -200,7 +200,8 @@ fn default_true() -> bool {
 }
 
 fn default_pet_skin() -> String {
-    "pixel".into()
+    // 星芽喵是 WorkBuddy 的新默认形象（2026-12-04）。
+    "sprout".into()
 }
 
 fn default_hide_minutes() -> u32 {
