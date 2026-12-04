@@ -135,6 +135,8 @@ h2 .tip{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px;ma
 .skin span{display:block;font-size:11.5px;color:var(--mid);margin-top:3px;line-height:1.25;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .skin:hover{border-color:var(--hover);transform:translateY(-2px);box-shadow:var(--shadow)}
+.agent-head{cursor:grab}
+.skin{cursor:grab}
 .skin.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:var(--shadow2)}
 .skin.on::after{content:"✓";position:absolute;top:4px;right:7px;color:var(--accent);font-size:11px;font-weight:800}
 .skin.on span{color:var(--ink);font-weight:700}
@@ -485,7 +487,7 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 <div id="view-agents" class="view">
 <div class="stack">
   <section class="card">
-    <h2>Agent 外观<span class="tip">每只 Agent 一套形象：六只猫归 WorkBuddy，小豆归豆包，小码归 opencode，两套鲸鱼归 DeepSeek Harness</span></h2>
+    <h2>Agent 外观<span class="tip">每只 Agent 一套形象；拖拽分组可改顺序，拖拽卡片可改皮肤顺序</span></h2>
     <div id="agents"></div>
   </section>
   <div class="cols2">
@@ -1046,9 +1048,12 @@ async function refreshStatus() {
   try {
     const a = await fetch('/api/agents');
     const j = await a.json();
+    agentRank = j.order || Object.keys(j.agents || {});
     const box = document.getElementById('agent-status');
     box.innerHTML = '';
-    Object.entries(j.agents || {}).forEach(([k, v]) => {
+    agentRank.forEach(k => {
+      const v = (j.agents || {})[k];
+      if (!v) return;
       const rt = v.runtime || {};
       const detail = rt.detail || rt.title || '';
       const row = document.createElement('div');
@@ -1072,6 +1077,18 @@ async function refreshStatus() {
 
 /* 某只 Agent 能选的造型：后端按 fits() 给出 agents 清单，
    豆包只有小豆，WorkBuddy 与 opencode 是其余六套。 */
+// 总览里 /api/agents 已经按使用权重排好；外观页没有这个数据时沿用同一顺序。
+let agentRank = [];
+let dragAgent = null;
+let dragSkin = null;
+let suppressClick = false;
+
+function orderedAgentIds() {
+  const manual = cfg.agent_order || [];
+  const source = manual.length ? manual : (agentRank.length ? agentRank : AGENTS.map(x => x[0]));
+  return source.filter(s => AGENTS.some(a => a[0] === s));
+}
+
 function skinsFor(src) {
   const fit = skins.filter(k => (k.agents || []).includes(src));
   if (fit.length) return fit;
@@ -1082,12 +1099,20 @@ function skinsFor(src) {
 function renderAgents() {
   const box = document.getElementById('agents');
   box.innerHTML = '';
-  for (const [src, fallback] of AGENTS) {
-    const a = (cfg.agents && cfg.agents[src]) || {name: fallback, skin: '', enabled: true};
-    const list = skinsFor(src);
+  for (const src of orderedAgentIds()) {
+    const fallback = (AGENTS.find(x => x[0] === src) || [src, src])[1];
+    const a = (cfg.agents && cfg.agents[src]) || {name: fallback, skin: '', enabled: true, skin_order: []};
+    let list = skinsFor(src);
+    const skinOrder = a.skin_order || [];
+    if (skinOrder.length) {
+      list = list.slice().sort((x, y) => {
+        const ix = skinOrder.indexOf(x.id), iy = skinOrder.indexOf(y.id);
+        return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy);
+      });
+    }
     const pick = list.some(k => k.id === a.skin) ? a.skin : (list[0] ? list[0].id : '');
     const cards = list.map(k =>
-      '<div class="skin' + (k.id === pick ? ' on' : '') + '" data-src="' + src + '" data-id="' + k.id + '">' +
+      '<div class="skin' + (k.id === pick ? ' on' : '') + '" data-src="' + src + '" data-id="' + k.id + '" draggable="true">' +
         '<img src="/skin/' + k.id + '.png" alt="' + esc(k.name) + '" loading="lazy">' +
         '<span>' + esc(k.name) + '</span></div>').join('');
     // 说明文字只在有内容时出现：豆包这套用户只要名字，右侧那两行全去掉。
@@ -1095,6 +1120,8 @@ function renderAgents() {
     const note = sole ? '<div class="solo-note"><b>' + esc(sole) + '</b></div>' : '';
     const el = document.createElement('div');
     el.className = 'agent agent-' + src;
+    el.dataset.src = src;
+    el.draggable = true;
     el.innerHTML =
       '<div class="agent-head">' +
         '<input type="text" id="a-' + src + '-name" value="' + esc(a.name) + '" maxlength="20">' +
@@ -1105,13 +1132,58 @@ function renderAgents() {
       '<div class="skins' + (list.length === 1 ? ' single' : '') + '">' + cards + note + '</div>';
     box.appendChild(el);
   }
+  box.querySelectorAll('.agent').forEach(el => {
+    el.ondragstart = e => {
+      if (dragSkin) return;
+      dragAgent = el.dataset.src;
+      e.dataTransfer.effectAllowed = 'move';
+    };
+    el.ondragover = e => { e.preventDefault(); };
+    el.ondrop = e => {
+      e.preventDefault();
+      const target = el.dataset.src;
+      if (!dragAgent || dragAgent === target) { dragAgent = null; return; }
+      const order = orderedAgentIds().filter(s => s !== dragAgent);
+      order.splice(order.indexOf(target), 0, dragAgent);
+      cfg.agent_order = order;
+      dragAgent = null;
+      renderAgents();
+      save();
+    };
+    el.ondragend = () => { dragAgent = null; };
+  });
   box.querySelectorAll('.skin').forEach(node => {
     node.onclick = () => {
+      if (suppressClick) { suppressClick = false; return; }
       const src = node.dataset.src;
       box.querySelectorAll('.skin[data-src="' + src + '"]')
          .forEach(n => n.classList.toggle('on', n === node));
       scheduleSave();
     };
+    node.ondragstart = e => {
+      e.stopPropagation();
+      dragSkin = {src: node.dataset.src, id: node.dataset.id};
+      dragAgent = null;
+      e.dataTransfer.effectAllowed = 'move';
+    };
+    node.ondragover = e => { e.preventDefault(); e.stopPropagation(); };
+    node.ondrop = e => {
+      e.preventDefault(); e.stopPropagation();
+      if (!dragSkin || dragSkin.src !== node.dataset.src) return;
+      const src = node.dataset.src, target = node.dataset.id;
+      if (dragSkin.id !== target) {
+        const order = skinsFor(src).map(k => k.id).filter(id => id !== dragSkin.id);
+        order.splice(order.indexOf(target), 0, dragSkin.id);
+        if (!cfg.agents) cfg.agents = {};
+        if (!cfg.agents[src]) cfg.agents[src] = {name: src, skin: '', enabled: true};
+        cfg.agents[src].skin_order = order;
+      }
+      dragSkin = null;
+      suppressClick = true;
+      renderAgents();
+      save();
+    };
+    node.ondragend = () => { dragSkin = null; suppressClick = true; };
   });
   box.querySelectorAll('.agent-head input').forEach(n => n.addEventListener('change', scheduleSave));
 }
@@ -1149,12 +1221,14 @@ function render() { renderAgents(); renderFields(); renderLabels(); renderOther(
 
 function collect() {
   const out = {agents: {}, fields: {}, labels: {}};
+  out.agent_order = Array.from(document.querySelectorAll('#agents .agent')).map(el => el.dataset.src);
   for (const [src] of AGENTS) {
     const on = document.querySelector('.skin[data-src="' + src + '"].on');
     out.agents[src] = {
       name: document.getElementById('a-' + src + '-name').value,
       enabled: document.getElementById('a-' + src + '-enabled').checked,
-      skin: on ? on.dataset.id : (skinsFor(src)[0] || {}).id
+      skin: on ? on.dataset.id : (skinsFor(src)[0] || {}).id,
+      skin_order: Array.from(document.querySelectorAll('.skin[data-src="' + src + '"]')).map(n => n.dataset.id)
     };
   }
   for (const k of Object.keys(FIELD_LABELS)) out.fields[k] = document.getElementById('f-' + k).checked;

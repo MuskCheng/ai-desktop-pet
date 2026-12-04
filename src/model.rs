@@ -124,6 +124,9 @@ pub struct AgentProfile {
     pub skin: String,
     /// 是否参与同屏显示。关掉后该 Agent 的任务仍进模型，只是不上屏。
     pub enabled: bool,
+    /// 用户在外观页拖拽出来的皮肤顺序。空表示按图鉴默认顺序。
+    #[serde(default)]
+    pub skin_order: Vec<String>,
 }
 
 impl Default for AgentProfile {
@@ -132,6 +135,7 @@ impl Default for AgentProfile {
             name: String::new(),
             skin: default_pet_skin(),
             enabled: true,
+            skin_order: Vec::new(),
         }
     }
 }
@@ -182,6 +186,9 @@ pub struct Settings {
     /// 每个 Agent 的外显配置。空 map 表示沿用内置默认。
     #[serde(default)]
     pub agents: std::collections::BTreeMap<String, AgentProfile>,
+    /// 用户在「Agent 与外观」页拖拽出来的顺序。空表示按使用权重自动排。
+    #[serde(default)]
+    pub agent_order: Vec<String>,
     /// 状态文案覆盖。
     #[serde(default)]
     pub labels: LabelOverrides,
@@ -224,6 +231,7 @@ pub fn default_agent_profile(source: &str) -> AgentProfile {
         name: name.into(),
         skin: skin.into(),
         enabled: true,
+        skin_order: Vec::new(),
     }
 }
 
@@ -238,6 +246,7 @@ impl Default for Settings {
             pet_skin: default_pet_skin(),
             summary_enabled: true,
             agents: std::collections::BTreeMap::new(),
+            agent_order: Vec::new(),
             labels: std::collections::BTreeMap::new(),
             fields: FieldFlags::default(),
             agent_hide_minutes: default_hide_minutes(),

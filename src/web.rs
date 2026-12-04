@@ -31,6 +31,8 @@ pub struct ConfigPatch {
     pub labels: Option<Value>,
     /// 某个 Agent 多久没动作就从同屏撤掉（分钟，0 = 不隐藏）。
     pub agent_hide_minutes: Option<u32>,
+    /// 外观页拖拽出来的 Agent 顺序；空 = 按使用权重自动排。
+    pub agent_order: Option<Vec<String>>,
 }
 
 fn apply_patch(settings: &mut Settings, patch: ConfigPatch) -> Result<()> {
@@ -73,6 +75,11 @@ fn apply_patch(settings: &mut Settings, patch: ConfigPatch) -> Result<()> {
     }
     if let Some(v) = patch.agent_hide_minutes {
         settings.agent_hide_minutes = v.min(180);
+    }
+    if let Some(v) = patch.agent_order {
+        settings.agent_order = v.into_iter()
+            .filter(|s| ["workbuddy", "doubao", "opencode", "dsh"].contains(&s.as_str()))
+            .collect();
     }
     if let Some(v) = patch.labels {
         let map: serde_json::Map<String, Value> = serde_json::from_value(v)
@@ -157,6 +164,57 @@ fn unix_now() -> i64 {
 /// 只读 `state.json` 里缓存的记录，不触发扫描。`age` 是距最新记录的秒数，
 /// 前端用它显示「几秒前」。终态超过 10 分钟按空闲算，免得把昨天那条完成
 /// 记录挂在今天的「当前状态」里。
+/// 最近 30 天的「常用程度」排序：活跃天数（有效使用时间）与任务次数各占 50%。
+/// 任务里没有开始/结束时间，只有最后更新时间，所以拿「有任务的自然日数」当
+/// 使用时间——连着用十天比一天用十次更常用，这正是权重想表达的。
+/// 次数按 task_id 去重，同一任务的多帧状态不会把计数刷高。
+pub fn agent_usage_order(model: &crate::model::Model, now: i64) -> Vec<String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    const SOURCES: [&str; 4] = ["workbuddy", "doubao", "opencode", "dsh"];
+    const WINDOW: i64 = 30 * 86400;
+    let mut stats: BTreeMap<String, (BTreeSet<i64>, BTreeSet<String>)> = BTreeMap::new();
+    for s in SOURCES {
+        stats.insert(s.into(), (BTreeSet::new(), BTreeSet::new()));
+    }
+    for t in &model.tasks {
+        if now.saturating_sub(t.updated_at) > WINDOW {
+            continue;
+        }
+        if let Some((days, ids)) = stats.get_mut(&t.source) {
+            days.insert(t.updated_at.div_euclid(86400));
+            ids.insert(t.event.task_id.clone());
+        }
+    }
+    let max_days = stats.values().fold(1.0_f64, |m, (d, _)| m.max(d.len() as f64));
+    let max_ids = stats.values().fold(1.0_f64, |m, (_, i)| m.max(i.len() as f64));
+    let mut ranked: Vec<(String, f64)> = stats.into_iter().map(|(s, (d, i))| {
+        let score = 0.5 * d.len() as f64 / max_days + 0.5 * i.len() as f64 / max_ids;
+        (s, score)
+    }).collect();
+    ranked.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| {
+            let pos = |s: &str| SOURCES.iter().position(|x| *x == s).unwrap_or(99);
+            pos(&a.0).cmp(&pos(&b.0))
+        })
+    });
+    ranked.into_iter().map(|(s, _)| s).collect()
+}
+
+/// 用户拖拽过的顺序优先；没拖过的 Agent 按使用权重补在后面。
+fn ordered_sources(settings: &crate::model::Settings, model: &crate::model::Model, now: i64) -> Vec<String> {
+    const SOURCES: [&str; 4] = ["workbuddy", "doubao", "opencode", "dsh"];
+    let mut out: Vec<String> = settings.agent_order.iter()
+        .filter(|s| SOURCES.contains(&s.as_str())).cloned().collect();
+    let mut seen = out.clone();
+    for s in agent_usage_order(model, now) {
+        if !seen.contains(&s) {
+            out.push(s.clone());
+            seen.push(s);
+        }
+    }
+    out
+}
+
 fn agent_runtime(model: &crate::model::Model, source: &str, now: i64) -> serde_json::Value {
     let idle = || json!({"status":"idle","label":"空闲","title":"","detail":"","age":null,"active":false});
     let Some(t) = model
@@ -439,16 +497,19 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
             let now = unix_now();
+            // serde_json 的 Map 默认按 key 排序，光靠对象插入顺序前端会拿到字母序；
+            // 显式下发 order 数组，后台与外观页都按它排。
+            let order = ordered_sources(&settings, &model, now);
             let mut agents = json!({});
-            for source in ["workbuddy", "doubao", "opencode", "dsh"] {
+            for source in &order {
                 let p = settings.agent(source);
                 agents[source] = json!({
                     "name": p.name, "skin": p.skin, "enabled": p.enabled,
-                    "runtime": agent_runtime(&model, source, now),
+                    "runtime": agent_runtime(&model, &source, now),
                 });
             }
             text("application/json; charset=utf-8",
-                 json!({"agents": agents, "fields": settings.fields, "labels": settings.labels}).to_string())
+                 json!({"agents": agents, "order": order, "fields": settings.fields, "labels": settings.labels}).to_string())
         }
         ("GET", "/api/cloud") => {
             let store = read_store(state_path)?;
@@ -892,6 +953,51 @@ const FAVICON: &[u8] = include_bytes!("../docs/favicon.png");
 
 #[cfg(test)]
 mod tests {
+    /// 活跃天数与任务次数各占 50%：天数多、次数少的那只应该排在
+    /// 天数少、次数多的那只前面，不能只看其中一项。
+    #[test]
+    fn agent_usage_order_weights_days_and_count_equally() {
+        use crate::model::{Event, Model, Status, Task};
+        let now = 1_800_000_000_i64;
+        let day = 86_400_i64;
+        let push = |m: &mut Model, source: &str, id: &str, at: i64| {
+            m.tasks.push(Task {
+                event: Event {
+                    task_id: id.into(), thread_id: None, seq: 0, status: Status::Done,
+                    title: String::new(), detail: String::new(), agent: source.into(),
+                    summary: String::new(),
+                },
+                source: source.into(), updated_at: at, stale: false,
+            });
+        };
+        let mut m = Model::default();
+        // workbuddy：10 天 20 次 → 1.0
+        for d in 0..10 {
+            for j in 0..2 {
+                push(&mut m, "workbuddy", &format!("w{d}-{j}"), now - d * day);
+            }
+        }
+        // opencode：8 天 10 次 → 0.5*0.8 + 0.5*0.5 = 0.65
+        for d in 0..8 {
+            push(&mut m, "opencode", &format!("o{d}"), now - d * day);
+        }
+        // dsh：2 天 20 次 → 0.5*0.2 + 0.5*1 = 0.6
+        for d in 0..2 {
+            for j in 0..10 {
+                push(&mut m, "dsh", &format!("s{d}-{j}"), now - d * day);
+            }
+        }
+        let order = agent_usage_order(&m, now);
+        assert_eq!(&order[0], "workbuddy", "{order:?}");
+        assert_eq!(&order[1], "opencode", "活跃天数应该顶过次数：{order:?}");
+        assert_eq!(&order[2], "dsh", "{order:?}");
+        // 超过 30 天的旧任务不算数。
+        let mut old = Model::default();
+        push(&mut old, "dsh", "old", now - 31 * day);
+        let order = agent_usage_order(&old, now);
+        assert_eq!(order[0], "workbuddy", "同分时按内置顺序，旧任务不该影响：{order:?}");
+    }
+
     use super::*;
 
     /// 卡片设置接口必须能带 query 访问：`handle` 早已把 `?kind=` 切掉，
@@ -1069,6 +1175,7 @@ mod tests {
             name: "豆包工作".into(),
             skin: "pixel".into(),
             enabled: true,
+            skin_order: Vec::new(),
         });
         assert_eq!(s.agent("doubao").skin, "doubao");
         assert_eq!(s.agent("doubao").name, "豆包工作", "只纠皮肤，名字保持用户设置");
