@@ -1580,6 +1580,44 @@ fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     }
 }
 
+/// 设计稿原图（从 `pet-design/*-ink.png` 抠出、二值化、白底居中到 120×160）。
+///
+/// 这两张是专门为墨水屏画的纯线条稿：93% 是留白、只有细线是黑，
+/// 1-bit 显示时不需要抖动也不会糊——这正是「用设计稿本身」的意义。
+/// 代码重画的点阵无论多细，灰阶填充在 1-bit 下都会变成网点，比不上原稿。
+///
+/// 设计稿只有「微笑托腮」一个姿态；其余五种状态都在原图上只改眼睛和嘴
+/// 补画出来，身体、耳朵、手、尾巴保持设计稿原样，所以画风统一。
+fn design_image(skin: Skin, state: Status) -> Option<&'static str> {
+    let key = match state {
+        Status::Working => "working",
+        Status::Waiting => "waiting",
+        Status::Done => "done",
+        Status::Error => "error",
+        Status::Stopped | Status::Interrupted => "stopped",
+        Status::Unknown => "unknown",
+    };
+    match skin {
+        Skin::Sprout => Some(match key {
+            "waiting" => include_str!("../assets/sprout-waiting.b64"),
+            "done" => include_str!("../assets/sprout-done.b64"),
+            "error" => include_str!("../assets/sprout-error.b64"),
+            "stopped" => include_str!("../assets/sprout-stopped.b64"),
+            "unknown" => include_str!("../assets/sprout-unknown.b64"),
+            _ => include_str!("../assets/sprout-working.b64"),
+        }),
+        Skin::OpencodeBot => Some(match key {
+            "waiting" => include_str!("../assets/opencode-bot-waiting.b64"),
+            "done" => include_str!("../assets/opencode-bot-done.b64"),
+            "error" => include_str!("../assets/opencode-bot-error.b64"),
+            "stopped" => include_str!("../assets/opencode-bot-stopped.b64"),
+            "unknown" => include_str!("../assets/opencode-bot-unknown.b64"),
+            _ => include_str!("../assets/opencode-bot-working.b64"),
+        }),
+        _ => None,
+    }
+}
+
 /// 精细造型用 120×160 网格重画。目前只有两张新设计稿走了这条路：
 /// 星芽喵（WorkBuddy 默认）和码耳（opencode 第二套）。其余造型沿用 30×40。
 fn paint_fine(g: &mut FineGrid, skin: Skin, state: Status, phase: usize) -> bool {
@@ -1603,7 +1641,9 @@ fn paint_fine(g: &mut FineGrid, skin: Skin, state: Status, phase: usize) -> bool
 
 /// 把当前造型与状态的宠物画进场景元素。
 ///
-/// p≥4 的大图里，两张精细造型走 120×160 网格；其余造型和小尺寸仍走 30×40。
+/// p≥4 的大图里，两张精细造型直接用设计稿原图（纯线条，1-bit 无损）；
+/// 设计稿只有工作姿态，所以状态差异靠头顶符号表达。其余造型和小尺寸
+/// 仍走 30×40 点阵。
 pub fn draw(
     e: &mut Vec<Value>,
     ox: i32,
@@ -1615,6 +1655,21 @@ pub fn draw(
 ) {
     let state = state.unwrap_or(Status::Unknown);
     if p >= 4 {
+        if let Some(b64) = design_image(skin, state) {
+            // 设计稿原图：sharp 模式做最近邻缩放 + 硬阈值，不插值不抖动，
+            // 线条保持锐利。尺寸与点阵一致（30×40 的 p 倍），位置不变。
+            // 表情已经画在图里，不再叠加头顶符号。
+            e.push(json!({
+                "type": "image",
+                "src": format!("data:image/png;base64,{}", b64.trim()),
+                "x": ox,
+                "y": oy,
+                "w": W * p,
+                "h": H * p,
+                "sharp": true
+            }));
+            return;
+        }
         let mut fg = FineGrid::new();
         if paint_fine(&mut fg, skin, state, phase) {
             fg.emit(e, ox, oy, p);
@@ -2206,19 +2261,23 @@ mod tests {
     #[test]
     fn every_skin_and_state_stays_within_element_budget() {
         // 元素数只为栅格化和 PNG 体积兜底，设备走 PNG 通道不认这个数。
-        // 精细造型（p≥4 的 120×160 网格）单只约 950 个矩形，实测 PNG 16KB、单帧 0.4ms；
-        // 30×40 的粗造型沿用 150 的紧凑额度。
+        // 精细造型在 p≥4 时直接输出一张设计稿图片（1 个 image 元素）；
+        // 30×40 的粗造型仍按 150 的紧凑额度控制。
         for skin in Skin::ALL {
-            let fine = matches!(skin, Skin::Sprout | Skin::OpencodeBot);
-            let budget = if fine { 1000 } else { 150 };
+            let uses_image = matches!(skin, Skin::Sprout | Skin::OpencodeBot);
+            let budget = if uses_image { 1 } else { 150 };
             for s in all_states() {
                 for phase in 0..6 {
                     let n = count(skin, s, phase);
-                    assert!(n > 20, "宠物必须真的画出东西，实际 {n} 个矩形（{skin:?}/{s:?}）");
-                    assert!(
-                        n <= budget,
-                        "单个宠物不得超过 {budget} 个元素，实际 {n}（{skin:?}/{s:?}/拍 {phase}）"
-                    );
+                    if uses_image {
+                        assert_eq!(n, 1, "精细造型应输出单张设计稿图片，实际 {n}（{skin:?}/{s:?}）");
+                    } else {
+                        assert!(n > 20, "宠物必须真的画出东西，实际 {n} 个矩形（{skin:?}/{s:?}）");
+                        assert!(
+                            n <= budget,
+                            "单个宠物不得超过 {budget} 个元素，实际 {n}（{skin:?}/{s:?}/拍 {phase}）"
+                        );
+                    }
                 }
             }
         }

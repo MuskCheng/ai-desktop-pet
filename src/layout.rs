@@ -159,11 +159,10 @@ fn render_multi(model: &Model, now: i64, frame: usize) -> Value {
 /// 单帧元素上限。
 ///
 /// 场景是在本机栅格化成 PNG 再推给设备的，设备端并不认元素数量——这个
-/// 数字只为栅格化和 PNG 体积兜底。精细造型（星芽喵 / 码耳，120×160 网格）
-/// 单只约 950 个矩形，实测 PNG 16KB、单帧栅格化 0.4ms，远低于局域网 64KB
-/// 上限；多 Agent 场景走小尺寸降采样，元素数仍和从前一样少。留到 1000
-/// 留出余量，超出时仍然整帧退回降采样，不会画崩。
-const ELEMENT_BUDGET: usize = 1000;
+/// 数字只为栅格化和 PNG 体积兜底。精细造型（星芽喵 / 码耳）现在直接输出
+/// 一张设计稿图片（1 个元素），多 Agent 小图走点阵降采样，所以仍按原来的
+/// 320 兜底；超出时整帧退回降采样，不会画崩。
+const ELEMENT_BUDGET: usize = 320;
 
 const CONTENT_TOP: i32 = 30;
 const CONTENT_BOTTOM: i32 = 272;

@@ -112,6 +112,9 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 （七只猫，WorkBuddy）、`doubao`、`opencode`、`opencode-bot`、`whale`、`pixel-whale`。
 设备上长按上/下在七只猫之间循环，其它造型在后台改。
 
+星芽喵与码耳在单 Agent 大图里**直接用墨水屏设计稿原图渲染**（纯线条、1-bit 零损失），
+其余五种状态在原图上只改眼睛和嘴补画，所以六种表情画风统一。其余造型仍是代码点阵。
+
 **一条规矩**：一只 Agent 一套自己的形象，新接 Agent 就照它的官方图标画，不凭空加耳朵或道具——
 加了就都读成「又一只猫」，反而认不出是谁。
 

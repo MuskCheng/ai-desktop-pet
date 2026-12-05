@@ -299,26 +299,43 @@ fn draw_image(c: &mut Canvas, el: &Value) {
     let w = int(el, "w", 0).clamp(1, W);
     let h = int(el, "h", 0).clamp(1, H);
     let circle = el["shape"].as_str() == Some("circle");
+    // 线稿模式：图片本身就是纯黑白两级（宠物设计稿），缩小时用最近邻、
+    // 落笔用硬阈值，绝不插值也不抖动——插值出的灰边会被抖动切成脏点，
+    // 把干净的线条毁成毛边。照片 / 头像仍走下面的抖动路径。
+    let sharp = el["sharp"].as_bool().unwrap_or(false);
     let raw = img.to_luma8();
-    let gray = image::imageops::resize(&raw, w as u32, h as u32, image::imageops::FilterType::Triangle);
+    let filter = if sharp {
+        image::imageops::FilterType::Nearest
+    } else {
+        image::imageops::FilterType::Triangle
+    };
+    let gray = image::imageops::resize(&raw, w as u32, h as u32, filter);
 
-    // 先算 1-bit 抖动结果，再按形状落笔。
     let mut bits = vec![false; (w * h) as usize];
-    let mut err = vec![0f32; (w + 2) as usize];
-    for row in 0..h {
-        let mut next = vec![0f32; (w + 2) as usize];
-        for col in 0..w {
-            let v = gray.get_pixel(col as u32, row as u32)[0] as f32 + err[(col + 1) as usize];
-            let on = v < 128.0;
-            bits[(row * w + col) as usize] = on;
-            let e = v - if on { 0.0 } else { 255.0 };
-            // Floyd–Steinberg：右 7/16、左下 3/16、下 5/16、右下 1/16。
-            err[(col + 2) as usize] += e * 7.0 / 16.0;
-            next[col as usize] += e * 3.0 / 16.0;
-            next[(col + 1) as usize] += e * 5.0 / 16.0;
-            next[(col + 2) as usize] += e * 1.0 / 16.0;
+    if sharp {
+        for row in 0..h {
+            for col in 0..w {
+                bits[(row * w + col) as usize] = gray.get_pixel(col as u32, row as u32)[0] < 128;
+            }
         }
-        err = next;
+    } else {
+        // 先算 1-bit 抖动结果，再按形状落笔。
+        let mut err = vec![0f32; (w + 2) as usize];
+        for row in 0..h {
+            let mut next = vec![0f32; (w + 2) as usize];
+            for col in 0..w {
+                let v = gray.get_pixel(col as u32, row as u32)[0] as f32 + err[(col + 1) as usize];
+                let on = v < 128.0;
+                bits[(row * w + col) as usize] = on;
+                let e = v - if on { 0.0 } else { 255.0 };
+                // Floyd–Steinberg：右 7/16、左下 3/16、下 5/16、右下 1/16。
+                err[(col + 2) as usize] += e * 7.0 / 16.0;
+                next[col as usize] += e * 3.0 / 16.0;
+                next[(col + 1) as usize] += e * 5.0 / 16.0;
+                next[(col + 2) as usize] += e * 1.0 / 16.0;
+            }
+            err = next;
+        }
     }
 
     let r = w.min(h) as f32 / 2.0;
