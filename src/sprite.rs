@@ -341,6 +341,120 @@ impl Grid {
     }
 }
 
+// ── 精细网格 ────────────────────────────────────────────────────────────
+// 30×40 的点阵放到 4 倍（120×160 屏幕像素）时，边缘只能落在 4px 的格子上，
+// 圆眼、高光、腮红全被吃成方块。精细网格把同一只猫画在 120×160 上，
+// 边缘按像素判定，才有地方放下设计稿里的那些细节。
+// 只在 p≥4 的大图使用；多 Agent 的小图仍走 draw_compact 的降采样路径。
+const FW: i32 = 120;
+const FH: i32 = 160;
+
+struct FineGrid {
+    cells: Vec<Option<u8>>,
+}
+
+impl FineGrid {
+    fn new() -> Self {
+        Self { cells: vec![None; (FW * FH) as usize] }
+    }
+
+    fn set(&mut self, x: i32, y: i32, c: u8) {
+        if x < 0 || y < 0 || x >= FW || y >= FH { return; }
+        self.cells[(y * FW + x) as usize] = Some(c);
+    }
+
+    fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
+        for y in y0..=y1 {
+            for x in x0..=x1 { self.set(x, y, c); }
+        }
+    }
+
+    fn rrect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, r: i32, c: u8) {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = if x < x0 + r { x0 + r - x } else if x > x1 - r { x - (x1 - r) } else { 0 };
+                let dy = if y < y0 + r { y0 + r - y } else if y > y1 - r { y - (y1 - r) } else { 0 };
+                if dx * dx + dy * dy <= r * r + r { self.set(x, y, c); }
+            }
+        }
+    }
+
+    fn ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, c: u8) {
+        for y in cy - ry..=cy + ry {
+            for x in cx - rx..=cx + rx {
+                let dx = (x - cx) as f32 / rx as f32;
+                let dy = (y - cy) as f32 / ry as f32;
+                if dx * dx + dy * dy <= 1.02 { self.set(x, y, c); }
+            }
+        }
+    }
+
+    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: u8) {
+        self.ellipse(cx, cy, r, r, c);
+    }
+
+    fn poly(&mut self, pts: &[(i32, i32)], c: u8) {
+        if pts.len() < 3 { return; }
+        let miny = pts.iter().map(|p| p.1).min().unwrap();
+        let maxy = pts.iter().map(|p| p.1).max().unwrap();
+        for y in miny..=maxy {
+            let mut xs: Vec<f32> = vec![];
+            for i in 0..pts.len() {
+                let (x0, y0) = pts[i];
+                let (x1, y1) = pts[(i + 1) % pts.len()];
+                if (y0 <= y && y < y1) || (y1 <= y && y < y0) {
+                    let t = (y - y0) as f32 / (y1 - y0) as f32;
+                    xs.push(x0 as f32 + t * (x1 - x0) as f32);
+                }
+            }
+            xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            for pair in xs.chunks(2) {
+                if pair.len() == 2 {
+                    for x in pair[0].round() as i32..=pair[1].round() as i32 {
+                        self.set(x, y, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 同色贪婪合并成矩形，输出时按 p/4 换算到屏幕像素。
+    /// 走 PNG 通道，不受早期 Hub 结构化推送的 200 元素上限约束。
+    fn emit(&self, e: &mut Vec<Value>, ox: i32, oy: i32, p: i32) {
+        let unit = p as f32 / 4.0;
+        let sx = |v: i32| -> i32 { (v as f32 * unit).round() as i32 };
+        let mut used = vec![false; (FW * FH) as usize];
+        for y in 0..FH {
+            for x in 0..FW {
+                let idx = (y * FW + x) as usize;
+                if used[idx] || self.cells[idx].is_none() { continue; }
+                let c = self.cells[idx].unwrap();
+                let mut ww = 1;
+                while x + ww < FW && self.cells[(y * FW + x + ww) as usize] == Some(c) && !used[(y * FW + x + ww) as usize] {
+                    ww += 1;
+                }
+                let mut hh = 1;
+                'grow: while y + hh < FH {
+                    for k in 0..ww {
+                        let j = ((y + hh) * FW + x + k) as usize;
+                        if used[j] || self.cells[j] != Some(c) { break 'grow; }
+                    }
+                    hh += 1;
+                }
+                for dy in 0..hh {
+                    for dx in 0..ww { used[((y + dy) * FW + x + dx) as usize] = true; }
+                }
+                let px = ox + sx(x);
+                let py = oy + sx(y);
+                let pw = sx(x + ww) - sx(x);
+                let ph = sx(y + hh) - sx(y);
+                if pw <= 0 || ph <= 0 { continue; }
+                e.push(json!({"type":"rect","x":px,"y":py,"w":pw,"h":ph,"fill":c}));
+            }
+        }
+    }
+}
+
 /// 腿脚：四套共用，颜色随服装走。
 fn legs(g: &mut Grid, cloth: u8) {
     g.rect(12, 33, 14, 37, cloth);
@@ -1466,7 +1580,30 @@ fn paint(g: &mut Grid, skin: Skin, state: Status, phase: usize) {
     }
 }
 
+/// 精细造型用 120×160 网格重画。目前只有两张新设计稿走了这条路：
+/// 星芽喵（WorkBuddy 默认）和码耳（opencode 第二套）。其余造型沿用 30×40。
+fn paint_fine(g: &mut FineGrid, skin: Skin, state: Status, phase: usize) -> bool {
+    // 敲打动画：精细网格是 4 倍分辨率，位移也放大到 4px 一档。
+    let lift = if state == Status::Working { [0, 2, 4, 2, 0, 2][phase % 6] } else { 0 };
+    match skin {
+        Skin::Sprout => {
+            body_sprout_fine(g);
+            face_sprout_fine(g, state, phase);
+            arms_sprout_fine(g, state, lift);
+        }
+        Skin::OpencodeBot => {
+            body_opencode_bot_fine(g);
+            face_opencode_bot_fine(g, state, phase);
+            arms_opencode_bot_fine(g, state, lift);
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// 把当前造型与状态的宠物画进场景元素。
+///
+/// p≥4 的大图里，两张精细造型走 120×160 网格；其余造型和小尺寸仍走 30×40。
 pub fn draw(
     e: &mut Vec<Value>,
     ox: i32,
@@ -1477,6 +1614,13 @@ pub fn draw(
     phase: usize,
 ) {
     let state = state.unwrap_or(Status::Unknown);
+    if p >= 4 {
+        let mut fg = FineGrid::new();
+        if paint_fine(&mut fg, skin, state, phase) {
+            fg.emit(e, ox, oy, p);
+            return;
+        }
+    }
     let mut g = Grid::new();
     paint(&mut g, skin, state, phase);
     g.emit(e, ox, oy, p);
@@ -1691,6 +1835,154 @@ fn arms_sprout(g: &mut Grid, state: Status, lift: i32) {
     }
 }
 
+// ── 精细画法（120×160，p≥4 的大图专用）────────────────────────────────
+// 配色沿用点阵的七档灰阶：云端图片通道最终是 1-bit，多用一档灰阶就会被
+// 抖动成一片斑点，反而糊。圆润靠几何，不靠加色。
+
+/// 星芽喵精细版：照设计稿画——大头、圆脸、星星耳、头顶小芽、圆手。
+/// 坐标是 30×40 的 4 倍，写起来仍按「逻辑格×4」读，便于和粗版对照。
+fn body_sprout_fine(g: &mut FineGrid) {
+    // 尾巴：蓬松的一坨，压在身体后面。
+    g.ellipse(102, 122, 13, 16, DEEP);
+    g.ellipse(102, 122, 10, 13, CLOTH);
+
+    // 身体：深色描边 + 白毛 + 浅灰肚皮，三层都是圆角。
+    g.ellipse(60, 120, 33, 29, DEEP);
+    g.ellipse(60, 120, 30, 26, WHITE);
+    g.ellipse(60, 126, 21, 17, LIGHT);
+
+    // 脚掌：两只圆脚，脚底深色。
+    g.ellipse(43, 145, 10, 7, DEEP);
+    g.ellipse(43, 143, 8, 5, LIGHT);
+    g.ellipse(77, 145, 10, 7, DEEP);
+    g.ellipse(77, 143, 8, 5, LIGHT);
+
+    // 头：几乎占满上半张，深描边 + 白脸。
+    g.ellipse(60, 62, 47, 44, DEEP);
+    g.ellipse(60, 62, 44, 41, WHITE);
+
+    // 脸颊绒毛：两侧各一小撮，用浅灰做出设计稿的蓬松感。
+    g.ellipse(23, 68, 6, 9, LIGHT);
+    g.ellipse(97, 68, 6, 9, LIGHT);
+
+    // 星星耳：三角耳尖 + 十字星光，两只不对称。
+    g.poly(&[(20, 40), (7, 8), (45, 36)], DEEP);
+    g.poly(&[(6, 20), (7, 4), (8, 20)], DEEP);
+    g.poly(&[(2, 12), (12, 12)], DEEP);
+    g.poly(&[(7, 7), (7, 17)], DEEP);
+    g.poly(&[(75, 36), (113, 8), (100, 40)], DEEP);
+    g.poly(&[(112, 20), (113, 4), (114, 20)], DEEP);
+    g.poly(&[(108, 12), (118, 12)], DEEP);
+    g.poly(&[(113, 7), (113, 17)], DEEP);
+    // 耳内浅色。
+    g.poly(&[(23, 37), (12, 17), (39, 35)], LIGHT);
+    g.poly(&[(81, 35), (108, 17), (97, 37)], LIGHT);
+
+    // 头顶小芽：一根短茎顶一片斜叶，画大一点才不会和星耳尖混在一起。
+    g.rect(58, 8, 62, 18, DEEP);
+    g.poly(&[(59, 16), (86, 2), (80, 22)], DEEP);
+    g.poly(&[(64, 15), (80, 7), (76, 19)], CLOTH);
+}
+
+/// 星芽喵的脸：大圆眼 + 虹膜 + 高光，状态变化集中在眼睛和嘴。
+fn face_sprout_fine(g: &mut FineGrid, state: Status, phase: usize) {
+    let eyes = [40, 80];
+    let blink = phase == 5;
+    for cx in eyes {
+        match state {
+            Status::Done => {
+                // 眯眼笑：两道上弯月牙，末端各挑一点。
+                g.poly(&[(cx - 10, 66), (cx - 6, 60), (cx, 58), (cx + 6, 60), (cx + 10, 66),
+                         (cx + 6, 64), (cx, 62), (cx - 6, 64)], DEEP);
+            }
+            Status::Waiting | Status::Stopped | Status::Unknown => {
+                // 半睁：上眼睑压下来，留一条亮缝。
+                g.ellipse(cx, 64, 13, 12, DEEP);
+                g.ellipse(cx, 64, 11, 10, WHITE);
+                g.rect(cx - 11, 58, cx + 11, 62, DEEP);
+                g.ellipse(cx, 70, 6, 4, BLACK);
+            }
+            Status::Error => {
+                // 错愕：眼睛瞪大、瞳孔缩小上移。
+                g.ellipse(cx, 64, 15, 16, DEEP);
+                g.ellipse(cx, 64, 12, 13, WHITE);
+                g.ellipse(cx, 64, 6, 7, DEEP);
+                g.ellipse(cx - 4, 59, 2, 2, WHITE);
+            }
+            _ => {
+                // 工作：大眼 + 深虹膜 + 两点高光，每 6 拍眨一次。
+                if blink {
+                    g.rect(cx - 12, 63, cx + 12, 66, DEEP);
+                } else {
+                    g.ellipse(cx, 64, 14, 15, DEEP);
+                    g.ellipse(cx, 64, 11, 12, WHITE);
+                    g.ellipse(cx, 66, 8, 9, DEEP);
+                    g.ellipse(cx, 67, 5, 6, BLACK);
+                    g.ellipse(cx - 4, 61, 3, 3, WHITE);
+                    g.set(cx + 3, 71, WHITE);
+                }
+            }
+        }
+    }
+    // 腮红：眼下一对中灰椭圆，LIGHT 在白脸上会直接消失。
+    g.ellipse(29, 88, 9, 5, METAL);
+    g.ellipse(91, 88, 9, 5, METAL);
+
+    // 小 w 嘴：三点一弯，Done 时张成笑口。
+    match state {
+        Status::Done => {
+            g.poly(&[(50, 88), (60, 96), (70, 88), (68, 100), (52, 100)], DEEP);
+            g.poly(&[(54, 96), (60, 99), (66, 96)], WHITE);
+        }
+        Status::Error => g.ellipse(60, 94, 4, 5, DEEP),
+        _ => {
+            g.set(52, 90, DEEP);
+            g.set(56, 93, DEEP);
+            g.set(60, 91, DEEP);
+            g.set(64, 93, DEEP);
+            g.set(68, 90, DEEP);
+        }
+    }
+}
+
+/// 星芽喵的手：托腮、敲打、拍手、抱头，圆手靠椭圆而非方块。
+fn arms_sprout_fine(g: &mut FineGrid, state: Status, lift: i32) {
+    let hand = |g: &mut FineGrid, x: i32, y: i32| {
+        g.ellipse(x, y, 9, 9, CLOTH);
+        g.ellipse(x, y - 2, 6, 5, LIGHT);
+    };
+    match state {
+        Status::Working => {
+            g.rect(24, 76, 32, 104, LIGHT);
+            hand(g, 28, 74);
+            g.rect(88, 108 + lift, 96, 128 + lift, LIGHT);
+            hand(g, 92, 128 + lift);
+        }
+        Status::Waiting => {
+            g.rect(24, 108, 32, 132, LIGHT);
+            hand(g, 28, 134);
+            g.rect(88, 108, 96, 132, LIGHT);
+            hand(g, 92, 134);
+        }
+        Status::Done => {
+            g.rect(28, 84, 36, 112, LIGHT);
+            g.rect(84, 84, 92, 112, LIGHT);
+            hand(g, 50, 92);
+            hand(g, 70, 92);
+            // 拍手的星光。
+            g.poly(&[(108, 44), (110, 52), (118, 54), (110, 56), (108, 64), (106, 56), (98, 54), (106, 52)], DEEP);
+        }
+        Status::Error => {
+            hand(g, 32, 36);
+            hand(g, 88, 36);
+        }
+        _ => {
+            hand(g, 28, 126);
+            hand(g, 92, 126);
+        }
+    }
+}
+
 /// 码耳：opencode 的第二套形象，圆头耳机 + 屏幕脸 + 圆手。
 /// 和「小码」的方块显示器脑袋区分开：这只更圆、更软，表情全在屏幕上，
 /// 手是两只真正的圆手，用来做挥手、思考、点赞这些动作。
@@ -1751,6 +2043,103 @@ fn face_opencode_bot(g: &mut Grid, state: Status, phase: usize) {
         }
         _ => {
             g.rect(12, 14, 18, 14, dim);
+        }
+    }
+}
+
+/// 码耳精细版：圆头 + 耳罩 + 屏幕脸，描边和外套都用圆角。
+fn body_opencode_bot_fine(g: &mut FineGrid) {
+    // 天线：短杆 + 顶端小球。
+    g.rect(58, 2, 62, 16, DEEP);
+    g.circle(60, 3, 6, DEEP);
+    g.circle(59, 2, 2, LIGHT);
+
+    // 身体：比头小一圈，重心下沉。
+    g.ellipse(60, 124, 29, 25, DEEP);
+    g.ellipse(60, 124, 26, 22, LIGHT);
+    g.rect(48, 136, 72, 142, METAL);
+    // 脚。
+    g.ellipse(44, 146, 10, 7, DEEP);
+    g.ellipse(76, 146, 10, 7, DEEP);
+
+    // 大圆头。
+    g.ellipse(60, 58, 45, 41, DEEP);
+    g.ellipse(60, 58, 42, 38, LIGHT);
+
+    // 两侧耳罩：深色外框 + 中灰内衬，边缘圆滑。
+    g.rrect(4, 40, 22, 84, 9, DEEP);
+    g.rrect(98, 40, 116, 84, 9, DEEP);
+    g.rrect(8, 46, 18, 78, 6, METAL);
+    g.rrect(102, 46, 112, 78, 6, METAL);
+
+    // 屏幕脸：深色底 + 圆角内屏。
+    g.rrect(28, 36, 92, 84, 12, DEEP);
+    g.rrect(32, 40, 88, 80, 9, CLOTH);
+}
+
+/// 码耳的脸：屏幕里画终端符号，状态一眼能读，圆角屏幕里符号更清楚。
+fn face_opencode_bot_fine(g: &mut FineGrid, state: Status, phase: usize) {
+    let dim = if phase == 5 { LIGHT } else { WHITE };
+    match state {
+        Status::Working => {
+            // `>` 提示符 + 光标。
+            g.poly(&[(40, 52), (48, 60), (40, 68), (44, 68), (52, 60), (44, 52)], dim);
+            g.rect(60, 60, 72, 64, dim);
+        }
+        Status::Waiting => {
+            // 三个点：省略号。
+            g.circle(46, 60, 3, dim);
+            g.circle(60, 60, 3, dim);
+            g.circle(74, 60, 3, dim);
+        }
+        Status::Done => {
+            // 对勾：右短左长。
+            g.poly(&[(42, 62), (50, 70), (78, 46), (78, 54), (50, 78), (42, 70)], dim);
+        }
+        Status::Error => {
+            g.rect(57, 48, 63, 68, dim);
+            g.circle(60, 76, 3, dim);
+        }
+        _ => g.rect(42, 58, 78, 62, dim),
+    }
+}
+
+/// 码耳的手：圆手 + 短臂。
+fn arms_opencode_bot_fine(g: &mut FineGrid, state: Status, lift: i32) {
+    let hand = |g: &mut FineGrid, x: i32, y: i32| {
+        g.ellipse(x, y, 9, 9, DEEP);
+        g.ellipse(x, y - 2, 6, 5, METAL);
+    };
+    match state {
+        Status::Working => {
+            g.rect(24, 108 + lift, 32, 128 + lift, LIGHT);
+            hand(g, 28, 128 + lift);
+            // 右手扶在耳罩外侧，别压到屏幕脸。
+            g.rect(100, 84, 108, 112, LIGHT);
+            hand(g, 104, 82);
+        }
+        Status::Waiting => {
+            g.rect(24, 108, 32, 132, LIGHT);
+            hand(g, 28, 134);
+            g.rect(88, 108, 96, 132, LIGHT);
+            hand(g, 92, 134);
+        }
+        Status::Done => {
+            // 双手竖大拇指。
+            g.rect(24, 96, 32, 116, LIGHT);
+            g.rect(88, 96, 96, 116, LIGHT);
+            hand(g, 28, 92);
+            hand(g, 92, 92);
+            g.rect(27, 78, 31, 90, WHITE);
+            g.rect(89, 78, 93, 90, WHITE);
+        }
+        Status::Error => {
+            hand(g, 28, 36);
+            hand(g, 92, 36);
+        }
+        _ => {
+            hand(g, 28, 128);
+            hand(g, 92, 128);
         }
     }
 }
@@ -1816,15 +2205,19 @@ mod tests {
 
     #[test]
     fn every_skin_and_state_stays_within_element_budget() {
-        // 整个场景上限 200，界面文字约占 25，宠物留 150 的额度。
+        // 元素数只为栅格化和 PNG 体积兜底，设备走 PNG 通道不认这个数。
+        // 精细造型（p≥4 的 120×160 网格）单只约 950 个矩形，实测 PNG 16KB、单帧 0.4ms；
+        // 30×40 的粗造型沿用 150 的紧凑额度。
         for skin in Skin::ALL {
+            let fine = matches!(skin, Skin::Sprout | Skin::OpencodeBot);
+            let budget = if fine { 1000 } else { 150 };
             for s in all_states() {
                 for phase in 0..6 {
                     let n = count(skin, s, phase);
                     assert!(n > 20, "宠物必须真的画出东西，实际 {n} 个矩形（{skin:?}/{s:?}）");
                     assert!(
-                        n <= 150,
-                        "单个宠物不得超过 150 个元素，实际 {n}（{skin:?}/{s:?}/拍 {phase}）"
+                        n <= budget,
+                        "单个宠物不得超过 {budget} 个元素，实际 {n}（{skin:?}/{s:?}/拍 {phase}）"
                     );
                 }
             }

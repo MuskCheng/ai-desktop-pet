@@ -100,13 +100,13 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 ## 造型
 
 <p align="center">
-  <img src="docs/skin-pixel.png" width="240" alt="像素喵">
+  <img src="docs/skin-sprout.png" width="240" alt="星芽喵">
   <img src="docs/skin-doubao.png" width="240" alt="小豆">
-  <img src="docs/skin-opencode.png" width="240" alt="小码">
+  <img src="docs/skin-opencode-bot.png" width="240" alt="码耳">
   <img src="docs/skin-whale.png" width="240" alt="鲸鱼娘">
 </p>
 
-<p align="center"><sub>像素喵（WorkBuddy 图鉴之一，默认已改为星芽喵） · 小豆（豆包） · 小码（opencode） · 鲸鱼娘（DSH）</sub></p>
+<p align="center"><sub>星芽喵（WorkBuddy 默认） · 小豆（豆包） · 码耳（opencode） · 鲸鱼娘（DSH）</sub></p>
 
 全部十二套在 [`docs/`](docs/) 里，文件名 `skin-<id>.png`：`sprout` `pixel` `abacus` `fortune` `astro` `lens` `latte`
 （七只猫，WorkBuddy）、`doubao`、`opencode`、`opencode-bot`、`whale`、`pixel-whale`。
