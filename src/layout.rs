@@ -233,7 +233,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
         // raster 就把最后一个字裁掉了，屏幕上看是「WorkBuddy)」这种残字。
         let label = line.label_text(&model.settings);
         let gap = 18;
-        // 右边界留给宠物：宠物从 x=254 起，两侧各留 8px 喘气。
+        // 右边界留给宠物：宠物从 x=264 起，文字最多铺到 246，留 18px 喘气。
         let avail = 230;
         let size = fit_status_size(&line.name, &label, avail, gap, 22, 9);
         let name_w = text_width(&line.name, size, true);
@@ -361,8 +361,11 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             }
         }
     } else {
+        // 提示文案必须收在宠物左侧（宠物从 x=264 起、再留 18px 呼吸），
+        // 之前这句话按 300px 一行铺到 x≈316，直接压进猫的脸和胸口。
         text(&mut e, "等待任务", 16, 116, 22, 224);
-        text(&mut e, "在 WorkBuddy、豆包或 opencode 起任务", 16, 152, 14, 300);
+        text(&mut e, "在 WorkBuddy、豆包或 opencode", 16, 152, 13, 230);
+        text(&mut e, "任一处起任务即可", 16, 170, 13, 230);
         text(
             &mut e,
             if model.settings.follow_enabled {
@@ -378,12 +381,14 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
     }
 
     // 右侧宠物：4 倍点阵（120×160），落在 v0.5 原来的位置。
+    // 设计稿的猫左侧几乎是满幅（尾巴贴着画框左边），所以整体右移 10px，
+    // 给左侧文字留出安全间距，右下角也正好留出 16px 白边。
     let skin = line
         .map(|l| sprite::Skin::parse(&l.skin).unwrap_or_default())
         .unwrap_or_else(|| sprite::Skin::parse(&model.settings.pet_skin).unwrap_or_default());
     let animate = state == Some(Status::Working) && model.settings.animation;
     let phase = if animate { frame % 6 } else { 0 };
-    sprite::draw(&mut e, 254, 98, 4, skin, state, phase);
+    sprite::draw(&mut e, 264, 98, 4, skin, state, phase);
 
     bottom_bar(&mut e, model, lines, now);
     json!({"canvas":{"w":400,"h":300},"elements":e})

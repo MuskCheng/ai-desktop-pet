@@ -537,7 +537,9 @@ nav.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);background
 </div>
 <script>
 let cfg = {}, skins = [], timer = null;
-const AGENTS = [['workbuddy', 'WorkBuddy'], ['doubao', '豆包工作'], ['opencode', 'opencode'], ['dsh', 'DeepSeek Harness']];
+// 兜底顺序：还没拿到 /api/agents 的 order 时按这个排。
+// 和后台 DEFAULT_AGENT_ORDER 保持一致——opencode 排第二。
+const AGENTS = [['workbuddy', 'WorkBuddy'], ['opencode', 'opencode'], ['doubao', '豆包工作'], ['dsh', 'DeepSeek Harness']];
 // 单皮肤 Agent 右侧留白太扎眼，给一句说明把版面占住；desc 优先（后端若有）。
 const SOLE_NOTE = {
   doubao: '小豆是豆包专属造型，设备按键不会切换；在这里改。',

@@ -221,17 +221,25 @@ pub fn default_agent_profile(source: &str) -> AgentProfile {
         "workbuddy" => ("WorkBuddy", "pixel"),
         "doubao" => ("豆包工作", "doubao"),
         // opencode 有自己的一套形象（小码）：图标轮廓 + 终端屏，不再借猫。
-        "opencode" => ("opencode", "opencode"),
+        // 2026-12-05 起默认换成第二套「码耳」（圆头耳机 + 屏幕脸），
+        // 小码退到它后面——图鉴里也是码耳排第一。
+        "opencode" => ("opencode", "opencode-bot"),
         // DSH 是目前唯一「自带形象」的第四个 Agent：一头小鲸鱼
         // （墨水屏的灵感本来就是一页安静的水面，鲸鱼和小豆小码也不撞形）。
         "dsh" => ("DeepSeek Harness", "whale"),
         other => (other, "pixel"),
     };
+    // 组内默认顺序：用户拖过的 `skin_order` 优先；没拖过就用这里。
+    // opencode 两只造型里，码耳（默认）排在小码前面。
+    let skin_order: Vec<String> = match source {
+        "opencode" => vec!["opencode-bot".into(), "opencode".into()],
+        _ => Vec::new(),
+    };
     AgentProfile {
         name: name.into(),
         skin: skin.into(),
         enabled: true,
-        skin_order: Vec::new(),
+        skin_order,
     }
 }
 
@@ -273,6 +281,12 @@ impl Settings {
         let ok = crate::sprite::Skin::parse(&p.skin).is_some_and(|s| s.fits(source));
         if !ok {
             p.skin = default_agent_profile(source).skin;
+        }
+        // 老 state.json 里 `skin_order` 是空数组（那时还没有默认顺序），
+        // 直接沿用会让码耳又掉到小码后面。这里用内置默认顺序补上；
+        // 用户真正拖拽过的顺序是非空的，不会被覆盖。
+        if p.skin_order.is_empty() {
+            p.skin_order = default_agent_profile(source).skin_order;
         }
         p
     }

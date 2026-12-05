@@ -200,11 +200,21 @@ pub fn agent_usage_order(model: &crate::model::Model, now: i64) -> Vec<String> {
     ranked.into_iter().map(|(s, _)| s).collect()
 }
 
-/// 用户拖拽过的顺序优先；没拖过的 Agent 按使用权重补在后面。
+/// 默认 Agent 顺序：WorkBuddy 第一，opencode 第二，豆包、DSH 跟后面。
+///
+/// 用户 2026-12-05 明确要求外观页里 opencode 排第二位。没拖过的用户直接
+/// 按这张表排；拖过的按 `agent_order`，以后新增的 Agent 按使用权重补末尾。
+const DEFAULT_AGENT_ORDER: [&str; 4] = ["workbuddy", "opencode", "doubao", "dsh"];
+
+/// 用户拖拽过的顺序优先；没拖过就按默认顺序，表外的 Agent 按使用权重补在后面。
 fn ordered_sources(settings: &crate::model::Settings, model: &crate::model::Model, now: i64) -> Vec<String> {
-    const SOURCES: [&str; 4] = ["workbuddy", "doubao", "opencode", "dsh"];
-    let mut out: Vec<String> = settings.agent_order.iter()
-        .filter(|s| SOURCES.contains(&s.as_str())).cloned().collect();
+    const SOURCES: [&str; 4] = DEFAULT_AGENT_ORDER;
+    let mut out: Vec<String> = if settings.agent_order.is_empty() {
+        DEFAULT_AGENT_ORDER.iter().map(|s| s.to_string()).collect()
+    } else {
+        settings.agent_order.iter()
+            .filter(|s| SOURCES.contains(&s.as_str())).cloned().collect()
+    };
     let mut seen = out.clone();
     for s in agent_usage_order(model, now) {
         if !seen.contains(&s) {
@@ -463,10 +473,10 @@ fn handle(req: Request, state_path: &PathBuf, data_dir: &PathBuf) -> Result<(Str
             let mut settings = settings_of(&store);
             // 把内置 Agent 的**解析结果**一并返回：真实配置里 agents 往往是空的，
             // 直接回原样的话后台看到的是空对象，皮肤选中态会错误地停在第一格。
+            // 这里一律用 `settings.agent()` 的解析结果覆盖，顺带带上默认的
+            // `skin_order`（如 opencode 的码耳排在小码前面）。
             for source in ["workbuddy", "doubao", "opencode", "dsh"] {
-                if !settings.agents.contains_key(source) {
-                    settings.agents.insert(source.to_string(), settings.agent(source));
-                }
+                settings.agents.insert(source.to_string(), settings.agent(source));
             }
             text("application/json; charset=utf-8", serde_json::to_string(&settings)?)
         }
