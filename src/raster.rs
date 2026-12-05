@@ -318,6 +318,24 @@ fn draw_image(c: &mut Canvas, el: &Value) {
                 bits[(row * w + col) as usize] = gray.get_pixel(col as u32, row as u32)[0] < 128;
             }
         }
+        // 小尺寸线稿缩小后线条会细到 1px、局部断开；按需做一次四邻域膨胀，
+        // 让描边重新连起来。大图不加粗，否则线条会变胖失真。
+        if el["thicken"].as_bool().unwrap_or(false) {
+            let mut grown = bits.clone();
+            for row in 0..h {
+                for col in 0..w {
+                    if bits[(row * w + col) as usize] {
+                        for (dy, dx) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+                            let (nr, nc) = (row + dy, col + dx);
+                            if nr >= 0 && nr < h && nc >= 0 && nc < w {
+                                grown[(nr * w + nc) as usize] = true;
+                            }
+                        }
+                    }
+                }
+            }
+            bits = grown;
+        }
     } else {
         // 先算 1-bit 抖动结果，再按形状落笔。
         let mut err = vec![0f32; (w + 2) as usize];

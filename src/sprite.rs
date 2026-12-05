@@ -341,120 +341,6 @@ impl Grid {
     }
 }
 
-// ── 精细网格 ────────────────────────────────────────────────────────────
-// 30×40 的点阵放到 4 倍（120×160 屏幕像素）时，边缘只能落在 4px 的格子上，
-// 圆眼、高光、腮红全被吃成方块。精细网格把同一只猫画在 120×160 上，
-// 边缘按像素判定，才有地方放下设计稿里的那些细节。
-// 只在 p≥4 的大图使用；多 Agent 的小图仍走 draw_compact 的降采样路径。
-const FW: i32 = 120;
-const FH: i32 = 160;
-
-struct FineGrid {
-    cells: Vec<Option<u8>>,
-}
-
-impl FineGrid {
-    fn new() -> Self {
-        Self { cells: vec![None; (FW * FH) as usize] }
-    }
-
-    fn set(&mut self, x: i32, y: i32, c: u8) {
-        if x < 0 || y < 0 || x >= FW || y >= FH { return; }
-        self.cells[(y * FW + x) as usize] = Some(c);
-    }
-
-    fn rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: u8) {
-        for y in y0..=y1 {
-            for x in x0..=x1 { self.set(x, y, c); }
-        }
-    }
-
-    fn rrect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, r: i32, c: u8) {
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let dx = if x < x0 + r { x0 + r - x } else if x > x1 - r { x - (x1 - r) } else { 0 };
-                let dy = if y < y0 + r { y0 + r - y } else if y > y1 - r { y - (y1 - r) } else { 0 };
-                if dx * dx + dy * dy <= r * r + r { self.set(x, y, c); }
-            }
-        }
-    }
-
-    fn ellipse(&mut self, cx: i32, cy: i32, rx: i32, ry: i32, c: u8) {
-        for y in cy - ry..=cy + ry {
-            for x in cx - rx..=cx + rx {
-                let dx = (x - cx) as f32 / rx as f32;
-                let dy = (y - cy) as f32 / ry as f32;
-                if dx * dx + dy * dy <= 1.02 { self.set(x, y, c); }
-            }
-        }
-    }
-
-    fn circle(&mut self, cx: i32, cy: i32, r: i32, c: u8) {
-        self.ellipse(cx, cy, r, r, c);
-    }
-
-    fn poly(&mut self, pts: &[(i32, i32)], c: u8) {
-        if pts.len() < 3 { return; }
-        let miny = pts.iter().map(|p| p.1).min().unwrap();
-        let maxy = pts.iter().map(|p| p.1).max().unwrap();
-        for y in miny..=maxy {
-            let mut xs: Vec<f32> = vec![];
-            for i in 0..pts.len() {
-                let (x0, y0) = pts[i];
-                let (x1, y1) = pts[(i + 1) % pts.len()];
-                if (y0 <= y && y < y1) || (y1 <= y && y < y0) {
-                    let t = (y - y0) as f32 / (y1 - y0) as f32;
-                    xs.push(x0 as f32 + t * (x1 - x0) as f32);
-                }
-            }
-            xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            for pair in xs.chunks(2) {
-                if pair.len() == 2 {
-                    for x in pair[0].round() as i32..=pair[1].round() as i32 {
-                        self.set(x, y, c);
-                    }
-                }
-            }
-        }
-    }
-
-    /// 同色贪婪合并成矩形，输出时按 p/4 换算到屏幕像素。
-    /// 走 PNG 通道，不受早期 Hub 结构化推送的 200 元素上限约束。
-    fn emit(&self, e: &mut Vec<Value>, ox: i32, oy: i32, p: i32) {
-        let unit = p as f32 / 4.0;
-        let sx = |v: i32| -> i32 { (v as f32 * unit).round() as i32 };
-        let mut used = vec![false; (FW * FH) as usize];
-        for y in 0..FH {
-            for x in 0..FW {
-                let idx = (y * FW + x) as usize;
-                if used[idx] || self.cells[idx].is_none() { continue; }
-                let c = self.cells[idx].unwrap();
-                let mut ww = 1;
-                while x + ww < FW && self.cells[(y * FW + x + ww) as usize] == Some(c) && !used[(y * FW + x + ww) as usize] {
-                    ww += 1;
-                }
-                let mut hh = 1;
-                'grow: while y + hh < FH {
-                    for k in 0..ww {
-                        let j = ((y + hh) * FW + x + k) as usize;
-                        if used[j] || self.cells[j] != Some(c) { break 'grow; }
-                    }
-                    hh += 1;
-                }
-                for dy in 0..hh {
-                    for dx in 0..ww { used[((y + dy) * FW + x + dx) as usize] = true; }
-                }
-                let px = ox + sx(x);
-                let py = oy + sx(y);
-                let pw = sx(x + ww) - sx(x);
-                let ph = sx(y + hh) - sx(y);
-                if pw <= 0 || ph <= 0 { continue; }
-                e.push(json!({"type":"rect","x":px,"y":py,"w":pw,"h":ph,"fill":c}));
-            }
-        }
-    }
-}
-
 /// 腿脚：四套共用，颜色随服装走。
 fn legs(g: &mut Grid, cloth: u8) {
     g.rect(12, 33, 14, 37, cloth);
@@ -720,7 +606,6 @@ fn body_doubao(g: &mut Grid) {
     // 领带：中调，压在 V 领里——灰阶下这是唯一能读出「绿」的地方。
     g.rect(14, 23, 15, 25, CLOTH);
 
-
     // 百褶裙：A 字下摆比外套宽，用亮线勾出褶。褶线只画三道——
     // 四道时同屏两只就顶到 200 元素上限了。
     g.poly(&[(9, 30), (19, 30), (22, 35), (7, 35)], DEEP);
@@ -977,32 +862,34 @@ fn face_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
     match state {
         Status::Working => {
             if phase == 5 {
-                g.rect(6, 22, 8, 22, BLACK);   // 眨眼
+                g.rect(6, 22, 8, 22, BLACK); // 眨眼
             } else {
-                g.rect(7, 21, 7, 23, BLACK);   // 官方原样：竖条眼
+                g.rect(7, 21, 7, 23, BLACK); // 官方原样：竖条眼
                 g.rect(15, 24, 15, 24, BLACK);
             }
-            g.set(19, 29, BLACK);              // 嘴角
+            g.set(19, 29, BLACK); // 嘴角
         }
         Status::Waiting => {
             g.rect(7, 21, 7, 23, BLACK);
             g.rect(15, 24, 15, 24, BLACK);
-            g.rect(19, 28, 20, 28, BLACK);     // 噘嘴
+            g.rect(19, 28, 20, 28, BLACK); // 噘嘴
             g.set(20, 29, BLACK);
         }
         Status::Done => {
-            g.rect(6, 22, 8, 22, BLACK);       // 眯眼笑
+            g.rect(6, 22, 8, 22, BLACK); // 眯眼笑
             g.rect(14, 24, 16, 24, BLACK);
             g.rect(18, 28, 20, 28, BLACK);
         }
         Status::Error => {
-            g.set(6, 21, BLACK); g.set(8, 21, BLACK);
-            g.set(7, 22, BLACK); g.set(7, 23, BLACK);
+            g.set(6, 21, BLACK);
+            g.set(8, 21, BLACK);
+            g.set(7, 22, BLACK);
+            g.set(7, 23, BLACK);
             g.rect(14, 24, 16, 24, BLACK);
             g.rect(18, 28, 20, 28, BLACK);
         }
         Status::Stopped | Status::Interrupted => {
-            g.rect(6, 22, 8, 22, BLACK);       // 闭眼
+            g.rect(6, 22, 8, 22, BLACK); // 闭眼
             g.rect(14, 24, 16, 24, BLACK);
             g.rect(19, 28, 19, 29, BLACK);
         }
@@ -1017,9 +904,15 @@ fn face_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
 fn arms_pixel_whale(g: &mut Grid, state: Status, phase: usize) {
     if state == Status::Working {
         let p = phase % 3;
-        if p == 0 { g.set(2, 13, LIGHT); }
-        if p == 1 { g.set(0, 15, WHITE); }
-        if p == 2 { g.set(4, 16, LIGHT); }
+        if p == 0 {
+            g.set(2, 13, LIGHT);
+        }
+        if p == 1 {
+            g.set(0, 15, WHITE);
+        }
+        if p == 2 {
+            g.set(4, 16, LIGHT);
+        }
     }
 }
 
@@ -1420,14 +1313,7 @@ fn arms_astro(g: &mut Grid, state: Status, lift: i32) {
     g.rect(26, top, 26, 34, DEEP);
     g.rect(25, top, 25, 34, LIGHT);
     // 旗面：向右侧展开的三角旗，比矩形更像被风吹着。
-    g.poly(
-        &[
-            (26, top + 1),
-            (29, top + 3),
-            (26, top + 6),
-        ],
-        CLOTH,
-    );
+    g.poly(&[(26, top + 1), (29, top + 3), (26, top + 6)], CLOTH);
     // 猫爪印：一颗掌 + 三颗趾，得用白色才压得住中灰旗面。
     g.set(27, top + 4, WHITE);
     g.set(27, top + 2, WHITE);
@@ -1543,7 +1429,13 @@ fn badge(g: &mut Grid, state: Status, phase: usize) {
         }
         Status::Interrupted => {
             // 一道闪电：表示"被打断"而不是"自然睡去"。
-            for (y, x0, x1) in [(1, 26, 28), (3, 25, 27), (5, 24, 26), (7, 25, 27), (9, 24, 26)] {
+            for (y, x0, x1) in [
+                (1, 26, 28),
+                (3, 25, 27),
+                (5, 24, 26),
+                (7, 25, 27),
+                (9, 24, 26),
+            ] {
                 g.rect(x0, y, x1, y, DEEP);
             }
         }
@@ -1618,32 +1510,11 @@ fn design_image(skin: Skin, state: Status) -> Option<&'static str> {
     }
 }
 
-/// 精细造型用 120×160 网格重画。目前只有两张新设计稿走了这条路：
-/// 星芽喵（WorkBuddy 默认）和码耳（opencode 第二套）。其余造型沿用 30×40。
-fn paint_fine(g: &mut FineGrid, skin: Skin, state: Status, phase: usize) -> bool {
-    // 敲打动画：精细网格是 4 倍分辨率，位移也放大到 4px 一档。
-    let lift = if state == Status::Working { [0, 2, 4, 2, 0, 2][phase % 6] } else { 0 };
-    match skin {
-        Skin::Sprout => {
-            body_sprout_fine(g);
-            face_sprout_fine(g, state, phase);
-            arms_sprout_fine(g, state, lift);
-        }
-        Skin::OpencodeBot => {
-            body_opencode_bot_fine(g);
-            face_opencode_bot_fine(g, state, phase);
-            arms_opencode_bot_fine(g, state, lift);
-        }
-        _ => return false,
-    }
-    true
-}
-
 /// 把当前造型与状态的宠物画进场景元素。
 ///
-/// p≥4 的大图里，两张精细造型直接用设计稿原图（纯线条，1-bit 无损）；
-/// 设计稿只有工作姿态，所以状态差异靠头顶符号表达。其余造型和小尺寸
-/// 仍走 30×40 点阵。
+/// 星芽喵 / 码耳直接用设计稿原图（纯线条，1-bit 无损），大小尺寸都用同一张，
+/// 靠 sharp 缩放适配；设计稿只有工作姿态，其余状态是原图上改眼睛和嘴补画的。
+/// 其余十套造型仍走 30×40 点阵。
 pub fn draw(
     e: &mut Vec<Value>,
     ox: i32,
@@ -1654,11 +1525,13 @@ pub fn draw(
     phase: usize,
 ) {
     let state = state.unwrap_or(Status::Unknown);
-    if p >= 4 {
+    if p >= 2 {
         if let Some(b64) = design_image(skin, state) {
             // 设计稿原图：sharp 模式做最近邻缩放 + 硬阈值，不插值不抖动，
             // 线条保持锐利。尺寸与点阵一致（30×40 的 p 倍），位置不变。
             // 表情已经画在图里，不再叠加头顶符号。
+            // p=4/5 线条最清晰；p=2/3 缩小后偏细，p==2 时加粗一次补回来；
+            // p==1（30×40）实在太小，直接走下面的点阵反而更清楚。
             e.push(json!({
                 "type": "image",
                 "src": format!("data:image/png;base64,{}", b64.trim()),
@@ -1666,13 +1539,9 @@ pub fn draw(
                 "y": oy,
                 "w": W * p,
                 "h": H * p,
-                "sharp": true
+                "sharp": true,
+                "thicken": p == 2
             }));
-            return;
-        }
-        let mut fg = FineGrid::new();
-        if paint_fine(&mut fg, skin, state, phase) {
-            fg.emit(e, ox, oy, p);
             return;
         }
     }
@@ -1694,6 +1563,27 @@ pub fn draw_compact(
     phase: usize,
 ) {
     let state = state.unwrap_or(Status::Unknown);
+    // 设计稿造型：p>=2 用原图缩放，p==1 太小改走点阵。
+    if p >= 2 {
+        if let Some(b64) = design_image(skin, state) {
+            let bob = if state == Status::Working {
+                [0, -1, 0, -1, 0, -1][phase % 6]
+            } else {
+                0
+            };
+            e.push(json!({
+                "type": "image",
+                "src": format!("data:image/png;base64,{}", b64.trim()),
+                "x": ox,
+                "y": oy + bob * p,
+                "w": W * p,
+                "h": H * p,
+                "sharp": true,
+                "thicken": p == 2
+            }));
+            return;
+        }
+    }
     let mut g = Grid::new();
     paint(&mut g, skin, state, phase);
     let bob = if state == Status::Working {
@@ -1767,7 +1657,6 @@ pub fn draw_compact(
 pub const SIZE_W: i32 = W;
 pub const SIZE_H: i32 = H;
 
-
 /// 星芽喵：WorkBuddy 的默认形象。
 /// 设计稿强调「大头 + 大眼 + 圆手」，所以这里不用黑面罩那套骨架：
 /// 脸直接画在浅色毛上，星耳和头顶小芽是仅有的两个记忆点，
@@ -1799,7 +1688,6 @@ fn body_sprout(g: &mut Grid) {
     // 头顶小芽：一片叶子 + 一根短茎，别画成两道眉毛。
     g.rect(14, 3, 15, 6, DEEP);
     g.rect(15, 2, 18, 4, CLOTH);
-
 }
 
 /// 星芽喵的脸：大圆眼 + 高光，状态变化集中在眼睑、瞳孔和嘴。
@@ -1890,156 +1778,6 @@ fn arms_sprout(g: &mut Grid, state: Status, lift: i32) {
     }
 }
 
-// ── 精细画法（120×160，p≥4 的大图专用）────────────────────────────────
-// 配色沿用点阵的七档灰阶：云端图片通道最终是 1-bit，多用一档灰阶就会被
-// 抖动成一片斑点，反而糊。圆润靠几何，不靠加色。
-
-/// 星芽喵精细版：照设计稿画——大头、圆脸、星星耳、头顶小芽、圆手。
-/// 坐标是 30×40 的 4 倍，写起来仍按「逻辑格×4」读，便于和粗版对照。
-fn body_sprout_fine(g: &mut FineGrid) {
-    // 尾巴：蓬松的一坨，压在身体后面。
-    g.ellipse(102, 122, 13, 16, DEEP);
-    g.ellipse(102, 122, 10, 13, CLOTH);
-
-    // 身体：深色描边 + 白毛 + 浅灰肚皮，三层都是圆角。
-    g.ellipse(60, 120, 33, 29, DEEP);
-    g.ellipse(60, 120, 30, 26, WHITE);
-    g.ellipse(60, 126, 21, 17, LIGHT);
-
-    // 脚掌：两只圆脚，脚底深色。
-    g.ellipse(43, 145, 10, 7, DEEP);
-    g.ellipse(43, 143, 8, 5, LIGHT);
-    g.ellipse(77, 145, 10, 7, DEEP);
-    g.ellipse(77, 143, 8, 5, LIGHT);
-
-    // 头：几乎占满上半张，深描边 + 白脸。
-    g.ellipse(60, 62, 47, 44, DEEP);
-    g.ellipse(60, 62, 44, 41, WHITE);
-
-    // 脸颊绒毛：两侧各一小撮，用浅灰做出设计稿的蓬松感。
-    g.ellipse(23, 68, 6, 9, LIGHT);
-    g.ellipse(97, 68, 6, 9, LIGHT);
-
-    // 星星耳：三角耳尖 + 十字星光，两只不对称。
-    g.poly(&[(20, 40), (7, 8), (45, 36)], DEEP);
-    g.poly(&[(6, 20), (7, 4), (8, 20)], DEEP);
-    g.poly(&[(2, 12), (12, 12)], DEEP);
-    g.poly(&[(7, 7), (7, 17)], DEEP);
-    g.poly(&[(75, 36), (113, 8), (100, 40)], DEEP);
-    g.poly(&[(112, 20), (113, 4), (114, 20)], DEEP);
-    g.poly(&[(108, 12), (118, 12)], DEEP);
-    g.poly(&[(113, 7), (113, 17)], DEEP);
-    // 耳内浅色。
-    g.poly(&[(23, 37), (12, 17), (39, 35)], LIGHT);
-    g.poly(&[(81, 35), (108, 17), (97, 37)], LIGHT);
-
-    // 头顶小芽：一根短茎顶一片斜叶，画大一点才不会和星耳尖混在一起。
-    g.rect(58, 8, 62, 18, DEEP);
-    g.poly(&[(59, 16), (86, 2), (80, 22)], DEEP);
-    g.poly(&[(64, 15), (80, 7), (76, 19)], CLOTH);
-}
-
-/// 星芽喵的脸：大圆眼 + 虹膜 + 高光，状态变化集中在眼睛和嘴。
-fn face_sprout_fine(g: &mut FineGrid, state: Status, phase: usize) {
-    let eyes = [40, 80];
-    let blink = phase == 5;
-    for cx in eyes {
-        match state {
-            Status::Done => {
-                // 眯眼笑：两道上弯月牙，末端各挑一点。
-                g.poly(&[(cx - 10, 66), (cx - 6, 60), (cx, 58), (cx + 6, 60), (cx + 10, 66),
-                         (cx + 6, 64), (cx, 62), (cx - 6, 64)], DEEP);
-            }
-            Status::Waiting | Status::Stopped | Status::Unknown => {
-                // 半睁：上眼睑压下来，留一条亮缝。
-                g.ellipse(cx, 64, 13, 12, DEEP);
-                g.ellipse(cx, 64, 11, 10, WHITE);
-                g.rect(cx - 11, 58, cx + 11, 62, DEEP);
-                g.ellipse(cx, 70, 6, 4, BLACK);
-            }
-            Status::Error => {
-                // 错愕：眼睛瞪大、瞳孔缩小上移。
-                g.ellipse(cx, 64, 15, 16, DEEP);
-                g.ellipse(cx, 64, 12, 13, WHITE);
-                g.ellipse(cx, 64, 6, 7, DEEP);
-                g.ellipse(cx - 4, 59, 2, 2, WHITE);
-            }
-            _ => {
-                // 工作：大眼 + 深虹膜 + 两点高光，每 6 拍眨一次。
-                if blink {
-                    g.rect(cx - 12, 63, cx + 12, 66, DEEP);
-                } else {
-                    g.ellipse(cx, 64, 14, 15, DEEP);
-                    g.ellipse(cx, 64, 11, 12, WHITE);
-                    g.ellipse(cx, 66, 8, 9, DEEP);
-                    g.ellipse(cx, 67, 5, 6, BLACK);
-                    g.ellipse(cx - 4, 61, 3, 3, WHITE);
-                    g.set(cx + 3, 71, WHITE);
-                }
-            }
-        }
-    }
-    // 腮红：眼下一对中灰椭圆，LIGHT 在白脸上会直接消失。
-    g.ellipse(29, 88, 9, 5, METAL);
-    g.ellipse(91, 88, 9, 5, METAL);
-
-    // 小 w 嘴：三点一弯，Done 时张成笑口。
-    match state {
-        Status::Done => {
-            g.poly(&[(50, 88), (60, 96), (70, 88), (68, 100), (52, 100)], DEEP);
-            g.poly(&[(54, 96), (60, 99), (66, 96)], WHITE);
-        }
-        Status::Error => g.ellipse(60, 94, 4, 5, DEEP),
-        _ => {
-            g.set(52, 90, DEEP);
-            g.set(56, 93, DEEP);
-            g.set(60, 91, DEEP);
-            g.set(64, 93, DEEP);
-            g.set(68, 90, DEEP);
-        }
-    }
-}
-
-/// 星芽喵的手：托腮、敲打、拍手、抱头，圆手靠椭圆而非方块。
-fn arms_sprout_fine(g: &mut FineGrid, state: Status, lift: i32) {
-    let hand = |g: &mut FineGrid, x: i32, y: i32| {
-        g.ellipse(x, y, 9, 9, CLOTH);
-        g.ellipse(x, y - 2, 6, 5, LIGHT);
-    };
-    match state {
-        Status::Working => {
-            g.rect(24, 76, 32, 104, LIGHT);
-            hand(g, 28, 74);
-            g.rect(88, 108 + lift, 96, 128 + lift, LIGHT);
-            hand(g, 92, 128 + lift);
-        }
-        Status::Waiting => {
-            g.rect(24, 108, 32, 132, LIGHT);
-            hand(g, 28, 134);
-            g.rect(88, 108, 96, 132, LIGHT);
-            hand(g, 92, 134);
-        }
-        Status::Done => {
-            g.rect(28, 84, 36, 112, LIGHT);
-            g.rect(84, 84, 92, 112, LIGHT);
-            hand(g, 50, 92);
-            hand(g, 70, 92);
-            // 拍手的星光。
-            g.poly(&[(108, 44), (110, 52), (118, 54), (110, 56), (108, 64), (106, 56), (98, 54), (106, 52)], DEEP);
-        }
-        Status::Error => {
-            hand(g, 32, 36);
-            hand(g, 88, 36);
-        }
-        _ => {
-            hand(g, 28, 126);
-            hand(g, 92, 126);
-        }
-    }
-}
-
-/// 码耳：opencode 的第二套形象，圆头耳机 + 屏幕脸 + 圆手。
-/// 和「小码」的方块显示器脑袋区分开：这只更圆、更软，表情全在屏幕上，
 /// 手是两只真正的圆手，用来做挥手、思考、点赞这些动作。
 fn body_opencode_bot(g: &mut Grid) {
     // 天线：头顶一颗小球，是这只角色的第二个记忆点（第一个是耳机）。
@@ -2103,102 +1841,6 @@ fn face_opencode_bot(g: &mut Grid, state: Status, phase: usize) {
 }
 
 /// 码耳精细版：圆头 + 耳罩 + 屏幕脸，描边和外套都用圆角。
-fn body_opencode_bot_fine(g: &mut FineGrid) {
-    // 天线：短杆 + 顶端小球。
-    g.rect(58, 2, 62, 16, DEEP);
-    g.circle(60, 3, 6, DEEP);
-    g.circle(59, 2, 2, LIGHT);
-
-    // 身体：比头小一圈，重心下沉。
-    g.ellipse(60, 124, 29, 25, DEEP);
-    g.ellipse(60, 124, 26, 22, LIGHT);
-    g.rect(48, 136, 72, 142, METAL);
-    // 脚。
-    g.ellipse(44, 146, 10, 7, DEEP);
-    g.ellipse(76, 146, 10, 7, DEEP);
-
-    // 大圆头。
-    g.ellipse(60, 58, 45, 41, DEEP);
-    g.ellipse(60, 58, 42, 38, LIGHT);
-
-    // 两侧耳罩：深色外框 + 中灰内衬，边缘圆滑。
-    g.rrect(4, 40, 22, 84, 9, DEEP);
-    g.rrect(98, 40, 116, 84, 9, DEEP);
-    g.rrect(8, 46, 18, 78, 6, METAL);
-    g.rrect(102, 46, 112, 78, 6, METAL);
-
-    // 屏幕脸：深色底 + 圆角内屏。
-    g.rrect(28, 36, 92, 84, 12, DEEP);
-    g.rrect(32, 40, 88, 80, 9, CLOTH);
-}
-
-/// 码耳的脸：屏幕里画终端符号，状态一眼能读，圆角屏幕里符号更清楚。
-fn face_opencode_bot_fine(g: &mut FineGrid, state: Status, phase: usize) {
-    let dim = if phase == 5 { LIGHT } else { WHITE };
-    match state {
-        Status::Working => {
-            // `>` 提示符 + 光标。
-            g.poly(&[(40, 52), (48, 60), (40, 68), (44, 68), (52, 60), (44, 52)], dim);
-            g.rect(60, 60, 72, 64, dim);
-        }
-        Status::Waiting => {
-            // 三个点：省略号。
-            g.circle(46, 60, 3, dim);
-            g.circle(60, 60, 3, dim);
-            g.circle(74, 60, 3, dim);
-        }
-        Status::Done => {
-            // 对勾：右短左长。
-            g.poly(&[(42, 62), (50, 70), (78, 46), (78, 54), (50, 78), (42, 70)], dim);
-        }
-        Status::Error => {
-            g.rect(57, 48, 63, 68, dim);
-            g.circle(60, 76, 3, dim);
-        }
-        _ => g.rect(42, 58, 78, 62, dim),
-    }
-}
-
-/// 码耳的手：圆手 + 短臂。
-fn arms_opencode_bot_fine(g: &mut FineGrid, state: Status, lift: i32) {
-    let hand = |g: &mut FineGrid, x: i32, y: i32| {
-        g.ellipse(x, y, 9, 9, DEEP);
-        g.ellipse(x, y - 2, 6, 5, METAL);
-    };
-    match state {
-        Status::Working => {
-            g.rect(24, 108 + lift, 32, 128 + lift, LIGHT);
-            hand(g, 28, 128 + lift);
-            // 右手扶在耳罩外侧，别压到屏幕脸。
-            g.rect(100, 84, 108, 112, LIGHT);
-            hand(g, 104, 82);
-        }
-        Status::Waiting => {
-            g.rect(24, 108, 32, 132, LIGHT);
-            hand(g, 28, 134);
-            g.rect(88, 108, 96, 132, LIGHT);
-            hand(g, 92, 134);
-        }
-        Status::Done => {
-            // 双手竖大拇指。
-            g.rect(24, 96, 32, 116, LIGHT);
-            g.rect(88, 96, 96, 116, LIGHT);
-            hand(g, 28, 92);
-            hand(g, 92, 92);
-            g.rect(27, 78, 31, 90, WHITE);
-            g.rect(89, 78, 93, 90, WHITE);
-        }
-        Status::Error => {
-            hand(g, 28, 36);
-            hand(g, 92, 36);
-        }
-        _ => {
-            hand(g, 28, 128);
-            hand(g, 92, 128);
-        }
-    }
-}
-
 /// 码耳的手：圆手 + 短臂，和身体之间留空隙。
 fn arms_opencode_bot(g: &mut Grid, state: Status, lift: i32) {
     let hand = |g: &mut Grid, x: i32, y: i32| g.circle(x, y, 2, DEEP);
@@ -2270,9 +1912,15 @@ mod tests {
                 for phase in 0..6 {
                     let n = count(skin, s, phase);
                     if uses_image {
-                        assert_eq!(n, 1, "精细造型应输出单张设计稿图片，实际 {n}（{skin:?}/{s:?}）");
+                        assert_eq!(
+                            n, 1,
+                            "精细造型应输出单张设计稿图片，实际 {n}（{skin:?}/{s:?}）"
+                        );
                     } else {
-                        assert!(n > 20, "宠物必须真的画出东西，实际 {n} 个矩形（{skin:?}/{s:?}）");
+                        assert!(
+                            n > 20,
+                            "宠物必须真的画出东西，实际 {n} 个矩形（{skin:?}/{s:?}）"
+                        );
                         assert!(
                             n <= budget,
                             "单个宠物不得超过 {budget} 个元素，实际 {n}（{skin:?}/{s:?}/拍 {phase}）"
@@ -2299,7 +1947,11 @@ mod tests {
                 Status::Stopped,
                 Status::Unknown,
             ] {
-                assert_ne!(base, render(skin, s), "{skin:?} 的 {s:?} 必须与 Working 有可见差异");
+                assert_ne!(
+                    base,
+                    render(skin, s),
+                    "{skin:?} 的 {s:?} 必须与 Working 有可见差异"
+                );
             }
         }
     }
@@ -2362,12 +2014,18 @@ mod tests {
         assert_eq!(Skin::Whale.owner(), "dsh");
         assert_eq!(Skin::PixelWhale.owner(), "dsh");
         for s in Skin::ALL.iter().filter(|s| {
-            !matches!(**s, Skin::Doubao | Skin::Opencode | Skin::OpencodeBot | Skin::Whale | Skin::PixelWhale)
+            !matches!(
+                **s,
+                Skin::Doubao | Skin::Opencode | Skin::OpencodeBot | Skin::Whale | Skin::PixelWhale
+            )
         }) {
             assert_eq!(s.owner(), "workbuddy");
         }
         assert_eq!(Skin::for_agent("doubao"), vec![Skin::Doubao]);
-        assert_eq!(Skin::for_agent("opencode"), vec![Skin::Opencode, Skin::OpencodeBot]);
+        assert_eq!(
+            Skin::for_agent("opencode"),
+            vec![Skin::Opencode, Skin::OpencodeBot]
+        );
         assert_eq!(Skin::for_agent("dsh"), vec![Skin::Whale, Skin::PixelWhale]);
         let cats = Skin::for_agent("workbuddy");
         assert_eq!(cats.len(), 7, "WorkBuddy 有七套猫");
@@ -2502,4 +2160,3 @@ mod tests {
         }
     }
 }
-
