@@ -2120,13 +2120,20 @@ fn track_opencode(
         if s.tokens > 0 {
             model.opencode_tokens = Some(s.tokens);
         }
-        if s.ctx_used > 0 && model.opencode_ctx_used != Some(s.ctx_used) {
-            model.opencode_ctx_used = Some(s.ctx_used);
-            out.changed = true;
-        }
-        if let Some(size) = s.ctx_size {
-            if model.opencode_ctx_size != Some(size) {
-                model.opencode_ctx_size = Some(size);
+        if s.ctx_used > 0 {
+            if model.opencode_ctx_used != Some(s.ctx_used) {
+                model.opencode_ctx_used = Some(s.ctx_used);
+                out.changed = true;
+            }
+            if let Some(size) = s.ctx_size {
+                if model.opencode_ctx_size != Some(size) {
+                    model.opencode_ctx_size = Some(size);
+                    out.changed = true;
+                }
+            } else if model.opencode_ctx_size.is_some() {
+                // 目录里查不到当前模型的窗口时，宁可不显示百分比，也不能继续
+                // 拿上一只模型的窗口去除这一只的 token（会算出 60% 这种错数）。
+                model.opencode_ctx_size = None;
                 out.changed = true;
             }
         }

@@ -655,8 +655,17 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
         "dsh" => dsh_ctx_label(model),
         _ => None,
     };
+    // 目录里查不到窗口大小时至少把 token 数报出来，别退回「opencode · 本机」：
+    // 那个数用户自己界面上有，桌搭也该给得出来。
+    let ctx_or_tokens = || {
+        ctx.clone().or_else(|| match front_source {
+            "opencode" => model.opencode_ctx_used.map(format_tokens),
+            "dsh" => model.dsh_ctx_used.map(format_tokens),
+            _ => None,
+        })
+    };
     if showing >= 2 {
-        if let Some(label) = ctx {
+        if let Some(label) = ctx_or_tokens() {
             text(e, &label, 16, 292, 11, 170);
             return;
         }
@@ -668,7 +677,7 @@ fn bottom_info(e: &mut Vec<Value>, model: &Model, lines: &[AgentLine]) {
         // 这两只只认自己的数：退到 `token_label` 会读成 WorkBuddy 的上下文，
         // 屏幕上就成了一串对不上的数。
         let label = match front_source {
-            "opencode" | "dsh" => ctx,
+            "opencode" | "dsh" => ctx_or_tokens(),
             _ => token_label(model),
         };
         if let Some(label) = label {
@@ -1276,6 +1285,24 @@ mod tests {
             ..Model::default()
         };
         assert_eq!(opencode_ctx_label(&m), None, "没有窗口大小就不编造百分比");
+    }
+
+    /// 目录里查不到窗口大小时，至少要报 token 数，不能退回「opencode · 本机」。
+    #[test]
+    fn opencode_without_window_still_shows_token_count() {
+        let mut m = Model {
+            opencode_ctx_used: Some(632_600),
+            opencode_ctx_size: None,
+            ..Model::default()
+        };
+        m.apply(crate::model::Event {
+            task_id: "oc-1".into(), thread_id: None, seq: 1,
+            status: Status::Working, title: "嘉立创EDA扩展API绘制PCB".into(),
+            detail: String::new(), agent: "opencode".into(), summary: String::new(),
+        }, "opencode", 1).unwrap();
+        let scene = draw(&m, 2, 0).to_string();
+        assert!(scene.contains("已用 633K tokens"), "应退化成 token 数：{scene}");
+        assert!(!scene.contains("opencode · 本机"), "不该退回 Agent 名：{scene}");
     }
 
     /// 多任务时左下角显示前台 Agent，单任务时换成 token。

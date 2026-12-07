@@ -136,27 +136,32 @@ pub fn open_db() -> Option<rusqlite::Connection> {
     rusqlite::Connection::open(&tmp).ok()
 }
 
-/// 模型目录缓存在 `kv` 里：`models-dev:v3:catalog` 的 body 是每个 provider 的
-/// models 表，模型带 `limit.context`（如 1048576）。键同时存 `id` 与
-/// `providerID/id`，查的时候按会话的 `model` 字段取。
+/// 模型目录缓存在 `kv` 里，body 是每个 provider 的 models 表，模型带
+/// `limit.context`。键同时存 `id` 与 `providerID/id`，按会话的 `model` 字段取。
+///
+/// opencode 升级后这个键从 `models-dev:v3:catalog` 换成了 `models-dev:v4:catalog`。
+/// 只读旧键会查不到窗口大小，`main.rs` 于是继续使用 state.json 里上一只模型的
+/// 旧窗口——63 万 token 按旧的 1M 窗口显示 60%，而当前模型其实是 4M 窗口（15%）。
+/// 所以先读 v4，老库再退回 v3。
 fn context_limits(conn: &rusqlite::Connection) -> HashMap<String, u32> {
+    for key in ["models-dev:v4:catalog", "models-dev:v3:catalog"] {
+        if let Some(map) = parse_catalog(conn, key) {
+            if !map.is_empty() {
+                return map;
+            }
+        }
+    }
+    HashMap::new()
+}
+
+fn parse_catalog(conn: &rusqlite::Connection, key: &str) -> Option<HashMap<String, u32>> {
     let mut out = HashMap::new();
-    let Ok(value) = conn.query_row::<String, _, _>(
-        "select value from kv where key='models-dev:v3:catalog'",
-        [],
-        |r| r.get(0),
-    ) else {
-        return out;
-    };
-    let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&value) else {
-        return out;
-    };
-    let Some(body_str) = envelope.get("body").and_then(|v| v.as_str()) else {
-        return out;
-    };
-    let Ok(body) = serde_json::from_str::<serde_json::Value>(body_str) else {
-        return out;
-    };
+    let value: String = conn
+        .query_row("select value from kv where key=?1", [key], |r| r.get(0))
+        .ok()?;
+    let envelope: serde_json::Value = serde_json::from_str(&value).ok()?;
+    let body_str = envelope.get("body")?.as_str()?;
+    let body: serde_json::Value = serde_json::from_str(body_str).ok()?;
     for (provider, data) in body.as_object().into_iter().flatten() {
         let Some(models) = data.get("models").and_then(|v| v.as_object()) else {
             continue;
@@ -178,7 +183,7 @@ fn context_limits(conn: &rusqlite::Connection) -> HashMap<String, u32> {
             out.insert(id.clone(), ctx);
         }
     }
-    out
+    Some(out)
 }
 
 /// 会话 `model` 字段（JSON）→ 查目录用的键。
@@ -595,6 +600,43 @@ mod tests {
         assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在写文件 main.rs"));
         put_tool(&c, r#"{"name":"shell","state":{"status":"running","input":{"command":"cargo build --release"}}}"#, 200);
         assert_eq!(last_activity(&c, "s1").as_deref(), Some("正在执行命令 cargo build --release"));
+    }
+
+    fn catalog_db(key: &str, ctx: u64) -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("create table kv (key text primary key, value text);").unwrap();
+        let body = serde_json::json!({
+            "opencode": {"models": {"m1": {"limit": {"context": ctx}}}}
+        });
+        let envelope = serde_json::json!({"body": body.to_string()});
+        c.execute(
+            "insert into kv (key,value) values (?1,?2)",
+            rusqlite::params![key, envelope.to_string()],
+        ).unwrap();
+        c
+    }
+
+    #[test]
+    fn context_limits_reads_v4_catalog() {
+        let c = catalog_db("models-dev:v4:catalog", 4_194_304);
+        let limits = context_limits(&c);
+        assert_eq!(limits.get("m1"), Some(&4_194_304));
+        assert_eq!(limits.get("opencode/m1"), Some(&4_194_304));
+    }
+
+    #[test]
+    fn context_limits_falls_back_to_v3_for_old_databases() {
+        let c = catalog_db("models-dev:v3:catalog", 1_048_576);
+        assert_eq!(context_limits(&c).get("m1"), Some(&1_048_576));
+        // 两个键都在时 v4 优先。
+        let body = serde_json::json!({
+            "opencode": {"models": {"m1": {"limit": {"context": 4_194_304}}}}
+        });
+        c.execute(
+            "insert into kv (key,value) values ('models-dev:v4:catalog',?1)",
+            [serde_json::json!({"body": body.to_string()}).to_string()],
+        ).unwrap();
+        assert_eq!(context_limits(&c).get("m1"), Some(&4_194_304));
     }
 
     #[test]
