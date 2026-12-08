@@ -834,6 +834,11 @@ mod tests {
             coins,
             shares,
             replies,
+            inc_plays: 0,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
         };
         let mut cfg = CardConfig::default();
         // 第一天没有历史，全 None。
@@ -848,6 +853,41 @@ mod tests {
         assert_eq!(title, "较前日");
         assert_eq!((d.fans, d.likes, d.coins, d.shares, d.replies),
                    (Some(30), Some(25), Some(-2), Some(2), Some(1)));
+    }
+
+    /// B 站的 total_* 按天结算。结算之前，今天和昨天两个快照的累计值一模一样，
+    /// 相减得 0；这时必须用接口给的「昨日增量」，否则五项全写「持平」。
+    #[test]
+    fn bili_uses_api_increment_when_totals_not_settled_yet() {
+        use chrono::{Local, TimeZone};
+        let day = |y, m, d| {
+            Local.with_ymd_and_hms(y, m, d, 10, 45, 0).single().unwrap().timestamp()
+        };
+        let make = |plays, inc| BiliData {
+            name: "UP".into(),
+            avatar: String::new(),
+            fans: 0,
+            delta: BiliDelta::default(),
+            delta_title: "较前日",
+            plays,
+            likes: 0,
+            coins: 0,
+            shares: 0,
+            replies: 0,
+            inc_plays: inc,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
+        };
+        let mut cfg = CardConfig::default();
+        bili_snapshot_update(&mut cfg, &make(3_856_756, 19_825), day(2026, 12, 7));
+        // 第二天：累计值还停在昨日终值，接口的昨日增量是 19,825。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_756, 19_825), day(2026, 12, 8));
+        assert_eq!(d.plays, Some(19_825), "结算前不能显示持平");
+        // 结算后累计真的涨了：按累计差算，接口增量只作兜底。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_806, 40), day(2026, 12, 9));
+        assert_eq!(d.plays, Some(50));
     }
 
     /// 刚接入、还没有前日快照时，退化成和上一次拉取比较，别让卡片一片空白。
@@ -866,6 +906,11 @@ mod tests {
             coins: 0,
             shares: 0,
             replies: 0,
+            inc_plays: 0,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
         };
         let mut cfg = CardConfig::default();
         // 第一次拉取：没有任何参照。
@@ -914,6 +959,11 @@ mod tests {
             coins: 21000,
             shares: 3204,
             replies: 1876,
+            inc_plays: 0,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
         };
         // 固定时间，避免测试随运行时刻漂移。
         use chrono::TimeZone;
@@ -1213,6 +1263,17 @@ pub struct BiliData {
     pub coins: u64,
     pub shares: u64,
     pub replies: u64,
+    /// 接口给的「昨日增量」：`incr_click` / `inc_like` / `inc_coin` /
+    /// `inc_share` / `incr_reply`。
+    ///
+    /// 为什么需要它：这五个 `total_*` 在 B 站后台是**按天结算**的，结算之前
+    /// 一直停在昨日终值。此时拿今天与昨天两个快照相减必得 0，卡片就会
+    /// 五项全显示「持平」（实际昨天涨了 1.9 万播放）。相减为 0 时用这组数兜底。
+    pub inc_plays: u64,
+    pub inc_likes: u64,
+    pub inc_coins: u64,
+    pub inc_shares: u64,
+    pub inc_replies: u64,
 }
 
 /// 记下当天五项数据，返回相对参照值的增减与参照说法。
@@ -1253,20 +1314,41 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (Bi
         },
     };
     cfg.bili_last = Some(BiliLast { at: now, snap });
-    let Some(prev) = prev else {
-        return (BiliDelta::default(), title);
-    };
     let diff = |now: u64, before: u64| now as i64 - before as i64;
+    // 五个累计量「较前日」：先两天快照相减。相减为 0 不代表真的没变化——
+    // B 站的 total_* 按天结算，结算前还停在昨日终值（播放 386万 一整天不动，
+    // 但接口的「昨日增量」是 19,825）。所以为 0 时改用接口给的增量，
+    // 五个格子才不会一起写「持平」。
+    let five = |now: u64, before: Option<u64>, inc: u64| -> Option<i64> {
+        match before {
+            Some(before) => {
+                let d = diff(now, before);
+                if d != 0 {
+                    Some(d)
+                } else if inc > 0 {
+                    Some(inc as i64)
+                } else {
+                    Some(0)
+                }
+            }
+            // 还没有任何基线：接口的昨日增量也比一片空白有用。
+            None => (inc > 0).then_some(inc as i64),
+        }
+    };
     (
         BiliDelta {
-            fans: Some(diff(d.fans, prev.fans)),
+            fans: prev.map(|p| diff(d.fans, p.fans)),
             // 老快照没有播放量字段（反序列化成 0），不能拿它当基线，
             // 否则第一次会跳出一个「▲ 363万」的假增长。
-            plays: if prev.plays == 0 { None } else { Some(diff(d.plays, prev.plays)) },
-            likes: Some(diff(d.likes, prev.likes)),
-            coins: Some(diff(d.coins, prev.coins)),
-            shares: Some(diff(d.shares, prev.shares)),
-            replies: Some(diff(d.replies, prev.replies)),
+            plays: five(
+                d.plays,
+                prev.and_then(|p| (p.plays > 0).then_some(p.plays)),
+                d.inc_plays,
+            ),
+            likes: five(d.likes, prev.map(|p| p.likes), d.inc_likes),
+            coins: five(d.coins, prev.map(|p| p.coins), d.inc_coins),
+            shares: five(d.shares, prev.map(|p| p.shares), d.inc_shares),
+            replies: five(d.replies, prev.map(|p| p.replies), d.inc_replies),
         },
         title,
     )
@@ -1337,6 +1419,12 @@ pub fn fetch_bili(sessdata: &str) -> Result<BiliData> {
         coins: num("total_coin"),
         shares: num("total_share"),
         replies: num("total_reply"),
+        // 昨日增量。注意字段名不统一：只有播放和评论是 incr_ 前缀。
+        inc_plays: num("incr_click"),
+        inc_likes: num("inc_like"),
+        inc_coins: num("inc_coin"),
+        inc_shares: num("inc_share"),
+        inc_replies: num("incr_reply"),
     })
 }
 
@@ -1424,6 +1512,11 @@ pub fn demo_bili() -> BiliData {
         coins: 21000,
         shares: 3204,
         replies: 1876,
+        inc_plays: 0,
+        inc_likes: 0,
+        inc_coins: 0,
+        inc_shares: 0,
+        inc_replies: 0,
     }
 }
 
