@@ -1,5 +1,19 @@
 # 更新日志
 
+## v0.9.9（2026-12-08）
+
+### 修复：opencode 弹出选择题时屏幕还写「正在工作」
+- 现象：opencode 在终端里问「你希望我怎么执行？」并列出 3 个选项，设备上仍是
+  「opencode 正在工作 · 正在调用工具 · 已处理 11 分」，人在屏幕前看不出它在等自己。
+- 原因：这种「问你一句」不写 `permission` 表，而是在 `session_part` 里留一条
+  `name = "question"` 的 tool part。之前只认 `permission` 表，于是它被当成普通工具调用。
+- 改法：新增 `opencode::pending_question()`，读最近几条 tool part，`status` 不是
+  completed/error、也没有 `time.completed` 就是还挂着；`classify()` 里排在权限之后、
+  忙碌判定之前，状态直接给「等你处理」，正文就是题干，版面上另带「请回到电脑确认」。
+- 和权限一样不受 `idle-grace` 限制：人不在电脑前，题目能挂很久，这期间更该一直提示。
+  选完之后 opencode 会把 status 改成 completed，屏幕自动回到工作态。
+- 补 1 条测试（未答 / 已答 / 判定层），170+21 全绿。
+
 ## v0.9.8（2026-12-08）
 
 ### 调整：B 站增减按结算日定格，粉丝数走实时

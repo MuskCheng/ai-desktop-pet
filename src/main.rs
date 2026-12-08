@@ -1418,7 +1418,8 @@ fn cmd_opencode(args: &Args) -> Result<()> {
                     } else {
                         &s.title
                     };
-                    match ai_desktop_pet::opencode::classify(s, &perms, at, 24 * 3600) {
+                    let ask = ai_desktop_pet::opencode::pending_question(&conn, &s.id);
+                    match ai_desktop_pet::opencode::classify(s, &perms, ask.as_deref(), at, 24 * 3600) {
                         Some((status, detail)) => {
                             let tail = if detail.is_empty() {
                                 String::new()
@@ -2192,8 +2193,11 @@ fn track_opencode(
             }
         }
 
+        // opencode 弹选择题时不会写 permission 表，而是在 tool part 里留一个
+        // 没跑完的 `question`；先问一句再判定，否则卡片会一直写「正在调用工具」。
+        let ask = ai_desktop_pet::opencode::pending_question(&conn, &session.id);
         let Some((status, detail)) =
-            ai_desktop_pet::opencode::classify(session, &permissions, at, grace)
+            ai_desktop_pet::opencode::classify(session, &permissions, ask.as_deref(), at, grace)
         else {
             continue;
         };

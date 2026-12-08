@@ -285,6 +285,60 @@ pub fn pending_permissions(conn: &rusqlite::Connection) -> Vec<OcPermission> {
     rows.map(|it| it.filter_map(Result::ok).collect()).unwrap_or_default()
 }
 
+/// 这个会话是不是正等你回答问题（`question` 工具挂在半空）。
+///
+/// 和 `permission` 表不是一回事：opencode 的「问你一句」不写权限行，而是
+/// `session_part` 里一个 `name = "question"` 的 tool part。它还没跑完
+/// （status 不是 completed/error、也没有 completed 时间）就是该提示
+/// 「请回到电脑确认」的时候。之前只认 permission 表，opencode 弹出选择题时
+/// 卡片仍写「正在调用工具」，人在屏幕前完全看不出它在等自己。
+pub fn pending_question(conn: &rusqlite::Connection, session: &str) -> Option<String> {
+    // 不在 SQL 里用 like 匹配 JSON：opencode 存的是紧凑 JSON，但别的版本/工具
+    // 可能带空格，按格式匹配很容易静默失效。取最近几条 tool part 在内存里判断。
+    let sql = "select coalesce(data,'') from session_part
+               where session_id = ?1 and type = 'tool'
+               order by time_updated desc limit 10";
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return None;
+    };
+    let Ok(rows) = stmt.query_map([session], |r| r.get::<_, String>(0)) else {
+        return None;
+    };
+    for data in rows.flatten() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else {
+            continue;
+        };
+        if v.get("name").and_then(|n| n.as_str()) != Some("question") {
+            continue;
+        }
+        let state = v.get("state");
+        let status = state
+            .and_then(|s| s.get("status"))
+            .and_then(|s| s.as_str())
+            .unwrap_or("");
+        // 答完之后 opencode 会把 status 改成 completed，并在顶层 time 里写 completed。
+        if status == "completed" || status == "error" {
+            continue;
+        }
+        if v.get("time")
+            .and_then(|t| t.get("completed"))
+            .is_some_and(|t| !t.is_null())
+        {
+            continue;
+        }
+        let q = state
+            .and_then(|s| s.get("input"))
+            .and_then(|i| i.get("questions"))
+            .and_then(|q| q.as_array())
+            .and_then(|a| a.first())
+            .and_then(|q| q.get("question"))
+            .and_then(|q| q.as_str())
+            .unwrap_or("");
+        return Some(q.trim().to_string());
+    }
+    None
+}
+
 /// 这个会话此刻在干什么：取最近还在跑的 tool part，翻成一句中文短句。
 /// 只取最后几条 part，够判断「手里是什么活」，不必扫整库。
 pub fn last_activity(conn: &rusqlite::Connection, session: &str) -> Option<String> {
@@ -419,11 +473,12 @@ pub fn recently_active(secs: i64) -> bool {
 
 /// 把一条会话判成屏幕状态。纯函数，单测直接喂数据。
 ///
-/// 优先级：等你点权限 > 正在跑 > 已结束。
+/// 优先级：等你点权限 / 等你回答 > 正在跑 > 已结束。
 /// `at` 是当前秒级时间，`grace` 是「结束后还愿意当成刚完成」的秒数。
 pub fn classify(
     session: &OcSession,
     permissions: &[OcPermission],
+    question: Option<&str>,
     at: i64,
     grace: i64,
 ) -> Option<(Status, String)> {
@@ -443,6 +498,10 @@ pub fn classify(
         };
         let detail = format!("等待权限：{}", what.trim());
         return Some((Status::Waiting, detail));
+    }
+    // 提问同样优先于陈旧判定：人不在电脑前，题目能挂很久，这期间更该一直提示。
+    if let Some(q) = question.map(str::trim).filter(|q| !q.is_empty()) {
+        return Some((Status::Waiting, q.to_string()));
     }
     let updated = ms_to_secs(session.updated_at);
     if updated > 0 && at - updated > grace {
@@ -522,7 +581,7 @@ mod tests {
     #[test]
     fn busy_after_idle_reads_as_working() {
         let s = session(1000, 900, 1000);
-        let (status, detail) = classify(&s, &[], T0 + 1180, 3600).unwrap();
+        let (status, detail) = classify(&s, &[], None, T0 + 1180, 3600).unwrap();
         assert_eq!(status, Status::Working);
         assert_eq!(detail, "已处理3分");
     }
@@ -530,7 +589,7 @@ mod tests {
     #[test]
     fn idle_after_busy_reads_as_done_with_elapsed() {
         let s = session(1000, 1180, 1180);
-        let (status, detail) = classify(&s, &[], T0 + 1200, 3600).unwrap();
+        let (status, detail) = classify(&s, &[], None, T0 + 1200, 3600).unwrap();
         assert_eq!(status, Status::Done);
         assert_eq!(detail, "共用时3分");
     }
@@ -539,7 +598,7 @@ mod tests {
     fn failed_outcome_is_not_a_clean_done() {
         let mut s = session(1000, 1180, 1180);
         s.outcome = "failed".into();
-        assert_eq!(classify(&s, &[], T0 + 1200, 3600).unwrap().0, Status::Error);
+        assert_eq!(classify(&s, &[], None, T0 + 1200, 3600).unwrap().0, Status::Error);
     }
 
     #[test]
@@ -550,14 +609,41 @@ mod tests {
             action: "bash".into(),
             resource: "rm -rf build".into(),
         }];
-        let (status, detail) = classify(&s, &p, T0 + 1180, 3600).unwrap();
+        let (status, detail) = classify(&s, &p, None, T0 + 1180, 3600).unwrap();
         assert_eq!(status, Status::Waiting);
         assert!(detail.contains("rm -rf build"), "{detail}");
     }
 
+    /// opencode 弹选择题时卡片要变成「等你确认」，不能继续写「正在调用工具」。
     #[test]
-    fn cli_path_resolves_to_a_real_executable() {
-        // 守护进程的 PATH 里没有 npm 全局目录，这里必须能探到实体文件。
+    fn pending_question_reads_as_waiting() {
+        let q = |status: &str, completed: bool| {
+            format!(
+                r#"{{"type":"tool","name":"question","state":{{"status":"{status}","input":{{"questions":[{{"question":"改元器件位置会让布线失效，你希望我怎么执行？","header":"执行方式"}}]}},"time":{{"created":1,"completed":{}}}}}}}"#,
+                if completed { "2" } else { "null" }
+            )
+        };
+        // 挂在半空：status 还是 running、没有 completed 时间。
+        let c = activity_db();
+        put_tool(&c, &q("running", false), 100);
+        let ask = pending_question(&c, "s1");
+        assert!(ask.as_deref().unwrap_or("").contains("布线失效"), "{ask:?}");
+
+        // 答完之后 opencode 会写 completed + metadata.answers，就不再是等待。
+        let c = activity_db();
+        put_tool(&c, &q("completed", true), 100);
+        assert_eq!(pending_question(&c, "s1"), None);
+
+        // 判定层：题目挂着时状态是 Waiting，正文直接是题干（版面另有「请回到电脑确认」）。
+        let s = session(1000, 900, 1000);
+        let (status, detail) =
+            classify(&s, &[], Some("改元器件位置会让布线失效"), T0 + 1180, 3600).unwrap();
+        assert_eq!(status, Status::Waiting);
+        assert_eq!(detail, "改元器件位置会让布线失效");
+    }
+
+    #[test]
+    fn cli_path_resolves_to_a_real_executable() {        // 守护进程的 PATH 里没有 npm 全局目录，这里必须能探到实体文件。
         // 找不到任何候选时 cli_path 会退回字面量 "opencode"——CI 和干净机器就是这种
         // 情况，此时跳过而不是报失败，否则发版流水线永远红。
         let p = cli_path();
@@ -679,7 +765,7 @@ mod tests {
             action: "bash".into(),
             resource: "rm -rf build".into(),
         }];
-        let (status, detail) = classify(&s, &p, T0 + 7200, 3600).unwrap();
+        let (status, detail) = classify(&s, &p, None, T0 + 7200, 3600).unwrap();
         assert_eq!(status, Status::Waiting);
         assert!(detail.contains("rm -rf build"), "{detail}");
     }
@@ -687,6 +773,6 @@ mod tests {
     #[test]
     fn old_sessions_fall_out_of_the_window() {
         let s = session(1000, 1180, 1180);
-        assert!(classify(&s, &[], T0 + 1180 + 7200, 3600).is_none());
+        assert!(classify(&s, &[], None, T0 + 1180 + 7200, 3600).is_none());
     }
 }

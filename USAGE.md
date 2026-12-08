@@ -116,10 +116,15 @@ opencode 的会话库就在本机，CLI 与桌面端写同一份：
 | 判据 | 结论 | 屏幕文案 |
 | --- | --- | --- |
 | `permission` 里有该 `project_id` 未处理的行 | 等你处理（优先级最高） | `等待权限：<动作> <对象>` |
+| `session_part` 里有没跑完的 `question` 工具（弹选择题等你选） | 等你处理 | 题干原文 + `请回到电脑确认` |
 | `session_v2.time_busy > time_idle` | 正在工作 | `已处理 X 分` |
 | `time_idle >= time_busy` 且 `idle_outcome=succeeded` | 任务完成 | `共用时 X 分` |
 | 同上但 `idle_outcome=failed` | 遇到问题 | `共用时 X 分` |
 | 同上但 `idle_outcome=cancelled` / `canceled` | 已打断 | `共用时 X 分` |
+
+`question` 是 opencode 的「问你一句」（选项式确认），它**不写 `permission` 表**，只在
+`session_part` 里留一条 `name = "question"` 的 tool part；`status` 不是 `completed`／没有
+`time.completed` 就是还挂在那儿。等你选完（`status=completed` + `metadata.answers`）就自动回到工作态。
 
 工作态还会读出**具体在干什么**：从 `session_part` 取最近一次工具调用，翻成「正在执行命令 /
 修改文件 / 读取文件 …」，优先取运行中的工具，没有就退回最近一次调用。左下角的 Context 用量
