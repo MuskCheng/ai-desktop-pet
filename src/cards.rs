@@ -321,6 +321,9 @@ pub struct CardConfig {
     /// 免得卡片上什么都看不到。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bili_last: Option<BiliLast>,
+    /// 五项累计按天结算：记住当前结算日与那天的增量，当天不再重算。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bili_settle: Option<BiliSettle>,
 }
 
 /// B 站五项数据的一天快照。
@@ -343,8 +346,41 @@ pub struct BiliLast {
     pub snap: BiliSnapshot,
 }
 
+/// B 站每天的结算时刻：`total_*` 一天只更新一次，12 点后才把前一天的
+/// 终值写进来。卡片上的五项增减跟着这个节奏走，中午之前不重算。
+pub const BILI_SETTLE_HOUR: u32 = 12;
+
+/// 五项累计的「当前结算日」与那一天的增量。
+///
+/// `total_*` 一天只动一次，可 `inc_*` 和拉取时刻都会影响计算结果——没有
+/// 这块定格的话，中午前后、以及每次刷新都可能把同一个数字算成两个值。
+/// 结算日没变就一直沿用这一份，过了 12 点结算日推进再重算。
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct BiliSettle {
+    /// `total_*` 目前已经结算到哪一天（YYYY-MM-DD）。
+    pub day: String,
+    /// 定格时看到的五项累计值。同一天里这五个数本来不该动，
+    /// 一旦动了说明刚结算、或者换了账号——那就不能再沿用旧增量。
+    #[serde(default)]
+    pub totals: BiliSnapshot,
+    /// 那一天的增量；None 表示当时还没有可比基线。
+    #[serde(default)]
+    pub five: BiliDelta,
+}
+
+impl BiliSettle {
+    /// 五项累计有没有变。粉丝数是实时的，不参与比较。
+    fn same_totals(&self, t: &BiliSnapshot) -> bool {
+        self.totals.plays == t.plays
+            && self.totals.likes == t.likes
+            && self.totals.coins == t.coins
+            && self.totals.shares == t.shares
+            && self.totals.replies == t.replies
+    }
+}
+
 /// 五项数据相对前一天的增减；None 表示还没有可比的历史。
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct BiliDelta {
     pub fans: Option<i64>,
     pub plays: Option<i64>,
@@ -885,9 +921,87 @@ mod tests {
         // 第二天：累计值还停在昨日终值，接口的昨日增量是 19,825。
         let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_756, 19_825), day(2026, 12, 8));
         assert_eq!(d.plays, Some(19_825), "结算前不能显示持平");
-        // 结算后累计真的涨了：按累计差算，接口增量只作兜底。
+        // 结算后累计真的涨了：接口增量是 B 站自己那一天的数字，以它为准。
         let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_806, 40), day(2026, 12, 9));
-        assert_eq!(d.plays, Some(50));
+        assert_eq!(d.plays, Some(40));
+    }
+
+    /// 五项增减一天只该变一次：同一个结算日里无论拉几次、接口数字怎么抖，
+    /// 都沿用当天第一次算出来的值；过了 12 点结算日推进才换新数字。
+    #[test]
+    fn bili_five_stay_frozen_until_next_settlement() {
+        use chrono::{Local, TimeZone};
+        let at = |d, h, m| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).single().unwrap().timestamp();
+        let make = |plays, inc| BiliData {
+            name: "UP".into(),
+            avatar: String::new(),
+            fans: 0,
+            delta: BiliDelta::default(),
+            delta_title: "较前日",
+            plays,
+            likes: 0,
+            coins: 0,
+            shares: 0,
+            replies: 0,
+            inc_plays: inc,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
+        };
+        let mut cfg = CardConfig::default();
+        // 12-08 10:45：结算到 12-06，昨日增量 19,825。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_756, 19_825), at(8, 10, 45));
+        assert_eq!(d.plays, Some(19_825));
+        // 还是同一个结算日，接口数字变了也不跟着跳。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_856_756, 812), at(8, 11, 30));
+        assert_eq!(d.plays, Some(19_825), "同一个结算日内不能变");
+        // 12:05 结算到 12-07，换成新一天的增量。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_876_581, 263), at(8, 12, 5));
+        assert_eq!(d.plays, Some(263), "结算后才换新数字");
+        // 当天后续拉取继续定格。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(3_876_581, 999), at(8, 18, 0));
+        assert_eq!(d.plays, Some(263));
+    }
+
+    /// 接口没给增量（老账号/字段缺失）时，退回两天快照相减；两者都是 0 才是真持平。
+    #[test]
+    fn bili_falls_back_to_snapshot_diff_without_increment() {
+        use chrono::{Local, TimeZone};
+        let day = |d| Local.with_ymd_and_hms(2026, 12, d, 10, 45, 0).single().unwrap().timestamp();
+        let make = |plays| BiliData {
+            name: "UP".into(),
+            avatar: String::new(),
+            fans: 0,
+            delta: BiliDelta::default(),
+            delta_title: "较前日",
+            plays,
+            likes: 0,
+            coins: 0,
+            shares: 0,
+            replies: 0,
+            inc_plays: 0,
+            inc_likes: 0,
+            inc_coins: 0,
+            inc_shares: 0,
+            inc_replies: 0,
+        };
+        let mut cfg = CardConfig::default();
+        bili_snapshot_update(&mut cfg, &make(1_000), day(7));
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(1_350), day(8));
+        assert_eq!(d.plays, Some(350), "没有接口增量就按累计差算");
+        // 累计也没动：这时候才是真的持平。
+        let (d, _) = bili_snapshot_update(&mut cfg, &make(1_350), day(9));
+        assert_eq!(d.plays, Some(0));
+    }
+
+    /// 结算时刻的分界：11:59 还看着前天，12:00 才推进到昨天。
+    #[test]
+    fn bili_settled_day_flips_at_noon() {
+        use chrono::{Local, TimeZone};
+        let at = |h, m| Local.with_ymd_and_hms(2026, 12, 8, h, m, 0).single().unwrap();
+        assert_eq!(bili_settled_day(&at(11, 59)), "2026-12-06");
+        assert_eq!(bili_settled_day(&at(12, 0)), "2026-12-07");
     }
 
     /// 刚接入、还没有前日快照时，退化成和上一次拉取比较，别让卡片一片空白。
@@ -1276,9 +1390,26 @@ pub struct BiliData {
     pub inc_replies: u64,
 }
 
-/// 记下当天五项数据，返回相对参照值的增减与参照说法。
-/// 优先级：上一个自然日的快照（较前日）→ 上一次拉取（较上次）→ 都没有则不画。
-/// 同一天多次刷新只覆盖当天值，不会把当天当成「前日」。只保留最近 7 天。
+/// B 站 `total_*` 当前已经结算到哪一天。
+///
+/// 每天 12 点结算前一天的终值：12 点后看到的是「昨天」，12 点前还是「前天」。
+/// 五项增减以这个日期为基准，所以一天只会变一次，不会中午前后乱跳。
+pub fn bili_settled_day(local: &chrono::DateTime<chrono::Local>) -> String {
+    use chrono::{Duration, Timelike};
+    let back = if local.hour() >= BILI_SETTLE_HOUR { 1 } else { 2 };
+    let day = local.date_naive() - Duration::days(back);
+    day.format("%Y-%m-%d").to_string()
+}
+
+/// 记下当天的五项数据，返回增减与参照说法。
+///
+/// 两条线分开走，因为 B 站自己就是两个节奏：
+/// - **粉丝数**是实时的，每次拉取都跟上一个自然日比，涨了立刻能看见；
+/// - **五项累计**按天结算，`total_*` 一天只更新一次，所以增减跟着「结算日」
+///   定格：结算日没变就沿用上次算好的值，过了 12 点少算一天再重算。
+///
+/// 增减数字优先用接口自己的 `inc_*`（它就是 B 站后台那个「昨日增量」），
+/// 拿不到时才用两天快照相减兜底。两者都为 0 才算真的持平。
 pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (BiliDelta, &'static str) {
     use chrono::{Duration, Local, TimeZone};
     let Some(local) = Local.timestamp_opt(now, 0).single() else {
@@ -1303,55 +1434,69 @@ pub fn bili_snapshot_update(cfg: &mut CardConfig, d: &BiliData, now: i64) -> (Bi
     cfg.bili_history.retain(|e| e.0 >= cutoff);
     cfg.bili_history.sort_by(|a, b| a.0.cmp(&b.0));
 
-    // 1) 有更早的自然日快照：这是用户要的「较前日」。
-    // 2) 刚接入、还没有前日：退化成和上一次拉取比，先让增减有内容可看。
-    //    两次拉取间隔不足 1 分钟时跳过，避免预览连点把差值刷成一片 0。
-    let (prev, title) = match cfg.bili_history.iter().rev().find(|e| e.0 < today) {
-        Some(entry) => (Some(entry.1), "较前日"),
-        None => match last {
-            Some(l) if now - l.at >= 60 => (Some(l.snap), "较上次"),
-            _ => (None, "较前日"),
-        },
+    // 粉丝数：实时。和前一个自然日的快照比，每次拉取都重算；
+    // 刚接入还没有前日时，退化成和上一次拉取比（间隔不足 1 分钟不算，
+    // 免得预览连点把差值刷成一片 0）。
+    let prev_day = cfg.bili_history.iter().rev().find(|e| e.0 < today).map(|e| e.1);
+    let fans = match prev_day {
+        Some(p) => Some(d.fans as i64 - p.fans as i64),
+        None => last
+            .filter(|l| now - l.at >= 60)
+            .map(|l| d.fans as i64 - l.snap.fans as i64),
     };
-    cfg.bili_last = Some(BiliLast { at: now, snap });
-    let diff = |now: u64, before: u64| now as i64 - before as i64;
-    // 五个累计量「较前日」：先两天快照相减。相减为 0 不代表真的没变化——
-    // B 站的 total_* 按天结算，结算前还停在昨日终值（播放 386万 一整天不动，
-    // 但接口的「昨日增量」是 19,825）。所以为 0 时改用接口给的增量，
-    // 五个格子才不会一起写「持平」。
-    let five = |now: u64, before: Option<u64>, inc: u64| -> Option<i64> {
-        match before {
-            Some(before) => {
-                let d = diff(now, before);
-                if d != 0 {
-                    Some(d)
-                } else if inc > 0 {
-                    Some(inc as i64)
-                } else {
-                    Some(0)
-                }
-            }
-            // 还没有任何基线：接口的昨日增量也比一片空白有用。
-            None => (inc > 0).then_some(inc as i64),
+
+    // 五项累计：按结算日定格。同一天里无论刷新几次都用同一份，
+    // 只有过了 12 点（结算日推进）或首次接入才重新算。
+    let settled = bili_settled_day(&local);
+    let frozen = cfg
+        .bili_settle
+        .as_ref()
+        .filter(|s| s.day == settled && s.same_totals(&snap))
+        .map(|s| s.five);
+    let five = match frozen {
+        Some(v) => v,
+        None => {
+            let picked = pick_five(d, prev_day);
+            cfg.bili_settle = Some(BiliSettle { day: settled, totals: snap, five: picked });
+            picked
         }
     };
+
+    cfg.bili_last = Some(BiliLast { at: now, snap });
     (
         BiliDelta {
-            fans: prev.map(|p| diff(d.fans, p.fans)),
-            // 老快照没有播放量字段（反序列化成 0），不能拿它当基线，
-            // 否则第一次会跳出一个「▲ 363万」的假增长。
-            plays: five(
-                d.plays,
-                prev.and_then(|p| (p.plays > 0).then_some(p.plays)),
-                d.inc_plays,
-            ),
-            likes: five(d.likes, prev.map(|p| p.likes), d.inc_likes),
-            coins: five(d.coins, prev.map(|p| p.coins), d.inc_coins),
-            shares: five(d.shares, prev.map(|p| p.shares), d.inc_shares),
-            replies: five(d.replies, prev.map(|p| p.replies), d.inc_replies),
+            fans,
+            plays: five.plays,
+            likes: five.likes,
+            coins: five.coins,
+            shares: five.shares,
+            replies: five.replies,
         },
-        title,
+        if prev_day.is_some() || fans.is_none() { "较前日" } else { "较上次" },
     )
+}
+
+/// 五项的一天增量：先信接口的「昨日增量」，没有才用两天快照相减。
+///
+/// 只相减是不够的——结算之前今天和昨天的累计值一样，差值恒为 0，
+/// 五项会一起显示「持平」，而实际昨天涨了一万多播放。
+fn pick_five(d: &BiliData, prev: Option<BiliSnapshot>) -> BiliDelta {
+    let pick = |now_total: u64, before: Option<u64>, inc: u64| -> Option<i64> {
+        if inc > 0 {
+            return Some(inc as i64);
+        }
+        before.map(|b| now_total as i64 - b as i64)
+    };
+    BiliDelta {
+        fans: None,
+        // 老快照没有播放量字段（反序列化成 0），不能拿它当基线，
+        // 否则第一次会跳出一个「▲ 363万」的假增长。
+        plays: pick(d.plays, prev.and_then(|p| (p.plays > 0).then_some(p.plays)), d.inc_plays),
+        likes: pick(d.likes, prev.map(|p| p.likes), d.inc_likes),
+        coins: pick(d.coins, prev.map(|p| p.coins), d.inc_coins),
+        shares: pick(d.shares, prev.map(|p| p.shares), d.inc_shares),
+        replies: pick(d.replies, prev.map(|p| p.replies), d.inc_replies),
+    }
 }
 
 fn bili_client() -> Result<reqwest::blocking::Client> {
