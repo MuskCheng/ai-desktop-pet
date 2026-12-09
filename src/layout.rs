@@ -509,27 +509,44 @@ fn agent_row(
         size -= 1;
     }
     let name_w = text_width(&line.name, size, false);
-    text(e, &line.name, 16, top + if tight { 18 } else { 24 }, size, name_w + 10);
     let needs_action = line.status == Status::Waiting;
+    // 等待角标放哪：行够高时挪到行底那句「请在电脑上确认」右边——那里是空的。
+    // 之前它紧贴名字后面，黑底会把名字尾巴和下面一行标题一起吃掉（实拍里
+    // 「WorkBuddy」只剩「WorkBudd」，标题的「残留文件」被盖住）。
+    // 只有三只 Agent 把行压到 96 以下、没有那条底线时，才退回名字后面。
+    let badge_at_bottom = needs_action && line.tasks.len() == 1 && !tight && h >= 104;
     let status_x = (16 + name_w + gap).min(pet_x - 104);
     let status_y = top + if tight { 19 } else { 24 };
-    if needs_action {
-        let (bx, by, bw, bh, sz, tx) = if tight {
-            (status_x - 6, top + 8, 96, 18, 5, 11)
-        } else {
-            (status_x - 8, top + 10, 104, 21, 6, 12)
-        };
-        rect_r(e, bx, by, bw, bh, sz, Some(0));
-        text_white(e, &label, status_x, by + bh - 6, tx, 92);
+    // 名字的绘制宽度必须收在角标左边：`name_w` 是估出来的，多给 10px 余量
+    // 会让最后一个字母伸进黑块底下（「WorkBuddy」被盖成「WorkBudd」）；
+    // 但卡得太死又会把最后一个字母裁掉——留 6px 刚好。
+    let name_limit = if needs_action && !badge_at_bottom {
+        name_w + 6
     } else {
-        text(
-            e,
-            &label,
-            status_x,
-            status_y,
-            size,
-            (16 + text_w - status_x).max(24),
-        );
+        name_w + 10
+    };
+    text(e, &line.name, 16, top + if tight { 18 } else { 24 }, size, name_limit);
+    if !badge_at_bottom {
+        // 角标挪到行底之后，名字这一行不再重复写「等你处理」——
+        // 同一句话上下各来一次反而更乱，行底那个黑块已经足够显眼。
+        if needs_action {
+            // 从名字实际右缘外 4px 起笔，别再压上最后一个字母；
+            // 长名字（DeepSeek Harness）也不能让角标顶到宠物身上。
+            let cx = (16 + name_limit + 4).min(pet_x - 100);
+            let (bw, bh, sz, tx) = if tight { (96, 18, 5, 11) } else { (104, 21, 6, 12) };
+            let by = top + if tight { 8 } else { 10 };
+            rect_r(e, cx - 6, by, bw, bh, sz, Some(0));
+            text_white(e, &label, cx, by + bh - 6, tx, bw - 12);
+        } else {
+            text(
+                e,
+                &label,
+                status_x,
+                status_y,
+                size,
+                (16 + text_w - status_x).max(24),
+            );
+        }
     }
 
     if idle {
@@ -569,6 +586,15 @@ fn agent_row(
         }
         if needs_action && h >= 104 {
             text(e, "请在电脑上确认", 16, y + h - 14, 12, text_w);
+            // 角标跟在指引后面那块空地上：黑底白字，和单 Agent 的「请回到电脑确认」同款。
+            if badge_at_bottom {
+                let tw = text_width("请在电脑上确认", 12, false);
+                let bw = (text_width(&label, 12, false) + 18).max(64);
+                let bx = 16 + tw + 10;
+                let by = y + h - 28;
+                rect_r(e, bx, by, bw, 20, 6, Some(0));
+                text_white(e, &label, bx + 9, by + 14, 12, bw - 18);
+            }
         }
     } else {
         if line.tasks.is_empty() {
@@ -1505,9 +1531,63 @@ mod tests {
         assert!(s.contains("你希望用哪个方案"), "题干要上屏，说清确认什么");
     }
 
+    /// 双 Agent 时「等你处理」角标要落在行底「请在电脑上确认」右边那块空地上。
+    /// 之前它紧贴名字，黑底把「WorkBuddy」的尾字母和下面标题一起盖掉了。
     #[test]
-    fn two_agents_same_screen_stays_within_element_budget() {
+    fn multi_waiting_badge_sits_next_to_the_hint() {
         let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(
+            crate::model::Event {
+                task_id: "oc-1".into(),
+                thread_id: Some("oc-1".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "算算帐记账APP项目".into(),
+                detail: "正在执行命令 rg".into(),
+                agent: "opencode".into(),
+                summary: String::new(),
+            },
+            "opencode",
+            now,
+        )
+        .unwrap();
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-1".into(),
+                thread_id: Some("wb-1".into()),
+                seq: 1,
+                status: Status::Waiting,
+                title: "清理 Trae 残留文件".into(),
+                detail: "这次要清理哪些内容？".into(),
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now - 1,
+        )
+        .unwrap();
+        let v = draw(&m, now, 0);
+        let els = v["elements"].as_array().unwrap();
+        let find = |needle: &str| {
+            els.iter()
+                .find(|e| e["content"].as_str() == Some(needle))
+                .cloned()
+                .unwrap_or_else(|| panic!("缺少「{needle}」：{v}"))
+        };
+        let chip = find("等你处理");
+        let hint = find("请在电脑上确认");
+        let name = find("WorkBuddy");
+        let (cx, cy) = (chip["x"].as_i64().unwrap(), chip["y"].as_i64().unwrap());
+        let (hx, hy) = (hint["x"].as_i64().unwrap(), hint["y"].as_i64().unwrap());
+        let ny = name["y"].as_i64().unwrap();
+        assert!((cy - hy).abs() <= 6, "角标应与指引同一行：角标 y={cy}，指引 y={hy}");
+        assert!(cx > hx + 60, "角标应在指引右侧：角标 x={cx}，指引 x={hx}");
+        assert!(cy > ny + 60, "角标不能贴在名字那一行：角标 y={cy}，名字 y={ny}");
+    }
+
+    #[test]
+    fn two_agents_same_screen_stays_within_element_budget() {        let mut m = Model::default();
         m.apply(crate::model::Event {
             task_id: "wb-1".into(), thread_id: Some("wb-chat".into()), seq: 1,
             status: Status::Working, title: "整理知识库索引".into(),
