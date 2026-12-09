@@ -318,12 +318,27 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
             // 之前多 Agent 版式能显示全部任务，solo 版式却只画第一条——
             // 用户在同一 Agent 开两个会话时只看到一个，功能倒退了。这里补齐。
             let rows = tasks.len().min(4);
-            // 任务少时每条给足高度，执行命令内容折成两行；任务多时收紧，
-            // 优先保证都列出来（宁可每条少一行，也不能又丢掉第二条任务）。
-            let row_h = if rows <= 2 { 40 } else if rows == 3 { 34 } else { 30 };
-            let sub_max = if rows <= 3 { 2 } else { 1 };
+            // 行距要同时装下「标题 + 摘要行 + 和下一行标题的间隙」：
+            // 两条任务各给两行摘要（行距 46），三条以上只留一行摘要（36/34）。
+            // 之前三条任务按 34 + 两行摘要排，上一行的第二行命令会直接压进
+            // 下一行标题里——实拍里「清理 Trae 残留文件」被上一行的命令尾巴穿透。
+            let (row_h, sub_max) = if rows <= 2 {
+                (46, 2)
+            } else if rows == 3 {
+                (36, 1)
+            } else {
+                (34, 1)
+            };
+            // 等确认的那条不再靠屏幕底部一个大黑块提示：任务一多就分不清在等
+            // 哪一条，而且那个黑块（y 258~278）压到了底栏横线（274）和
+            // 「已用 x tokens」上——实拍里直接穿模。改成把角标挂到它自己那一行，
+            // 贴在题干右边，一眼知道是哪条要回电脑。
+            const CHIP: &str = "请确认";
+            let chip_w = text_width(CHIP, 11, true) + 16;
+            let chip_x = 246 - chip_w;
             for (i, task) in tasks.iter().take(rows).enumerate() {
                 let y = 146 + i as i32 * row_h;
+                let waiting = task.status() == Status::Waiting;
                 let status_mark = match task.status() {
                     Status::Working => "●",
                     Status::Waiting => "▲",
@@ -336,7 +351,7 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                 text_bold(&mut e, &title, 36, y, 16, 210);
 
                 // 摘要：工作态取活动明细，完成态取总结首句，等待态取题干。
-                let sub = if task.status() == Status::Waiting {
+                let sub = if waiting {
                     let d = task.event.detail.trim();
                     if d.is_empty() { "请回到电脑确认" } else { d }
                 } else if task.status() == Status::Done {
@@ -350,14 +365,24 @@ fn render_solo(model: &Model, now: i64, frame: usize, lines: &[AgentLine]) -> Va
                 } else {
                     task.event.detail.trim()
                 };
-                for (j, line) in title_lines(sub, 28, sub_max).iter().enumerate() {
-                    text_dim(&mut e, line, 36, y + 17 + j as i32 * 13, 11, 210);
+                // 等待行只留一行题干，把右边让给角标；其它行维持原来的折行数。
+                let smax = if waiting { 1 } else { sub_max };
+                let sub_px = if waiting { (chip_x - 10 - 36).max(90) } else { 210 };
+                let sub_units = if waiting {
+                    (sub_px * 2 / 11).max(12) as usize
+                } else {
+                    28
+                };
+                let sub_lines = title_lines(sub, sub_units, smax);
+                for (j, line) in sub_lines.iter().enumerate() {
+                    text_dim(&mut e, line, 36, y + 17 + j as i32 * 13, 11, sub_px);
                 }
-            }
-            // 有任务在等待时给一句明确指引。
-            if needs_action {
-                rect_r(&mut e, 16, 258, 122, 20, 6, Some(0));
-                text_white(&mut e, "请回到电脑确认", 26, 272, 12, 108);
+                if waiting {
+                    // 角标贴在这一行最后一行的右端，只占 15px 高，行距已经让开。
+                    let last = y + 17 + (sub_lines.len().saturating_sub(1)) as i32 * 13;
+                    rect_r(&mut e, chip_x, last - 10, chip_w, 15, 5, Some(0));
+                    text_white(&mut e, CHIP, chip_x + 8, last + 1, 11, chip_w - 16);
+                }
             }
         }
     } else {
@@ -1584,6 +1609,73 @@ mod tests {
         assert!((cy - hy).abs() <= 6, "角标应与指引同一行：角标 y={cy}，指引 y={hy}");
         assert!(cx > hx + 60, "角标应在指引右侧：角标 x={cx}，指引 x={hx}");
         assert!(cy > ny + 60, "角标不能贴在名字那一行：角标 y={cy}，名字 y={ny}");
+    }
+
+    /// 同一 Agent 多任务、其中一条在等确认：角标要挂在**它自己那一行**。
+    /// 之前是屏幕底部一个大黑块（y 258~278），既分不清在等哪条，又压到了
+    /// 底栏横线（274）和「已用 x tokens」上——实拍里直接穿模。
+    #[test]
+    fn solo_multi_task_waiting_chip_sits_on_its_own_row() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.opencode_ctx_used = Some(1_800_000);
+        m.opencode_ctx_size = Some(4_194_304);
+        m.apply(
+            crate::model::Event {
+                task_id: "oc-1".into(),
+                thread_id: Some("oc-1".into()),
+                seq: 1,
+                status: Status::Waiting,
+                title: "算算帐记账APP项目".into(),
+                detail: "dock 栏最终放在哪里？".into(),
+                agent: "opencode".into(),
+                summary: String::new(),
+            },
+            "opencode",
+            now,
+        )
+        .unwrap();
+        m.apply(
+            crate::model::Event {
+                task_id: "oc-2".into(),
+                thread_id: Some("oc-2".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "墨水屏项目转接板".into(),
+                detail: "正在执行命令 rg".into(),
+                agent: "opencode".into(),
+                summary: String::new(),
+            },
+            "opencode",
+            now - 10,
+        )
+        .unwrap();
+        let v = draw(&m, now, 0);
+        let els = v["elements"].as_array().unwrap();
+        let find = |n: &str| {
+            els.iter()
+                .find(|e| e["content"].as_str() == Some(n))
+                .cloned()
+                .unwrap_or_else(|| panic!("缺少「{n}」：{v}"))
+        };
+        let title = find("算算帐记账APP项目");
+        let chip = find("请确认");
+        let ty = title["y"].as_i64().unwrap();
+        let (cx, cy) = (chip["x"].as_i64().unwrap(), chip["y"].as_i64().unwrap());
+        assert!(
+            cy > ty && cy <= ty + 24,
+            "角标应贴在等待那条任务的摘要行：标题 y={ty}，角标 y={cy}"
+        );
+        assert!(cx > 180, "角标靠右摆，别压题干：角标 x={cx}");
+        // 屏上任何黑块都不能跨到底栏横线（274）以下，否则就是穿模。
+        for e in els {
+            if e["type"] == "rect" && e["h"].as_i64().unwrap_or(0) > 0 {
+                let y = e["y"].as_i64().unwrap();
+                let h = e["h"].as_i64().unwrap();
+                assert!(y + h <= 270, "黑块压到底栏：y={y} h={h}（{v}）");
+            }
+        }
+        assert!(v.to_string().contains("已用"), "底栏用量不能被挤掉：{v}");
     }
 
     #[test]

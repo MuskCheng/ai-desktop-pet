@@ -818,7 +818,17 @@ impl Model {
                     None => true,
                 }
             });
-            mine.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
+            // 等确认的那条永远排第一：屏幕一次只画三条，它要是被挤到第四条，
+            // 用户只看得到「正在工作」，根本不知道该回哪条去确认；排第一之后
+            // 行状态也跟着变成「等你处理」，和真实情况一致。
+            // 其余仍按时间倒序，避免心跳把它们换来换去。
+            let order = |t: &Task| {
+                (
+                    t.status() != Status::Waiting,
+                    std::cmp::Reverse((t.updated_at, t.event.seq)),
+                )
+            };
+            mine.sort_by_key(order);
             // 豆包共用一个窗口：界面上只读得到当前标签那一个会话，所以正常活跃行
             // 只留一条；另一条留给「后台未确认」——它曾经读到在跑、切走后读不到了，
             // 标着未确认继续占一行，让屏幕别假装那是当前会话。
@@ -839,8 +849,8 @@ impl Model {
                 .take(active_limit)
                 .cloned()
                 .collect();
-            // 活跃任务内部固定按时间倒序，避免心跳把它们换来换去。
-            active.sort_by_key(|t| std::cmp::Reverse((t.updated_at, t.event.seq)));
+            // 活跃任务内部固定按「等确认优先、其余按时间倒序」，避免心跳把它们换来换去。
+            active.sort_by_key(order);
             let last_terminal = mine
                 .iter()
                 .find(|t| t.status().terminal())
@@ -980,6 +990,41 @@ mod tests {
         assert!(!restored.migrate_cache());
         assert_eq!(restored.tasks.len(), 2);
     }
+    /// 等确认的任务即使是最旧的一条，也要排到最前面：屏幕一次只画三条，
+    /// 它被挤下去的话，用户只看到「正在工作」，不知道该回哪条去确认。
+    #[test]
+    fn waiting_task_is_listed_first_even_when_it_is_the_oldest() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        for (id, status, at) in [
+            ("a", Status::Working, now),
+            ("b", Status::Working, now - 10),
+            ("c", Status::Working, now - 20),
+            ("d", Status::Waiting, now - 30),
+        ] {
+            let mut e = ev(1, status);
+            e.task_id = id.into();
+            e.thread_id = Some(id.into());
+            e.title = format!("任务{id}");
+            m.apply(e, "opencode", at).unwrap();
+        }
+        let lines = m.agent_lines(now);
+        let line = lines
+            .iter()
+            .find(|l| l.source == "opencode")
+            .expect("opencode 该有一行");
+        assert_eq!(line.status, Status::Waiting, "行状态要跟着变成等你处理");
+        assert_eq!(
+            line.tasks[0].event.task_id,
+            "d",
+            "等确认的任务要排第一，实际顺序：{:?}",
+            line.tasks
+                .iter()
+                .map(|t| t.event.task_id.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn running_shows_multiple_chats_but_not_old_turns_or_stale_work() {
         let mut m = Model::default();
