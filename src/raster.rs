@@ -217,6 +217,29 @@ fn draw_rect(c: &mut Canvas, el: &Value) {
     }
 }
 
+/// 像素点阵：`{"type":"bitmap","x":..,"y":..,"rows":["..##..",...],"fill":0}`，
+/// `#` 或 `1` 为墨点，其余留白。用于充电小闪电这类需要逐像素可控的小图标。
+fn draw_bitmap(c: &mut Canvas, el: &Value) {
+    let Some(gray) = el["fill"].as_u64() else {
+        return;
+    };
+    let gray = gray.min(255) as u8;
+    let (x, y) = (int(el, "x", 0), int(el, "y", 0));
+    let Some(rows) = el["rows"].as_array() else {
+        return;
+    };
+    for (dy, row) in rows.iter().enumerate() {
+        let Some(s) = row.as_str() else {
+            continue;
+        };
+        for (dx, ch) in s.chars().enumerate() {
+            if ch == '#' || ch == '1' {
+                c.set(x + dx as i32, y + dy as i32, gray);
+            }
+        }
+    }
+}
+
 /// 小字二值化上限。设备的图片通道最终按 1-bit 显示，12–15px 字的抗锯齿灰边
 /// 会被误差扩散切成斑点，实拍看着就是「发虚」。场景里给文字加 `"crisp": true`
 /// 时，这个尺寸以下直接打成纯黑纯白。
@@ -393,6 +416,7 @@ pub fn render(scene: &Value, fonts: &Fonts) -> Vec<u8> {
         for el in elements {
             match el["type"].as_str() {
                 Some("rect") => draw_rect(&mut canvas, el),
+                Some("bitmap") => draw_bitmap(&mut canvas, el),
                 Some("text") => draw_text(&mut canvas, el, fonts),
                 Some("image") => draw_image(&mut canvas, el),
                 _ => {}
@@ -625,5 +649,22 @@ mod tests {
             (30..=40).contains(&top),
             "字块顶部应在基线上方约一个字号处，实际 {top}"
         );
+    }
+
+    #[test]
+    fn bitmap_plots_exactly_the_marked_pixels() {
+        // 两行点阵：只画 # 所在像素，按 x/y 偏移；越界像素静默忽略。
+        let px = render(
+            &json!({"elements":[{"type":"bitmap","x":399,"y":10,"fill":0,
+                "rows":["##","#."]}]}),
+            &Fonts::load().unwrap(),
+        );
+        let at = |x: i32, y: i32| px[(y * 400 + x) as usize];
+        assert_eq!(at(399, 10), 0, "# 要画成墨点");
+        assert_eq!(at(399, 11), 0, "第二行 # 要画在 y+1");
+        assert_eq!(at(398, 10), 255, ". 必须留白");
+        assert_eq!(at(398, 11), 255, "点阵左侧不能溢出");
+        assert_eq!(at(399, 12), 255, "点阵下方不能溢出");
+        assert_eq!(at(0, 11), 255, "超出右缘的像素不能绕回下一行");
     }
 }

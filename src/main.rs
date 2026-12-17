@@ -3640,10 +3640,11 @@ async fn cmd_run(args: &Args) -> Result<()> {
     );
     if let Ok(s) = dev.status().await {
         println!(
-            "电量 {:?}% | RSSI {:?} dBm",
-            s.battery_percent, s.wifi_rssi_dbm
+            "电量 {:?}% | 充电 {:?} | RSSI {:?} dBm",
+            s.battery_percent, s.charging, s.wifi_rssi_dbm
         );
         model.device_battery = s.battery_percent;
+        model.device_charging = s.charging.unwrap_or(false);
     }
     CONNECTED_AT.store(now(), Ordering::Relaxed);
 
@@ -3715,8 +3716,12 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 if now() - last_battery_at >= 60 {
                     last_battery_at = now();
                     if let Ok(s) = dev.status().await {
-                        if model.device_battery != s.battery_percent {
+                        let charging = s.charging.unwrap_or(false);
+                        if model.device_battery != s.battery_percent
+                            || model.device_charging != charging
+                        {
                             model.device_battery = s.battery_percent;
+                            model.device_charging = charging;
                             store.model = model.clone();
                             let _ = save_store(&store);
                             last_sig = None;
@@ -3744,6 +3749,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                     store.released_at = Some(now());
                     // 设备交还后就不再知道电量，别把上一次的读数挂在页面上。
                     model.device_battery = None;
+                    model.device_charging = false;
                     store.model = model.clone();
                     let _ = save_store(&store);
                     break Ok(());
@@ -3865,7 +3871,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     }
                                 }
                                 if let Some(d) = draft.as_ref() {
-                                    let scene = layout::voice(d, now(), model.device_battery);
+                                    let scene = layout::voice(d, now(), model.battery_state());
                                     push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                                 } else if draft.is_none() {
                                     // 投递成功或丢弃：立刻把主界面推回去，不等下一次扫描。
@@ -4053,7 +4059,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                             "正在识别…",
                             "松手后在本机转写，音频不上传云端",
                             2,
-                            model.device_battery,
+                            model.battery_state(),
                         );
                         push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                         // 首次要载模型（几秒），之后每段只剩推理时间。
@@ -4064,7 +4070,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     "没听清",
                                     "靠近设备再说一次，或直接打字",
                                     0,
-                                    model.device_battery,
+                                    model.battery_state(),
                                 );
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                             }
@@ -4099,7 +4105,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     d.text
                                 );
                                 let scene =
-                                    layout::voice(&d, now(), model.device_battery);
+                                    layout::voice(&d, now(), model.battery_state());
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                                 draft = Some(d);
                             }
@@ -4109,7 +4115,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     "转写失败",
                                     &format!("{e}（先说一次短句试试）"),
                                     0,
-                                    model.device_battery,
+                                    model.battery_state(),
                                 );
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                             }
@@ -4129,6 +4135,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let closed = dev.close().await;
     // 断开后不再知道设备电量，清掉旧读数，免得页面挂着一个过期的数字。
     model.device_battery = None;
+    model.device_charging = false;
     store.model = model;
     let _ = save_store(&store);
     println!("已断开并保存状态。");

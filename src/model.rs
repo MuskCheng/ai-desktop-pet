@@ -339,6 +339,10 @@ pub struct Model {
     /// `None` 表示还没连上设备或固件不报电量，页面右上角就不画电池图标。
     #[serde(default)]
     pub device_battery: Option<u8>,
+    /// 设备是否正在充电（`device.status().charging`），与 `device_battery` 同时刷新；
+    /// 为 true 时电量图标左侧画一个小闪电。
+    #[serde(default)]
+    pub device_charging: bool,
     /// 底部花絮短语。优先用推送时刻从 WorkBuddy 界面读到的真花絮
     /// （见 `set_live_quip`）；读不到时退回内置短语池轮换。
     #[serde(default)]
@@ -481,6 +485,11 @@ impl AgentLine {
 }
 
 impl Model {
+    /// 页面右上角电量显示状态：(百分比, 是否在充电)。还没读到电量时为 `None`。
+    pub fn battery_state(&self) -> Option<(u8, bool)> {
+        self.device_battery.map(|p| (p, self.device_charging))
+    }
+
     /// 重建一次派生的跟随缓存（沿用上游迁移语义）；外部 Agent 事件与设置保留。
     /// 版本 2：轮次 ID 改为时间戳格式（-u<ts>），旧的序号式 ID（-t<N>）全部作废，
     /// 否则尾读重数后的新事件会被旧任务的 seq 挡在门外。

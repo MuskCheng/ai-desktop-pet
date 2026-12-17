@@ -128,7 +128,7 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
             && t.status() == Status::Done
             && !t.event.summary.is_empty()
         {
-            return summary(&t, page, model.device_battery).0;
+            return summary(&t, page, model.battery_state()).0;
         }
     }
     render_multi(model, now, frame)
@@ -169,26 +169,78 @@ const CONTENT_BOTTOM: i32 = 272;
 /// 空闲 Agent 的行高：只留名字、状态和一只最小的宠物。
 const IDLE_H: i32 = 52;
 
-/// 右上角电量图标的尺寸：电池身体 38×20 + 右侧 4px 凸头，整体右缘贴 x=384。
-const BATTERY_W: i32 = 44;
-const BATTERY_H: i32 = 20;
+/// 右上角电量图标的尺寸：电池身体 32×16 + 右侧 3px 凸头，整体右缘贴 x=384。
+const BATTERY_BODY_W: i32 = 32;
+const BATTERY_BODY_H: i32 = 16;
+const BATTERY_NUB_W: i32 = 3;
+const BATTERY_NUB_H: i32 = 7;
+/// 电池身体与凸头之间的空隙。
+const BATTERY_NUB_GAP: i32 = 2;
+/// 电池自身宽度（身体 + 空隙 + 凸头）。
+const BATTERY_W: i32 = BATTERY_BODY_W + BATTERY_NUB_GAP + BATTERY_NUB_W;
+/// 充电闪电：宽 9 × 高 13 的点阵，放在电池左侧，与电池间隔 3px、垂直居中。
+const BOLT_W: i32 = 9;
+const BOLT_H: i32 = 13;
+const BOLT_GAP: i32 = 3;
+/// 小闪电点阵（9×13），`#` 为墨点。逐像素定形，避免斜边被栅格化成台阶。
+const BOLT_ROWS: [&str; BOLT_H as usize] = [
+    "....##...",
+    "...###...",
+    "..###....",
+    ".###.....",
+    "####.....",
+    "########.",
+    "...####..",
+    "...###...",
+    "..###....",
+    ".###.....",
+    ".##......",
+    "##.......",
+    "#........",
+];
 /// 电量图标右缘（与顶栏文字栏右缘一致，留 16px 边距）。
 const BATTERY_RIGHT: i32 = 384;
 
+/// 右上角电量显示状态：(百分比, 是否在充电)。`None` = 还没读到电量。
+pub type Battery = (u8, bool);
+
+/// 电量区（含充电闪电）占用的总宽度，给同一行左边的胶囊让位。
+fn battery_reserve(charging: bool) -> i32 {
+    if charging {
+        BATTERY_W + BOLT_GAP + BOLT_W
+    } else {
+        BATTERY_W
+    }
+}
+
 /// 右上角电量：实心黑底白字 + 右侧小凸头（墨水屏版截图样式）。
-/// 永远贴最右；返回图标左缘 x，供同一行左边的胶囊让位。
-fn battery_icon(e: &mut Vec<Value>, percent: u8) -> i32 {
+/// 充电时在电池左侧画一个小闪电。永远贴最右；返回整个电量区（含闪电）
+/// 最左缘 x，供同一行左边的胶囊让位。
+fn battery_icon(e: &mut Vec<Value>, percent: u8, charging: bool) -> i32 {
     let p = percent.min(100);
     let bx = BATTERY_RIGHT - BATTERY_W;
-    let by = 5;
-    let body_w = 38;
+    let by = 6;
     // 电池身体（实心黑）+ 右侧凸头。
-    rect_r(e, bx, by, body_w, BATTERY_H, 5, Some(0));
-    rect_r(e, bx + body_w + 2, by + 6, 4, 8, 2, Some(0));
-    // 数字反白居中：两位/三位数都在 38px 内放得下。
-    e.push(json!({"type":"text","content":p.to_string(),"x":bx,"y":by + 15,"size":12,
-                  "width_limit":body_w,"weight":"bold","color":255,"align":"center"}));
-    bx
+    rect_r(e, bx, by, BATTERY_BODY_W, BATTERY_BODY_H, 4, Some(0));
+    rect_r(
+        e,
+        bx + BATTERY_BODY_W + BATTERY_NUB_GAP,
+        by + (BATTERY_BODY_H - BATTERY_NUB_H) / 2,
+        BATTERY_NUB_W,
+        BATTERY_NUB_H,
+        1,
+        Some(0),
+    );
+    // 数字反白居中：两位/三位数都在 32px 内放得下。
+    e.push(json!({"type":"text","content":p.to_string(),"x":bx,"y":by + 12,"size":10,
+                  "width_limit":BATTERY_BODY_W,"weight":"bold","color":255,"align":"center"}));
+    if !charging {
+        return bx;
+    }
+    let x = bx - BOLT_GAP - BOLT_W;
+    let y = by + (BATTERY_BODY_H - BOLT_H) / 2;
+    e.push(json!({"type":"bitmap","x":x,"y":y,"fill":0,"rows":BOLT_ROWS}));
+    x
 }
 
 /// 顶栏：`ZECTRIX / AI DESKTOP PET` + 右上角电量。
@@ -201,8 +253,8 @@ fn top_bar(e: &mut Vec<Value>, model: &Model) {
         rect_r(e, 330, 5, 54, 21, 6, Some(0));
         // 文字像素中心对齐黑块中心（黑块 x=330..384，中心 357）。
         text_white(e, "演示", 344, 20, 13, 28);
-    } else if let Some(p) = model.device_battery {
-        battery_icon(e, p);
+    } else if let Some((p, charging)) = model.battery_state() {
+        battery_icon(e, p, charging);
     }
     rect(e, 16, 27, 368, 0, None);
 }
@@ -876,7 +928,7 @@ pub fn summary_pages(text: &str) -> Vec<Vec<String>> {
 ///
 /// 一页只做三件事：这是哪个任务（标题）、AI 说了什么（正文）、现在在哪一页
 /// （页脚）。不画宠物——正文需要整块宽度，形象在这里只会挤掉两行字。
-pub fn summary(task: &Task, page: usize, battery: Option<u8>) -> (Value, usize) {
+pub fn summary(task: &Task, page: usize, battery: Option<Battery>) -> (Value, usize) {
     let pages = summary_pages(&task.event.summary);
     let total = pages.len();
     let idx = page.min(total.saturating_sub(1));
@@ -885,11 +937,14 @@ pub fn summary(task: &Task, page: usize, battery: Option<u8>) -> (Value, usize) 
 
     text(&mut e, "ZECTRIX / 任务总结", 16, 19, 12, 260);
     // 右上角：电池永远最右，已有的「总结」胶囊往左让位。
-    let pill_right = if battery.is_some() { BATTERY_RIGHT - BATTERY_W - 6 } else { 384 };
+    let pill_right = match battery {
+        Some((_, charging)) => BATTERY_RIGHT - battery_reserve(charging) - 6,
+        None => 384,
+    };
     rect_r(&mut e, pill_right - 58, 8, 58, 22, 7, Some(0));
     text_white(&mut e, "总结", pill_right - 58 + 15, 24, 14, 30);
-    if let Some(p) = battery {
-        battery_icon(&mut e, p);
+    if let Some((p, charging)) = battery {
+        battery_icon(&mut e, p, charging);
     }
 
     // 标题最多两行：再长就只剩不下正文，而总结页的重点是内容不是名字。
@@ -920,15 +975,18 @@ pub fn summary(task: &Task, page: usize, battery: Option<u8>) -> (Value, usize) 
 ///
 /// 这一页要回答三个问题，所以版式按「结论 → 内容 → 操作」竖着排：
 /// 投给谁（标题）、说了什么（正文）、现在能做什么（底部）。
-pub fn voice(draft: &crate::voice::Draft, now: i64, battery: Option<u8>) -> Value {
+pub fn voice(draft: &crate::voice::Draft, now: i64, battery: Option<Battery>) -> Value {
     let mut e = vec![];
     text(&mut e, "ZECTRIX / 语音投递", 16, 19, 12, 260);
     // 右上角：电池永远最右，已有的「语音」胶囊往左让位。
-    let pill_right = if battery.is_some() { BATTERY_RIGHT - BATTERY_W - 6 } else { 384 };
+    let pill_right = match battery {
+        Some((_, charging)) => BATTERY_RIGHT - battery_reserve(charging) - 6,
+        None => 384,
+    };
     rect_r(&mut e, pill_right - 58, 8, 58, 22, 7, Some(0));
     text_white(&mut e, "语音", pill_right - 58 + 15, 24, 14, 30);
-    if let Some(p) = battery {
-        battery_icon(&mut e, p);
+    if let Some((p, charging)) = battery {
+        battery_icon(&mut e, p, charging);
     }
 
     // 目标会话：没有会话时也要说清楚「会粘贴到哪儿」，不能让人以为丢失了。
@@ -1019,11 +1077,11 @@ pub fn voice(draft: &crate::voice::Draft, now: i64, battery: Option<u8>) -> Valu
 ///
 /// 只放一句话 + 一行解释：这些状态都是一两秒就过去的，不需要更多信息，
 /// 多写反而让人以为要等他操作。
-pub fn voice_note(title: &str, detail: &str, dots: usize, battery: Option<u8>) -> Value {
+pub fn voice_note(title: &str, detail: &str, dots: usize, battery: Option<Battery>) -> Value {
     let mut e = vec![];
     text(&mut e, "ZECTRIX / 语音投递", 16, 19, 12, 260);
-    if let Some(p) = battery {
-        battery_icon(&mut e, p);
+    if let Some((p, charging)) = battery {
+        battery_icon(&mut e, p, charging);
     }
     text(&mut e, title, 16, 104, 26, 368);
     for (i, line) in title_lines(detail, 46, 3).iter().enumerate() {
@@ -1060,8 +1118,8 @@ mod tests {
         );
         let scenes = [
             voice(&d, 100, None),
-            voice(&d, 130, Some(86)), // 过期后剩 0 秒，不能出现负数
-            voice_note("正在识别…", "松手后在本机转写，音频不上传云端", 2, Some(86)),
+            voice(&d, 130, Some((86, false))), // 过期后剩 0 秒，不能出现负数
+            voice_note("正在识别…", "松手后在本机转写，音频不上传云端", 2, Some((86, false))),
             voice_note("转写失败", "很长的错误信息也要能折行放进版心，不能顶到边框外面去", 0, None),
         ];
         for v in scenes {
@@ -1699,21 +1757,49 @@ mod tests {
             .unwrap_or_else(|| panic!("要有电量数字：{v}"));
         assert_eq!(num["color"].as_i64(), Some(255), "数字要反白：{v}");
         assert_eq!(num["align"].as_str(), Some("center"), "数字在电池里居中：{v}");
-        // 电池身体贴最右：右缘 384，且没有被画布裁掉。
+        // 电池身体贴最右：右缘 384，且没有被画布裁掉。图标比上一版小一圈（32×16）。
         let body = els
             .iter()
-            .find(|e| e["type"] == "rect" && e["h"].as_i64() == Some(20))
+            .find(|e| e["type"] == "rect" && e["h"].as_i64() == Some(16) && e["w"].as_i64() == Some(32))
             .cloned()
             .unwrap_or_else(|| panic!("缺少电池身体：{v}"));
-        let bx = body["x"].as_i64().unwrap();
-        let bw = body["w"].as_i64().unwrap();
-        assert_eq!(bx + bw, 378, "电池身体右缘应为 378（凸头占 380~384）：{v}");
+        let bx = body["x"].as_i64().unwrap() as i32;
+        let bw = body["w"].as_i64().unwrap() as i32;
+        assert_eq!(bx + bw, 379, "电池身体右缘应为 379（凸头占 381~384）：{v}");
         let nub = els
             .iter()
-            .find(|e| e["type"] == "rect" && e["w"].as_i64() == Some(4) && e["h"].as_i64() == Some(8))
+            .find(|e| e["type"] == "rect" && e["w"].as_i64() == Some(3) && e["h"].as_i64() == Some(7))
             .cloned()
             .unwrap_or_else(|| panic!("缺少电池凸头：{v}"));
-        assert_eq!(nub["x"].as_i64().unwrap() + 4, 384, "凸头贴到最右 384：{v}");
+        assert_eq!(nub["x"].as_i64().unwrap() + 3, 384, "凸头贴到最右 384：{v}");
+        assert_eq!(num["size"].as_i64(), Some(10), "缩小后数字字号跟着降：{v}");
+        // 没充电：不画闪电。
+        assert!(
+            !els.iter().any(|e| e["type"] == "bitmap"),
+            "未充电时不该出现闪电：{v}"
+        );
+
+        // 充电中：电池左侧多一个小闪电，整体仍不越过右缘 384。
+        m.device_charging = true;
+        let cv = draw(&m, 2, 0);
+        let bolt = cv["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "bitmap")
+            .cloned()
+            .unwrap_or_else(|| panic!("充电时要有闪电：{cv}"));
+        let bolt_x = bolt["x"].as_i64().unwrap() as i32;
+        let bolt_y = bolt["y"].as_i64().unwrap() as i32;
+        let rows = bolt["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), BOLT_H as usize, "闪电点阵高度应为 {BOLT_H}：{cv}");
+        assert_eq!(bolt_x, bx - BOLT_GAP - BOLT_W, "闪电紧贴电池左侧留 {BOLT_GAP}px 间隙：{cv}");
+        assert_eq!(bolt_y, 6 + (BATTERY_BODY_H - BOLT_H) / 2, "闪电与电池垂直居中：{cv}");
+        for r in rows {
+            assert!(r.as_str().unwrap().chars().count() <= BOLT_W as usize, "闪电点阵宽度不能超过 {BOLT_W}：{cv}");
+        }
+        // 点阵里确实有墨点，不是一张空图。
+        assert!(rows.iter().any(|r| r.as_str().unwrap().contains('#')));
 
         // 演示画面：只留「演示」，不画电池。
         m.demo = Some(Status::Working);
@@ -1748,11 +1834,14 @@ mod tests {
         }];
         let d = crate::voice::Draft::new("把会议纪要整理成三条要点".into(), 3.2, targets, 100);
         let scenes = [
-            summary(&task, 0, Some(86)).0,
+            summary(&task, 0, Some((86, false))).0,
+            summary(&task, 0, Some((86, true))).0,
             summary(&task, 0, None).0,
-            voice(&d, 100, Some(86)),
+            voice(&d, 100, Some((86, false))),
+            voice(&d, 100, Some((86, true))),
             voice(&d, 100, None),
-            voice_note("正在识别…", "松手后在本机转写", 2, Some(86)),
+            voice_note("正在识别…", "松手后在本机转写", 2, Some((86, false))),
+            voice_note("正在识别…", "松手后在本机转写", 2, Some((86, true))),
         ];
         for v in scenes {
             let els = v["elements"].as_array().unwrap();
@@ -1760,6 +1849,12 @@ mod tests {
             let mut pill_right = None;
             let mut battery_left = None;
             for e in els {
+                if e["type"] == "bitmap" {
+                    // 充电闪电也算电量区的一部分：胶囊必须让到闪电左边。
+                    let x = e["x"].as_i64().unwrap();
+                    battery_left = Some(battery_left.map_or(x, |b: i64| b.min(x)));
+                    continue;
+                }
                 if e["type"] != "rect" {
                     continue;
                 }
@@ -1773,7 +1868,7 @@ mod tests {
                     continue;
                 }
                 assert!(x + w <= 384, "右上角元素出界：{v}");
-                if h == 20 && w == 38 {
+                if h == 16 && w == 32 {
                     battery_left = Some(x);
                 } else if h >= 21 && w >= 50 {
                     pill_right = Some(x + w);
@@ -1781,7 +1876,7 @@ mod tests {
             }
             if let Some(bl) = battery_left {
                 if let Some(pr) = pill_right {
-                    assert!(pr <= bl, "胶囊要给电池让位，不能叠在一起：{v}");
+                    assert!(pr <= bl, "胶囊要给电池（含闪电）让位，不能叠在一起：{v}");
                 }
             }
         }
