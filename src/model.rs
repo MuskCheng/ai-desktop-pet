@@ -335,6 +335,10 @@ pub struct Model {
     pub dsh_ctx_used: Option<u32>,
     #[serde(default)]
     pub dsh_ctx_size: Option<u32>,
+    /// 设备电量百分比（0~100）。守护进程每 60 秒查一次 `device.status()` 写入；
+    /// `None` 表示还没连上设备或固件不报电量，页面右上角就不画电池图标。
+    #[serde(default)]
+    pub device_battery: Option<u8>,
     /// 底部花絮短语。优先用推送时刻从 WorkBuddy 界面读到的真花絮
     /// （见 `set_live_quip`）；读不到时退回内置短语池轮换。
     #[serde(default)]

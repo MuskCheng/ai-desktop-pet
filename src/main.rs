@@ -1317,7 +1317,7 @@ fn cmd_voice(args: &Args) -> Result<()> {
                 d.pasted = true;
                 d.expires_at = now() + voice::SEND_SECS;
             }
-            let scene = layout::voice(&d, now());
+            let scene = layout::voice(&d, now(), None);
             let fonts = Fonts::load()?;
             let png = raster::to_png(&scene, &fonts)?;
             let path = args
@@ -3643,6 +3643,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
             "电量 {:?}% | RSSI {:?} dBm",
             s.battery_percent, s.wifi_rssi_dbm
         );
+        model.device_battery = s.battery_percent;
     }
     CONNECTED_AT.store(now(), Ordering::Relaxed);
 
@@ -3657,6 +3658,9 @@ async fn cmd_run(args: &Args) -> Result<()> {
     let mut frame = 0usize;
     let mut last_sig: Option<String> = None;
     let mut last_push_at: Option<i64> = None;
+    // 电量上次查询时刻：固件给的是最近一次 ADC 采样缓存，SDK 建议 ≥30 秒查一次；
+    // 60 秒足够，且值变了才重推，避免为电量频繁刷屏。
+    let mut last_battery_at: i64 = now();
     // 语音投递：录音只能由设备发起、且必须持有连接，所以它天然只在「设备已被
     // 占用」时可用——不常驻设备、不额外抢连接，任务结束就随连接一起消失。
     // 转写进程本身在第一次推送成功后预热（见 warm_asr），把 7 秒的模型加载
@@ -3706,6 +3710,19 @@ async fn cmd_run(args: &Args) -> Result<()> {
                 if recording {
                     continue;
                 }
+                // 电量：每 60 秒问一次设备（固件缓存值，查询不触发采样）。
+                // 变了才落盘并清签名，让下一拍把新电量推上屏；查不到就沿用旧值。
+                if now() - last_battery_at >= 60 {
+                    last_battery_at = now();
+                    if let Ok(s) = dev.status().await {
+                        if model.device_battery != s.battery_percent {
+                            model.device_battery = s.battery_percent;
+                            store.model = model.clone();
+                            let _ = save_store(&store);
+                            last_sig = None;
+                        }
+                    }
+                }
                 // 语音草稿到点就丢：设备不在手边时不能一直占着屏幕，
                 // 也不该让它把设备一直锁在这里。
                 if draft.as_ref().is_some_and(|d| now() >= d.expires_at) {
@@ -3725,6 +3742,9 @@ async fn cmd_run(args: &Args) -> Result<()> {
                     println!("任务已结束（{grace} 秒内没有活跃任务）：释放设备，回到待命。");
                     // 记下交还时刻：外层重新待命后，冷却期内不再立刻抢回来。
                     store.released_at = Some(now());
+                    // 设备交还后就不再知道电量，别把上一次的读数挂在页面上。
+                    model.device_battery = None;
+                    store.model = model.clone();
                     let _ = save_store(&store);
                     break Ok(());
                 }
@@ -3845,7 +3865,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     }
                                 }
                                 if let Some(d) = draft.as_ref() {
-                                    let scene = layout::voice(d, now());
+                                    let scene = layout::voice(d, now(), model.device_battery);
                                     push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                                 } else if draft.is_none() {
                                     // 投递成功或丢弃：立刻把主界面推回去，不等下一次扫描。
@@ -4033,14 +4053,19 @@ async fn cmd_run(args: &Args) -> Result<()> {
                             "正在识别…",
                             "松手后在本机转写，音频不上传云端",
                             2,
+                            model.device_battery,
                         );
                         push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                         // 首次要载模型（几秒），之后每段只剩推理时间。
                         match transcribe_voice(&asr_slot, &clip.path).await {
                             Ok(text) if text.trim().is_empty() => {
                                 println!("[语音] 识别结果为空");
-                                let scene =
-                                    layout::voice_note("没听清", "靠近设备再说一次，或直接打字", 0);
+                                let scene = layout::voice_note(
+                                    "没听清",
+                                    "靠近设备再说一次，或直接打字",
+                                    0,
+                                    model.device_battery,
+                                );
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                             }
                             Ok(text) => {
@@ -4073,7 +4098,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     d.targets.len(),
                                     d.text
                                 );
-                                let scene = layout::voice(&d, now());
+                                let scene =
+                                    layout::voice(&d, now(), model.device_battery);
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                                 draft = Some(d);
                             }
@@ -4083,6 +4109,7 @@ async fn cmd_run(args: &Args) -> Result<()> {
                                     "转写失败",
                                     &format!("{e}（先说一次短句试试）"),
                                     0,
+                                    model.device_battery,
                                 );
                                 push_scene(&dev, scene, &fonts, fmt, &mut last_sig).await;
                             }
@@ -4100,6 +4127,8 @@ async fn cmd_run(args: &Args) -> Result<()> {
     };
 
     let closed = dev.close().await;
+    // 断开后不再知道设备电量，清掉旧读数，免得页面挂着一个过期的数字。
+    model.device_battery = None;
     store.model = model;
     let _ = save_store(&store);
     println!("已断开并保存状态。");

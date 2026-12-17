@@ -240,14 +240,21 @@ fn draw_text(c: &mut Canvas, el: &Value, fonts: &Fonts) {
     // 云端压成黑白的场景显式要求 `crisp`。
     let crisp = el["crisp"].as_bool().unwrap_or(false) && size <= CRISP_MAX_SIZE as f32;
 
-    // 右对齐：先量总宽，再从右边界往左排；量不出宽度时退化为左对齐。
-    let mut pen = x as f32;
-    if el["align"].as_str() == Some("right") {
-        let total: f32 = content
+    // 右对齐 / 居中：先量总宽，再从右边界（或栏中心）落笔；量不出宽度时退化为左对齐。
+    let align = el["align"].as_str();
+    let total: f32 = if matches!(align, Some("right") | Some("center")) {
+        content
             .chars()
             .map(|ch| font.rasterize(ch, size).0.advance_width)
-            .sum();
-        pen = (right as f32 - total).max(x as f32);
+            .sum()
+    } else {
+        0.0
+    };
+    let mut pen = x as f32;
+    match align {
+        Some("right") => pen = (right as f32 - total).max(x as f32),
+        Some("center") => pen = (x as f32 + (limit as f32 - total) / 2.0).max(x as f32),
+        _ => {}
     }
     for ch in content.chars() {
         let (metrics, bitmap) = font.rasterize(ch, size);

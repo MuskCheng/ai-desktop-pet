@@ -128,7 +128,7 @@ pub fn draw(model: &Model, now: i64, frame: usize) -> Value {
             && t.status() == Status::Done
             && !t.event.summary.is_empty()
         {
-            return summary(&t, page).0;
+            return summary(&t, page, model.device_battery).0;
         }
     }
     render_multi(model, now, frame)
@@ -169,14 +169,41 @@ const CONTENT_BOTTOM: i32 = 272;
 /// 空闲 Agent 的行高：只留名字、状态和一只最小的宠物。
 const IDLE_H: i32 = 52;
 
-/// 顶栏：`ZECTRIX / AI DESKTOP PET` + 右上角「实时/演示」徽章。
+/// 右上角电量图标的尺寸：电池身体 38×20 + 右侧 4px 凸头，整体右缘贴 x=384。
+const BATTERY_W: i32 = 44;
+const BATTERY_H: i32 = 20;
+/// 电量图标右缘（与顶栏文字栏右缘一致，留 16px 边距）。
+const BATTERY_RIGHT: i32 = 384;
+
+/// 右上角电量：实心黑底白字 + 右侧小凸头（墨水屏版截图样式）。
+/// 永远贴最右；返回图标左缘 x，供同一行左边的胶囊让位。
+fn battery_icon(e: &mut Vec<Value>, percent: u8) -> i32 {
+    let p = percent.min(100);
+    let bx = BATTERY_RIGHT - BATTERY_W;
+    let by = 5;
+    let body_w = 38;
+    // 电池身体（实心黑）+ 右侧凸头。
+    rect_r(e, bx, by, body_w, BATTERY_H, 5, Some(0));
+    rect_r(e, bx + body_w + 2, by + 6, 4, 8, 2, Some(0));
+    // 数字反白居中：两位/三位数都在 38px 内放得下。
+    e.push(json!({"type":"text","content":p.to_string(),"x":bx,"y":by + 15,"size":12,
+                  "width_limit":body_w,"weight":"bold","color":255,"align":"center"}));
+    bx
+}
+
+/// 顶栏：`ZECTRIX / AI DESKTOP PET` + 右上角电量。
+/// 「实时」胶囊已取消；只有演示画面才画「演示」胶囊，且演示画面不画电池。
 /// 单 Agent 与多 Agent 共用——这是最新样式，不跟着内容区回退。
 fn top_bar(e: &mut Vec<Value>, model: &Model) {
     text(e, "ZECTRIX / AI DESKTOP PET", 16, 21, 11, 250);
-    rect_r(e, 330, 5, 54, 21, 6, Some(0));
     let demo = model.demo.is_some() || model.demo_badge;
-    // 文字像素中心对齐黑块中心（黑块 x=330..384，中心 357）。
-    text_white(e, if demo { "演示" } else { "实时" }, 344, 20, 13, 28);
+    if demo {
+        rect_r(e, 330, 5, 54, 21, 6, Some(0));
+        // 文字像素中心对齐黑块中心（黑块 x=330..384，中心 357）。
+        text_white(e, "演示", 344, 20, 13, 28);
+    } else if let Some(p) = model.device_battery {
+        battery_icon(e, p);
+    }
     rect(e, 16, 27, 368, 0, None);
 }
 
@@ -535,26 +562,25 @@ fn agent_row(
     }
     let name_w = text_width(&line.name, size, false);
     let needs_action = line.status == Status::Waiting;
-    // 等待角标放哪：行够高时挪到行底那句「请在电脑上确认」右边——那里是空的。
-    // 之前它紧贴名字后面，黑底会把名字尾巴和下面一行标题一起吃掉（实拍里
-    // 「WorkBuddy」只剩「WorkBudd」，标题的「残留文件」被盖住）。
-    // 只有三只 Agent 把行压到 96 以下、没有那条底线时，才退回名字后面。
+    // 等待角标放哪：
+    // 1) 单任务且行够高 → 行底「请在电脑上确认」右边那块空地；
+    // 2) 同一 Agent 多任务 → 挂到等待那条任务自己的标题行上（下面画），
+    //    名字这一行不再放黑块——实拍里黑块紧贴名字，把「WorkBuddy」的尾字母盖掉了；
+    // 3) 只剩紧凑行（三只 Agent）且单任务 → 才退回名字后面。
     let badge_at_bottom = needs_action && line.tasks.len() == 1 && !tight && h >= 104;
+    let badge_on_task = needs_action && line.tasks.len() > 1;
+    let badge_after_name = needs_action && !badge_at_bottom && !badge_on_task;
     let status_x = (16 + name_w + gap).min(pet_x - 104);
     let status_y = top + if tight { 19 } else { 24 };
-    // 名字的绘制宽度必须收在角标左边：`name_w` 是估出来的，多给 10px 余量
-    // 会让最后一个字母伸进黑块底下（「WorkBuddy」被盖成「WorkBudd」）；
-    // 但卡得太死又会把最后一个字母裁掉——留 6px 刚好。
-    let name_limit = if needs_action && !badge_at_bottom {
-        name_w + 6
-    } else {
-        name_w + 10
-    };
+    // 名字的绘制宽度多给 16px 余量：实测「WorkBuddy」比估算宽 9px，
+    // 只给 6px 会把最后一个字母裁掉。状态词 / 角标都从估算右缘之后起笔，
+    // 宁可离远一点，也不能压字。
+    let name_limit = name_w + 16;
     text(e, &line.name, 16, top + if tight { 18 } else { 24 }, size, name_limit);
     if !badge_at_bottom {
-        // 角标挪到行底之后，名字这一行不再重复写「等你处理」——
-        // 同一句话上下各来一次反而更乱，行底那个黑块已经足够显眼。
-        if needs_action {
+        // 角标挪走之后，名字这一行不再重复写「等你处理」——
+        // 同一句话上下各来一次反而更乱，黑块已经足够显眼。
+        if badge_after_name {
             // 从名字实际右缘外 4px 起笔，别再压上最后一个字母；
             // 长名字（DeepSeek Harness）也不能让角标顶到宠物身上。
             let cx = (16 + name_limit + 4).min(pet_x - 100);
@@ -650,17 +676,31 @@ fn agent_row(
             let row_h = 34;
             let rows = (((h - if tight { 42 } else { 52 }) / row_h).clamp(1, 3)) as usize;
             let lead = top + if tight { 36 } else { 44 };
+            // 等确认的那条在自己的标题行右端挂黑角标（和单 Agent 多任务同款）：
+            // 一眼看出是哪条要回电脑，也不再去挤名字那一行。
+            const CHIP: &str = "请确认";
+            let chip_w = text_width(CHIP, 11, true) + 14;
+            let chip_x = 16 + text_w - chip_w;
             for (i, task) in line.tasks.iter().take(rows).enumerate() {
                 let y0 = lead + i as i32 * row_h;
+                let waiting = task.status() == Status::Waiting;
                 let mark = if task.event.detail.ends_with(UNCONFIRMED_SUFFIX) {
                     "（后台）"
                 } else {
                     ""
                 };
-                // 前缀「· 」和后缀「（后台）」也占宽度，标题的预算得先扣掉。
-                let budget = text_w - text_width("· ", 14, false) - text_width(mark, 14, false);
+                // 前缀「· 」、后缀「（后台）」和角标都占宽度，标题预算先扣掉。
+                let chip_room = if waiting { chip_w + 8 } else { 0 };
+                let budget = text_w
+                    - text_width("· ", 14, false)
+                    - text_width(mark, 14, false)
+                    - chip_room;
                 let t = one_line_title(&task.event.title, 14, false, budget);
                 text(e, &format!("· {t}{mark}"), 16, y0, 14, text_w);
+                if waiting {
+                    rect_r(e, chip_x, y0 - 11, chip_w, 15, 5, Some(0));
+                    text_white(e, CHIP, chip_x + 7, y0 + 1, 11, chip_w - 14);
+                }
                 let sub = task.event.detail.trim();
                 if !sub.is_empty() {
                     let du = (text_w * 2 / 11).max(8) as usize;
@@ -836,7 +876,7 @@ pub fn summary_pages(text: &str) -> Vec<Vec<String>> {
 ///
 /// 一页只做三件事：这是哪个任务（标题）、AI 说了什么（正文）、现在在哪一页
 /// （页脚）。不画宠物——正文需要整块宽度，形象在这里只会挤掉两行字。
-pub fn summary(task: &Task, page: usize) -> (Value, usize) {
+pub fn summary(task: &Task, page: usize, battery: Option<u8>) -> (Value, usize) {
     let pages = summary_pages(&task.event.summary);
     let total = pages.len();
     let idx = page.min(total.saturating_sub(1));
@@ -844,8 +884,13 @@ pub fn summary(task: &Task, page: usize) -> (Value, usize) {
     let mut e = vec![];
 
     text(&mut e, "ZECTRIX / 任务总结", 16, 19, 12, 260);
-    rect_r(&mut e, 326, 8, 58, 22, 7, Some(0));
-    text_white(&mut e, "总结", 341, 24, 14, 30);
+    // 右上角：电池永远最右，已有的「总结」胶囊往左让位。
+    let pill_right = if battery.is_some() { BATTERY_RIGHT - BATTERY_W - 6 } else { 384 };
+    rect_r(&mut e, pill_right - 58, 8, 58, 22, 7, Some(0));
+    text_white(&mut e, "总结", pill_right - 58 + 15, 24, 14, 30);
+    if let Some(p) = battery {
+        battery_icon(&mut e, p);
+    }
 
     // 标题最多两行：再长就只剩不下正文，而总结页的重点是内容不是名字。
     let title = title_lines(&task.event.title, 24, 2);
@@ -875,11 +920,16 @@ pub fn summary(task: &Task, page: usize) -> (Value, usize) {
 ///
 /// 这一页要回答三个问题，所以版式按「结论 → 内容 → 操作」竖着排：
 /// 投给谁（标题）、说了什么（正文）、现在能做什么（底部）。
-pub fn voice(draft: &crate::voice::Draft, now: i64) -> Value {
+pub fn voice(draft: &crate::voice::Draft, now: i64, battery: Option<u8>) -> Value {
     let mut e = vec![];
     text(&mut e, "ZECTRIX / 语音投递", 16, 19, 12, 260);
-    rect_r(&mut e, 326, 8, 58, 22, 7, Some(0));
-    text_white(&mut e, "语音", 341, 24, 14, 30);
+    // 右上角：电池永远最右，已有的「语音」胶囊往左让位。
+    let pill_right = if battery.is_some() { BATTERY_RIGHT - BATTERY_W - 6 } else { 384 };
+    rect_r(&mut e, pill_right - 58, 8, 58, 22, 7, Some(0));
+    text_white(&mut e, "语音", pill_right - 58 + 15, 24, 14, 30);
+    if let Some(p) = battery {
+        battery_icon(&mut e, p);
+    }
 
     // 目标会话：没有会话时也要说清楚「会粘贴到哪儿」，不能让人以为丢失了。
     let target = match draft.target() {
@@ -969,9 +1019,12 @@ pub fn voice(draft: &crate::voice::Draft, now: i64) -> Value {
 ///
 /// 只放一句话 + 一行解释：这些状态都是一两秒就过去的，不需要更多信息，
 /// 多写反而让人以为要等他操作。
-pub fn voice_note(title: &str, detail: &str, dots: usize) -> Value {
+pub fn voice_note(title: &str, detail: &str, dots: usize, battery: Option<u8>) -> Value {
     let mut e = vec![];
     text(&mut e, "ZECTRIX / 语音投递", 16, 19, 12, 260);
+    if let Some(p) = battery {
+        battery_icon(&mut e, p);
+    }
     text(&mut e, title, 16, 104, 26, 368);
     for (i, line) in title_lines(detail, 46, 3).iter().enumerate() {
         text(&mut e, line, 16, 150 + i as i32 * 20, 15, 360);
@@ -1006,10 +1059,10 @@ mod tests {
             100,
         );
         let scenes = [
-            voice(&d, 100),
-            voice(&d, 130), // 过期后剩 0 秒，不能出现负数
-            voice_note("正在识别…", "松手后在本机转写，音频不上传云端", 2),
-            voice_note("转写失败", "很长的错误信息也要能折行放进版心，不能顶到边框外面去", 0),
+            voice(&d, 100, None),
+            voice(&d, 130, Some(86)), // 过期后剩 0 秒，不能出现负数
+            voice_note("正在识别…", "松手后在本机转写，音频不上传云端", 2, Some(86)),
+            voice_note("转写失败", "很长的错误信息也要能折行放进版心，不能顶到边框外面去", 0, None),
         ];
         for v in scenes {
             let e = v["elements"].as_array().unwrap();
@@ -1029,11 +1082,11 @@ mod tests {
             source: "opencode".into(),
         }];
         let mut d = crate::voice::Draft::new("把今天的会议纪要整理成三条要点".into(), 2.0, targets, 0);
-        let s = voice(&d, 0).to_string();
+        let s = voice(&d, 0, None).to_string();
         assert!(s.contains("选定"), "opencode 不该提示粘贴到输入框：{s}");
         assert!(!s.contains("粘贴到输入框"), "{s}");
         d.pasted = true;
-        let s2 = voice(&d, 0).to_string();
+        let s2 = voice(&d, 0, None).to_string();
         assert!(s2.contains("已选定会话，再按一次发送"), "{s2}");
     }
 
@@ -1115,7 +1168,7 @@ mod tests {
             updated_at: 1_700_000_000,
             stale: false,
         };
-        let (scene, total) = summary(&task, 0);
+        let (scene, total) = summary(&task, 0, None);
         assert!(total > 1);
         let e = scene["elements"].as_array().unwrap();
         assert!(e.len() <= 80);
@@ -1609,6 +1662,237 @@ mod tests {
         assert!((cy - hy).abs() <= 6, "角标应与指引同一行：角标 y={cy}，指引 y={hy}");
         assert!(cx > hx + 60, "角标应在指引右侧：角标 x={cx}，指引 x={hx}");
         assert!(cy > ny + 60, "角标不能贴在名字那一行：角标 y={cy}，名字 y={ny}");
+    }
+
+    /// 顶栏右上角：实时胶囊已取消，有电量时画电池（实心黑底白字 + 右侧凸头），
+    /// 没电量时留空；演示画面只留「演示」胶囊、不画电池。
+    #[test]
+    fn top_bar_shows_battery_and_drops_live_badge() {
+        let mut m = Model::default();
+        m.apply(
+            crate::model::Event {
+                task_id: "t".into(),
+                thread_id: None,
+                seq: 1,
+                status: Status::Working,
+                title: "算算帐记账APP项目".into(),
+                detail: "正在执行命令 rg".into(),
+                agent: "opencode".into(),
+                summary: String::new(),
+            },
+            "opencode",
+            1,
+        )
+        .unwrap();
+        // 没有电量读数：不画电池，也不再出现「实时」。
+        let s = draw(&m, 2, 0).to_string();
+        assert!(!s.contains("实时"), "实时胶囊已取消：{s}");
+        assert!(!s.contains("\"content\":\"86\""), "没有读数时不该画电池：{s}");
+
+        m.device_battery = Some(86);
+        let v = draw(&m, 2, 0);
+        let els = v["elements"].as_array().unwrap();
+        let num = els
+            .iter()
+            .find(|e| e["content"].as_str() == Some("86"))
+            .cloned()
+            .unwrap_or_else(|| panic!("要有电量数字：{v}"));
+        assert_eq!(num["color"].as_i64(), Some(255), "数字要反白：{v}");
+        assert_eq!(num["align"].as_str(), Some("center"), "数字在电池里居中：{v}");
+        // 电池身体贴最右：右缘 384，且没有被画布裁掉。
+        let body = els
+            .iter()
+            .find(|e| e["type"] == "rect" && e["h"].as_i64() == Some(20))
+            .cloned()
+            .unwrap_or_else(|| panic!("缺少电池身体：{v}"));
+        let bx = body["x"].as_i64().unwrap();
+        let bw = body["w"].as_i64().unwrap();
+        assert_eq!(bx + bw, 378, "电池身体右缘应为 378（凸头占 380~384）：{v}");
+        let nub = els
+            .iter()
+            .find(|e| e["type"] == "rect" && e["w"].as_i64() == Some(4) && e["h"].as_i64() == Some(8))
+            .cloned()
+            .unwrap_or_else(|| panic!("缺少电池凸头：{v}"));
+        assert_eq!(nub["x"].as_i64().unwrap() + 4, 384, "凸头贴到最右 384：{v}");
+
+        // 演示画面：只留「演示」，不画电池。
+        m.demo = Some(Status::Working);
+        let ds = draw(&m, 2, 0).to_string();
+        assert!(ds.contains("演示"), "演示画面要保留演示胶囊：{ds}");
+        assert!(!ds.contains("\"content\":\"86\""), "演示画面不画电池：{ds}");
+    }
+
+    /// 任务总结页 / 语音投递页右上角原本就有胶囊：电池来了要往左让位，
+    /// 电池永远最右，两块不能叠在一起。
+    #[test]
+    fn existing_pills_make_room_for_battery() {
+        let task = Task {
+            event: crate::model::Event {
+                task_id: "t".into(),
+                thread_id: None,
+                seq: 1,
+                status: Status::Done,
+                title: "把项目文档补齐并发布".into(),
+                detail: String::new(),
+                agent: "WorkBuddy".into(),
+                summary: "结论：三处文档已更新。".into(),
+            },
+            source: "workbuddy".into(),
+            updated_at: 1_700_000_000,
+            stale: false,
+        };
+        let targets = vec![crate::voice::Target {
+            session: "a".into(),
+            title: "基础固件编译".into(),
+            source: "workbuddy".into(),
+        }];
+        let d = crate::voice::Draft::new("把会议纪要整理成三条要点".into(), 3.2, targets, 100);
+        let scenes = [
+            summary(&task, 0, Some(86)).0,
+            summary(&task, 0, None).0,
+            voice(&d, 100, Some(86)),
+            voice(&d, 100, None),
+            voice_note("正在识别…", "松手后在本机转写", 2, Some(86)),
+        ];
+        for v in scenes {
+            let els = v["elements"].as_array().unwrap();
+            // 所有右上角黑块都必须在画布内，且不能压到 x=384 之外。
+            let mut pill_right = None;
+            let mut battery_left = None;
+            for e in els {
+                if e["type"] != "rect" {
+                    continue;
+                }
+                let (x, y, w, h) = (
+                    e["x"].as_i64().unwrap(),
+                    e["y"].as_i64().unwrap(),
+                    e["w"].as_i64().unwrap(),
+                    e["h"].as_i64().unwrap(),
+                );
+                if y > 12 {
+                    continue;
+                }
+                assert!(x + w <= 384, "右上角元素出界：{v}");
+                if h == 20 && w == 38 {
+                    battery_left = Some(x);
+                } else if h >= 21 && w >= 50 {
+                    pill_right = Some(x + w);
+                }
+            }
+            if let Some(bl) = battery_left {
+                if let Some(pr) = pill_right {
+                    assert!(pr <= bl, "胶囊要给电池让位，不能叠在一起：{v}");
+                }
+            }
+        }
+        // 没有电池时胶囊仍贴最右。
+        let v = summary(&task, 0, None).0;
+        let pill = v["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "rect" && e["w"].as_i64() == Some(58))
+            .cloned()
+            .unwrap();
+        assert_eq!(pill["x"].as_i64().unwrap() + 58, 384, "无电池时胶囊贴最右：{v}");
+    }
+
+    /// 多 Agent 行里同一 Agent 有多条任务时，「等你处理」不能再以黑块贴在
+    /// 名字后面（实拍把 WorkBuddy 的尾字母盖掉了）；改成名字后写普通状态词，
+    /// 角标挂到等待那条任务自己的标题行上。
+    #[test]
+    fn multi_agent_multi_task_waiting_chip_goes_on_task_line() {
+        let mut m = Model::default();
+        let now = 1_700_000_000;
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-1".into(),
+                thread_id: Some("wb-1".into()),
+                seq: 1,
+                status: Status::Waiting,
+                title: "AI桌搭".into(),
+                detail: "墨水屏只有黑白，电池图标按哪种画？".into(),
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now,
+        )
+        .unwrap();
+        m.apply(
+            crate::model::Event {
+                task_id: "wb-2".into(),
+                thread_id: Some("wb-2".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "算算帐App开发".into(),
+                detail: "正在处理任务".into(),
+                agent: "WorkBuddy".into(),
+                summary: String::new(),
+            },
+            "workbuddy",
+            now - 10,
+        )
+        .unwrap();
+        m.apply(
+            crate::model::Event {
+                task_id: "oc-1".into(),
+                thread_id: Some("oc-1".into()),
+                seq: 1,
+                status: Status::Working,
+                title: "task-round45 模拟".into(),
+                detail: "正在写文件".into(),
+                agent: "opencode".into(),
+                summary: String::new(),
+            },
+            "opencode",
+            now - 20,
+        )
+        .unwrap();
+        let v = draw(&m, now, 0);
+        let els = v["elements"].as_array().unwrap();
+        let name = els
+            .iter()
+            .find(|e| e["content"].as_str() == Some("WorkBuddy"))
+            .cloned()
+            .unwrap_or_else(|| panic!("缺少名字：{v}"));
+        let nx = name["x"].as_i64().unwrap();
+        let ny = name["y"].as_i64().unwrap();
+        // 名字的绘制宽度要给足（实测 WorkBuddy 比估算宽 9px），不能被裁掉。
+        let limit = name["width_limit"].as_i64().unwrap();
+        assert!(
+            limit >= i64::from(text_width("WorkBuddy", 16, false)) + 12,
+            "名字宽度要给足：{v}"
+        );
+        // 名字那一行附近不能有任何实心黑块压着。
+        for e in els {
+            if e["type"] != "rect" || e["h"].as_i64().unwrap_or(0) == 0 {
+                continue;
+            }
+            let (x, y, w, h) = (
+                e["x"].as_i64().unwrap(),
+                e["y"].as_i64().unwrap(),
+                e["w"].as_i64().unwrap(),
+                e["h"].as_i64().unwrap(),
+            );
+            let overlap_y = y < ny + 2 && y + h > ny - 14;
+            let overlap_x = x < nx + limit && x + w > nx;
+            assert!(!(overlap_y && overlap_x), "黑块压到名字了：rect=({x},{y},{w},{h}) 名字=({nx},{ny})：{v}");
+        }
+        // 角标挂在等待那条任务的标题行（在名字行下面），而不是贴在名字后面。
+        let chip = els
+            .iter()
+            .find(|e| e["content"].as_str() == Some("请确认"))
+            .cloned()
+            .unwrap_or_else(|| panic!("等待任务要有「请确认」角标：{v}"));
+        assert!(chip["y"].as_i64().unwrap() > ny + 20, "角标应在任务行上、不在名字行：{v}");
+        // 状态词仍以普通文字写出来。
+        let label = els
+            .iter()
+            .find(|e| e["content"].as_str() == Some("等你处理"))
+            .cloned()
+            .unwrap_or_else(|| panic!("名字后要写状态词：{v}"));
+        assert_eq!(label["color"].as_i64(), None, "状态词是普通黑字，不是黑底角标：{v}");
     }
 
     /// 同一 Agent 多任务、其中一条在等确认：角标要挂在**它自己那一行**。
