@@ -3,7 +3,7 @@
 **把四只 AI 的工作状态，放到桌角那块 400×300 的墨水屏上。**
 WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏不轮播——抬头就知道谁在干活、谁在等你、谁做完了。
 
-`Windows 10 / 11 x64` · `v0.9.13` · `MIT` · 单文件 10.4 MB，无需 .NET / VC++ / Rust 运行时
+`Windows 10 / 11 x64` · `v0.9.13` · `MIT` · 单文件 10.7 MB，无需 .NET / VC++ / Rust 运行时
 
 <p align="center">
   <img src="docs/three-agents.png" width="480" alt="三只 Agent 同屏示例">
@@ -25,9 +25,24 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 | **语音输入** | 按住设备确认键说话，本机 whisper 转写，两次确认后发送；音频不出本机。 |
 | **翻页看总结** | 完成后把 AI 最后那段结论推到设备，↑↓ 翻页读完，不用切回电脑。 |
 | **十二套造型** | 一只 Agent 一套自己的形象，不复用：七只猫归 WorkBuddy（默认星芽喵），小豆归豆包，小码与码耳归 opencode，两套鲸鱼归 DSH。 |
-| **双通道推送** | 本机直连设备；配了极趣云 API Key 就同时走云端，不用选通道。 |
+| **双通道推送** | 默认本机局域网直连，不需要任何云端 Key；配了极趣云 API Key 才额外同时走云端，不用选通道。 |
 
 每一项的细节（状态怎么推导、按键表、占用策略、卡片统计口径）都在 **[USAGE.md](USAGE.md)**。
+
+---
+
+## 适用设备与版本
+
+| 项 | 要求 |
+| --- | --- |
+| **电脑** | Windows 10 / 11 x64（macOS、Linux 未验证） |
+| **设备** | ZECTRIX Note 4（黑白墨水屏，画布 400×300）；**不适用于 Note 4C** |
+| **固件** | 中文固件 **3.7.5**（与当前 SDK 0.2.0 配套；不自动升级固件，也不承诺其他版本兼容） |
+| **本地推送 SDK** | [zectrix-local-push-sdk](https://github.com/itopinion/zectrix-local-push-sdk) **0.2.0**，以路径依赖放在本仓库同级目录 |
+| **网络** | 电脑与设备在同一可互通局域网；设备端开启「联网保持」（旧固件叫「待机保持 Wi-Fi」） |
+| **云端 Key** | 本地直连**不需要**极趣云 API Key；只有启用云端第二通道或推送中心的数据卡片（微信读书 / B 站）才需要各自配置 |
+
+> 应用是电脑上持续运行的本地程序，不是固件。账号、Key、设备地址与个人数据只留在本机 `state.json` 与本机日志里，不写进仓库、共享任务或提交信息。
 
 ---
 
@@ -35,15 +50,15 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 
 | 你是 | 怎么做 | 大概耗时 |
 | --- | --- | --- |
-| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.13-windows-x64.exe`，**双击** | 1 分钟 |
+| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.13-windows-x64.exe` 与 `SHA256SUMS.txt`，核对校验值后**双击** | 1 分钟 |
 | **想从源码起** | `git clone` 后跑 `scripts\install.ps1 -Auto`（缺工具链会自己装） | 3–8 分钟 |
-| **交给 AI** | 让它读仓库根目录的 [AGENTS.md](AGENTS.md)，跑同一条命令 | 同上 |
+| **交给 AI** | 把下面[「交给 AI 的任务」](#交给-ai-的任务)整段复制给本机 AI，它会读 [AGENTS.md](AGENTS.md) 并跑同一条命令 | 同上 |
 
-### 装之前：设备上打开「待机保持 Wi-Fi」
+### 装之前：设备上打开「联网保持」
 
 这一步程序替不了。设备空闲约 2 分钟就会从 Wi-Fi 下线，之后推送一定失败。
 
-> 设备 → 设置 → 网络同步 → **待机保持 Wi-Fi**（固件 3.7.5 显示为「联网保持」）
+> 设备 → 设置 → 网络同步 → **联网保持**（旧固件 3.7.2 显示为「待机保持 Wi-Fi」）
 > 同一页能看到设备 IP，记不记都行——程序能自动发现。
 
 ### 双击之后发生了什么
@@ -61,6 +76,13 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 ```powershell
 git clone https://github.com/MuskCheng/ai-desktop-pet.git
 cd ai-desktop-pet
+# SDK 必须与本仓库同级（Cargo.toml 用 path 依赖 ../zectrix-local-push-sdk）
+git clone https://github.com/itopinion/zectrix-local-push-sdk.git ..\zectrix-local-push-sdk
+# 可选：先核对 SDK 自身示例与测试（当前 0.2.0 配套固件 3.7.5）
+cd ..\zectrix-local-push-sdk
+cargo test --locked
+cargo check --locked --examples
+cd ..\ai-desktop-pet
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 ```
 
@@ -68,9 +90,24 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 只构建不安装用不带 `-Auto` 的版本。成功判定：末尾 `DONE`、`target\release\ai-desktop-pet.exe` 存在、
 测试全 `ok`、`%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe` 存在。
 
-前提：两个仓库必须同级（`Cargo.toml` 用 path 依赖 `../zectrix-local-push-sdk`），脚本会自己处理。
+手动构建时若 CMake 对旧版 Opus 构建脚本报兼容性错误，先设 `$env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'`。
 失败时按退出码对照：[AGENTS.md](AGENTS.md)。
 </details>
+
+---
+
+## 首次验证
+
+装好或换机后，按下面几步确认，**演示状态不算真实任务进度**：
+
+1. **核对设备与画面**：`ai-desktop-pet check --target <IP>` 读到电量/RSSI 后，再 `ai-desktop-pet push --target <IP>`（或后台点一次推送），等 9 秒以上看设备是否出现画面。
+2. **核对跟随与按键**：在 WorkBuddy（或对应 Agent）里发一条**明确标注的测试任务**，例如「【桌宠测试】先问我一个问题，等我确认后再给出结论」，依次核对：
+   - 设备显示「正在工作」，当前实施状态随工具调用变化；
+   - 需要你处理时切到「等你处理 / 请确认」，并响提示音（设备上不能批准操作，确认仍需回电脑对应窗口）；
+   - 你确认后任务继续，完成后显示「任务完成」并响完成提示音；
+   - ↑↓ 翻页看总结，确认键回首页与自动跟随。
+3. **核对上下文与释放**：上下文占用百分比与 Agent 自己界面的数字一致；任务结束超过宽限时间（默认 5 分钟）后设备被交还，日志出现释放记录。
+4. **汇报口径**：分别说明构建结果、本地预览、设备显示完成回执（`push` / `watch.log` 的「已推送」）与实屏观察；只跑过 `preview --demo` 或后台 `demo` 卡片时，明确标注「仅演示，未验证真实任务」。
 
 ---
 
@@ -126,14 +163,28 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 | --- | --- |
 | *(不带参数)* | 安装并打开后台——双击走的就是这条 |
 | `init` | 首次引导：连设备（不填 IP 自动发现）→ 预览 → 确认推送 → 开自启 |
-| `check [--target <IP>]` / `push` | 只核对设备 / 推一帧画面 |
-| `autostart on\|off\|status` | 开机自启与守护的开关、状态 |
+| `check [--target <IP>]` / `push [--target <IP>]` | 只核对设备 / 推一帧画面 |
+| `preview [--demo <状态>] [--out <PNG>]` | 不连设备，本地渲染 400×300 预览 |
+| `autostart on\|off\|status [--target <IP>]` | 开机自启与守护的开关、状态 |
 | `skin list\|set <id>` | 查看 / 切换造型 |
 | `summary on\|off\|show` | 任务完成后翻页看总结 |
 | `sessions` / `quip` | 诊断：可跟随的会话 / 当前读到的花絮 |
 | `web [--port N]` | 手动启动后台（守护默认已起） |
 
 完整清单（语音、卡片、豆包推送、DSH 诊断等）见 [USAGE.md](USAGE.md#常用命令)。
+
+---
+
+## 启动 / 停止 / 卸载 / 更新
+
+| 操作 | 做法 |
+| --- | --- |
+| **启动** | 双击 exe，或 `ai-desktop-pet`（不带参数）安装并打开后台；常驻跟随由看门狗/守护负责，临时前台调试用 `ai-desktop-pet watch` 或 `run`。 |
+| **停止** | 后台：`ai-desktop-pet autostart off`（先停看门狗再停守护）；前台：`Ctrl+C`（发送 `close()` 后退出，不自动重连）。只关自启保留当前进程用 `autostart off --keep-alive`。 |
+| **卸载** | `ai-desktop-pet autostart off` → 删除 `%LOCALAPPDATA%\zectrix-ai-desktop-pet` 目录；不触碰 Agent 数据与设备数据。 |
+| **更新** | 用 Release 新 exe：`autostart off` → 覆盖 `%LOCALAPPDATA%\zectrix-ai-desktop-pet\bin\ai-desktop-pet.exe` → `autostart on --target <IP>` → `--version` 确认。或直接双击新 exe。**保留** `state.json` 里的设置与任务记录。 |
+
+更细的计划任务机制与排障见 [USAGE.md](USAGE.md#启动--停止--卸载--更新)。
 
 ---
 
@@ -151,7 +202,37 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 **两处例外**，都只服务于屏幕：任务总结读最后一轮回复（压成纯文本、只放内存、`summary off` 就不读）；
 实施状态取工具名与命令首段（一行摘要，不存盘）。
 
-云端 API Key、微信读书 Key、B 站 SESSDATA 都只存本机 `state.json`，不进日志、后台不下发明文。
+云端 API Key、微信读书 Key、B 站 SESSDATA、设备地址都只存本机 `state.json`，不进仓库、共享任务与提交信息；后台不下发明文。
+
+---
+
+## 交给 AI 的任务
+
+把下面整段复制给本机 AI（Codex / WorkBuddy 等），它会按当前源码核对接口与版本后完成构建、接入和验证：
+
+```text
+请使用本地推送 SDK，在我的电脑上构建并接入「AI桌搭（ai-desktop-pet）」并验证。
+项目仓库：https://github.com/MuskCheng/ai-desktop-pet
+安装说明：https://github.com/MuskCheng/ai-desktop-pet/blob/main/README.md
+部署约定：https://github.com/MuskCheng/ai-desktop-pet/blob/main/AGENTS.md
+本地推送 SDK：https://github.com/itopinion/zectrix-local-push-sdk
+SDK API 文档：https://github.com/itopinion/zectrix-local-push-sdk/blob/main/docs/API.md
+SDK 兼容性清单：https://github.com/itopinion/zectrix-local-push-sdk/blob/main/compatibility.json
+
+先读当前 README、AGENTS.md、SDK README / API 文档 / compatibility.json，核对本机操作系统、处理器与设备固件。
+当前 SDK 0.2.0 配套 NOTE4 中文固件 3.7.5，画布 400×300，不适用于 NOTE4C；不要自动升级固件。
+1. 检查本机已有 SDK 与本程序，兼容时复用；缺少时克隆公开 SDK 到本仓库同级目录（../zectrix-local-push-sdk），
+   准备 Rust MSVC、C/C++ 编译器与 CMake（CMake 报旧 Opus 兼容错误时设 CMAKE_POLICY_VERSION_MINIMUM=3.5）。
+2. 在 SDK 仓库先跑 cargo test --locked 与 cargo check --locked --examples；回本项目按 AGENTS.md 跑
+   scripts\install.ps1 -Auto，或 cargo test --locked --release 与 cargo build --locked --release。
+3. 连接前确认设备未被其他程序占用、与电脑在同一局域网、已开启「联网保持」；不抢占连接、不自动重连，
+   ResultUnknown 不当作失败重刷；本地直连不需要极趣云 API Key。
+4. 首次验证必须用明确标注的测试任务（如「【桌宠测试】先问我一个问题，等我确认后再给出结论」），
+   核对工作、等待处理、完成状态、翻页、提示音与停止后的连接释放；不把演示状态当作真实任务进度。
+5. 分别汇报构建结果、本地预览、设备显示完成回执（push / watch.log 的「已推送」）与实屏观察；
+   交付启动、停止、卸载、更新方法，保留已有 state.json 设置与数据。
+账号、密钥、设备地址和个人数据只在本机配置，不写入共享任务或日志；设备只能显示提醒，不能在设备上批准操作。
+```
 
 ---
 
@@ -160,9 +241,10 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Auto
 | 现象 | 先看这里 |
 | --- | --- |
 | 双击后浏览器没打开 | `%LOCALAPPDATA%\zectrix-ai-desktop-pet\watch.log`，再跑 `ai-desktop-pet autostart status` |
-| 连不上设备 / 推送超时 | 同一 Wi-Fi？打开「待机保持 Wi-Fi」？IP 对吗？ |
+| 连不上设备 / 推送超时 | 同一 Wi-Fi？打开「联网保持」？IP 对吗？是否有别的客户端占着设备？ |
 | 「计划任务：未注册」 | 重跑 `autostart on`；被安全策略拦住见 [USAGE 排障](USAGE.md#排障) |
 | 设备停在旧画面 | 等 12 秒（系统通知会临时覆盖）；`push` 打印「已推送」即为设备确认 |
+| 想在设备上点确认 | 不行：设备只显示提醒，确认/审批要回电脑对应 Agent 窗口；确认键只恢复首页与自动跟随 |
 
 更多症状与处置见 [USAGE.md 排障](USAGE.md#排障)，部署坑与已知边界见 [USAGE.md 已知边界](USAGE.md#已知边界)。
 
