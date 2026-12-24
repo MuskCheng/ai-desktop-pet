@@ -3,7 +3,7 @@
 **把四只 AI 的工作状态，放到桌角那块 400×300 的墨水屏上。**
 WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏不轮播——抬头就知道谁在干活、谁在等你、谁做完了。
 
-`Windows 10 / 11 x64` · `v0.9.13` · `MIT` · 单文件 10.7 MB，无需 .NET / VC++ / Rust 运行时
+`Windows 10 / 11 x64` · `v0.9.14` · `MIT` · 单文件 10.7 MB，无需 .NET / VC++ / Rust 运行时
 
 <p align="center">
   <img src="docs/three-agents.png" width="480" alt="三只 Agent 同屏示例">
@@ -76,7 +76,7 @@ WorkBuddy、豆包工作、opencode、DeepSeek Harness 各一只宠物，同屏�
 
 | 你是 | 怎么做 | 大概耗时 |
 | --- | --- | --- |
-| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.13-windows-x64.exe` 与 `SHA256SUMS.txt`，核对校验值后**双击** | 1 分钟 |
+| **只想用** | [Releases](https://github.com/MuskCheng/ai-desktop-pet/releases/latest) 下载 `ai-desktop-pet-0.9.14-windows-x64.exe` 与 `SHA256SUMS.txt`，核对校验值后**双击** | 1 分钟 |
 | **想从源码起** | `git clone` 后跑 `scripts\install.ps1 -Auto`（缺工具链会自己装） | 3–8 分钟 |
 | **交给 AI** | 把下面[「交给 AI 的任务」](#交给-ai-的任务)整段复制给本机 AI，它会读 [AGENTS.md](AGENTS.md) 并跑同一条命令 | 同上 |
 

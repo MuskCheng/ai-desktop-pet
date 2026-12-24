@@ -81,6 +81,22 @@ fn workbuddy_root() -> PathBuf {
     PathBuf::from(home).join(".workbuddy").join("projects")
 }
 
+/// tasklist `/FO CSV` 输出里是否列着 WorkBuddy 主进程。
+/// 5.13.2 起主程序改名为 `WorkBuddy-app.exe`，旧版仍是 `WorkBuddy.exe`，两个都认；
+/// 名字里带 workbuddy 的插件辅助进程（workbuddy-cu / workbuddy-cua）不算。
+fn workbuddy_process_listed(csv: &str) -> bool {
+    csv.lines().any(|line| {
+        let name = line
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .to_ascii_lowercase();
+        name == "workbuddy.exe" || name == "workbuddy-app.exe"
+    })
+}
+
 /// 本机是否还有 WorkBuddy 在跑。只看进程名，不读任何对话内容。
 fn workbuddy_running() -> bool {
     #[cfg(windows)]
@@ -88,13 +104,11 @@ fn workbuddy_running() -> bool {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new("tasklist")
-            .args(["/NH", "/FI", "IMAGENAME eq WorkBuddy.exe"])
+            .args(["/NH", "/FO", "CSV"])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         match out {
-            Ok(o) => String::from_utf8_lossy(&o.stdout)
-                .to_ascii_lowercase()
-                .contains("workbuddy.exe"),
+            Ok(o) => workbuddy_process_listed(&String::from_utf8_lossy(&o.stdout)),
             Err(_) => false,
         }
     }
@@ -4907,6 +4921,25 @@ async fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workbuddy_process_name_matches_old_and_new() {
+        // 5.13.2 起主程序叫 WorkBuddy-app.exe；旧版叫 WorkBuddy.exe，两者都要认。
+        assert!(workbuddy_process_listed(
+            "\"WorkBuddy-app.exe\",\"34968\",\"Console\",\"1\",\"120,000 K\"\n"
+        ));
+        assert!(workbuddy_process_listed(
+            "\"WorkBuddy.exe\",\"1234\",\"Console\",\"1\",\"80,000 K\"\n"
+        ));
+        // 插件辅助进程和服务进程不是主程序，不能当成 WorkBuddy 还在跑。
+        assert!(!workbuddy_process_listed(
+            "\"workbuddy-cu.exe\",\"14344\",\"Console\",\"1\",\"10,000 K\"\n\"workbuddy-cua.exe\",\"22048\",\"Console\",\"1\",\"10,000 K\"\n"
+        ));
+        assert!(!workbuddy_process_listed(
+            "\"Workbuddy Remote Service.exe\",\"13544\",\"Services\",\"0\",\"5,000 K\"\n"
+        ));
+        assert!(!workbuddy_process_listed("信息: 没有运行的任务匹配指定标准。\n"));
+    }
 
     /// `wait_port` 必须有上限：双击部署时它挡在打开浏览器之前，
     /// 一旦后台没起来又死等，用户看到的就是「双击没反应」。

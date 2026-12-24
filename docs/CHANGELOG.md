@@ -1,5 +1,16 @@
 # 更新日志
 
+## v0.9.14（2026-12-24）
+
+### 修复：WorkBuddy 5.13.2 主进程改名导致设备不唤醒
+- 现象：正在工作，但设备停在旧画面／没被占用。日志出现「WorkBuddy 与豆包工作都已退出：正常断开设备，回到待命」，
+  随后只剩卡片推送 0/0。
+- 根因：WorkBuddy 5.13.2 把主进程从 `WorkBuddy.exe` 改名为 `WorkBuddy-app.exe`，
+  `workbuddy_running()` 只查 `WorkBuddy.exe`，误判成已退出，主动交还设备并回到待命。
+- 改法：改查 `tasklist /FO CSV`，`WorkBuddy.exe` 与 `WorkBuddy-app.exe` 都认；
+  `workbuddy-cu.exe` / `workbuddy-cua.exe` 插件辅助进程与 `Workbuddy Remote Service.exe` 不算，
+  并补单测覆盖新旧进程名与误判样本。
+
 ## v0.9.13（2026-12-17）
 
 ### 优化：右上角电量图标缩小，充电时左侧显示小闪电
